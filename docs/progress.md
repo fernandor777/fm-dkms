@@ -26,3 +26,13 @@ Contracts changed: none (sdist include list added in pyproject; CPU-torch switch
 Validation: driver re-ran `uv lock --check` exit 0 (189 packages, 890 hashes). Worker: frozen sync, base import check, `python -m build`, ml --dry-run all exit 0; no resolver warnings.
 Not run / blockers: ML runtime import/inference not proven (MVP-020/031). PyPI torch pulls ~2.45 GB CUDA wheels; CPU wheel 2.15.0+cpu (209 MB) exists on the PyTorch CPU index; decide in MVP-004/020.
 Next: MVP-003
+
+Issue: MVP-003
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: src/dkms/{config,main}.py, src/dkms/api/*, src/dkms/adapters/db/session.py, Makefile, .env.example, tests/{conftest.py,unit/*,contract/*}
+Contracts changed: extra ErrorCodes VALIDATION_ERROR, UNAUTHENTICATED, NOT_FOUND, HTTP_ERROR, INTERNAL_ERROR (beyond section 7.3 list) accepted by driver.
+Validation: driver re-ran `make check` exit 0 and `make test-unit` 31 passed. Placeholder make targets exit nonzero.
+Driver fix: worker's `ruff format .` had reformatted the plan/design markdown; reverted, Makefile now restricts ruff to `src tests`.
+Not run / blockers: none. Readiness arrives in MVP-028.
+Next: MVP-004 (split a: images/lock, b: compose harness)

@@ -1,0 +1,118 @@
+"""Typed application settings (MVP-003).
+
+All settings are read from environment variables prefixed with ``DKMS_`` (and
+from a local ``.env`` file when present). Secrets use ``SecretStr`` so they are
+masked in ``repr``/``model_dump``; use :meth:`Settings.redacted` for a safe
+logging view. Importing this module or constructing ``Settings`` performs no
+network, database, storage or model I/O.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal, Self
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+MiB = 1024 * 1024
+
+EMBEDDING_MODEL_ID = "BAAI/bge-m3"
+EMBEDDING_MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
+
+REDACTED = "**********"
+
+
+class Settings(BaseSettings):
+    """Process configuration. Environment variables use the ``DKMS_`` prefix."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="DKMS_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="forbid",
+        frozen=True,
+    )
+
+    # Runtime mode -------------------------------------------------------
+    environment: Literal["development", "test", "production"] = "development"
+    debug: bool = False
+    auth_mode: Literal["trusted_headers"] = "trusted_headers"
+
+    # Persistence (sync SQLAlchemy 2.0 + psycopg 3) ---------------------
+    database_url: SecretStr | None = None
+
+    # S3-compatible original storage ------------------------------------
+    s3_endpoint_url: str | None = None
+    s3_bucket: str | None = None
+    s3_region: str = "us-east-1"
+    s3_access_key_id: SecretStr | None = None
+    s3_secret_access_key: SecretStr | None = None
+
+    # Upload and parsing limits (plan section 7.2 starter pilot policy) -
+    max_upload_bytes: int = Field(default=25 * MiB, gt=0)
+    max_pdf_pages: int = Field(default=200, gt=0)
+    max_docx_uncompressed_bytes: int = Field(default=100 * MiB, gt=0)
+    max_docx_entries: int = Field(default=1000, gt=0)
+    max_compression_ratio: int = Field(default=100, gt=0)
+    max_extracted_chars: int = Field(default=1_000_000, gt=0)
+    max_chunks: int = Field(default=5000, gt=0)
+    metadata_max_bytes: int = Field(default=16384, gt=0)
+    max_collections_per_request: int = Field(default=20, gt=0)
+
+    # Search limits -------------------------------------------------------
+    search_max_query_chars: int = Field(default=2000, gt=0)
+    search_max_limit: int = Field(default=50, gt=0)
+
+    # Worker limits -------------------------------------------------------
+    worker_lease_seconds: int = Field(default=120, gt=0)
+    worker_heartbeat_seconds: int = Field(default=30, gt=0)
+    worker_max_attempts: int = Field(default=3, gt=0)
+    worker_concurrency: int = Field(default=1, ge=1, le=1)
+
+    # Pluggable backends (fake adapters are test/local only) -------------
+    embedding_backend: Literal["bge_m3", "fake"] = "bge_m3"
+    parser_backend: Literal["docling", "text_only", "fake"] = "docling"
+    storage_backend: Literal["s3", "fake"] = "s3"
+
+    # Model artifacts ----------------------------------------------------
+    embedding_model_id: str = EMBEDDING_MODEL_ID
+    embedding_model_revision: str = EMBEDDING_MODEL_REVISION
+    models_dir: Path = Path("models/cache")
+
+    @model_validator(mode="after")
+    def _check_production_safety(self) -> Self:
+        if self.environment == "production":
+            fake = {
+                "embedding_backend": self.embedding_backend,
+                "parser_backend": self.parser_backend,
+                "storage_backend": self.storage_backend,
+            }
+            rejected = sorted(name for name, value in fake.items() if value == "fake")
+            if rejected:
+                raise ValueError(
+                    "fake adapters are not allowed when DKMS_ENVIRONMENT=production: "
+                    + ", ".join(rejected)
+                )
+            if self.debug:
+                raise ValueError("DKMS_DEBUG must be false when DKMS_ENVIRONMENT=production")
+        if self.worker_heartbeat_seconds >= self.worker_lease_seconds:
+            raise ValueError(
+                "DKMS_WORKER_HEARTBEAT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"
+            )
+        return self
+
+    def redacted(self) -> dict[str, Any]:
+        """Return a log-safe mapping: secrets are replaced by a fixed mask."""
+        data: dict[str, Any] = {}
+        for name in type(self).model_fields:
+            value = getattr(self, name)
+            if isinstance(value, SecretStr):
+                data[name] = REDACTED
+            elif value is None:
+                data[name] = None
+            elif isinstance(value, Path):
+                data[name] = str(value)
+            else:
+                data[name] = value
+        return data

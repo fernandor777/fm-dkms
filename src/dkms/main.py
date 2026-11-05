@@ -1,0 +1,41 @@
+"""Application factory for the DKMS API (MVP-003).
+
+Run with: ``uvicorn --factory dkms.main:create_app``
+
+``create_app`` performs no database, S3, network, model or ML imports and opens
+no connections. Settings are stored on ``app.state.settings``.
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+
+from dkms.api.errors import install_problem_handlers, install_request_id_middleware
+from dkms.api.v1 import health as health_api
+from dkms.api.v1 import router as v1_router
+from dkms.config import Settings
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI application. Pass ``settings`` explicitly in tests."""
+    resolved = settings if settings is not None else Settings()
+
+    # Interactive docs and OpenAPI are disabled in production.
+    expose_docs = resolved.environment != "production"
+    app = FastAPI(
+        title="DKMS",
+        version="0.1.0",
+        docs_url="/docs" if expose_docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if expose_docs else None,
+        # Starlette debug mode renders tracebacks; it is intentionally never enabled.
+        debug=False,
+    )
+    app.state.settings = resolved
+
+    install_request_id_middleware(app)
+    install_problem_handlers(app)
+
+    app.include_router(health_api.router)
+    app.include_router(v1_router)
+    return app
