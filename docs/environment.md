@@ -47,3 +47,69 @@ The script installs nothing, writes no host configuration, and prints only set/u
 3. **Local unit-only mode is not active on this host.** It applies only when Docker is absent; the script names it explicitly in that case.
 4. **An image is needed for OCR and native dependencies.** The worker image must provide Tesseract `eng`+`spa`, libmagic and pinned OS packages (plan 3.3). Host Tesseract lacks `spa` and is not a substitute.
 5. **Open items for later issues:** RAM is 15 GiB (below the 16 GiB guideline); disk headroom is 32 GiB; PyPI was unreachable in this check and must be resolved before dependency installs (MVP-002 onward).
+
+## Images and services (MVP-004a)
+
+Container images are built from the repository `Dockerfile` and `compose.yaml`. The
+persistent dev stack is `compose.yaml` (Compose project `dkms-dev`). The disposable test
+stack is `compose.test.yaml`, run only by `scripts/ci.sh` under a unique project name.
+
+### Pinned base images (plan section 3.3)
+
+| Role | Reference | Observed on 2026-11-05 |
+|---|---|---|
+| Python base | `python:3.12.14-slim-bookworm@sha256:392307d2…23564e` | Debian 12 (bookworm), Python 3.12.14, uv 0.13.7 installed via pip into a private venv |
+| PostgreSQL + pgvector | `pgvector/pgvector:0.8.7-pg16-bookworm@sha256:0dd3149a…8dc4f` | `SHOW server_version` = 16.15 (Debian 16.15-1.pgdg12+2); `vector` extversion 0.8.7 |
+| S3 emulator | Built `s3dev` target (moto 5.2.5 from `uv.lock`) | `moto_server` on port 5000 |
+
+PostgreSQL 16.15 is the current 16.x minor on the postgresql.org versioning page
+(checked 2026-11-05). `scripts/lock_images.py` records all observed values in
+`infra/images.lock.json`. Do not confuse the Python `pgvector==0.5.1` adapter with the
+database extension version.
+
+### Build targets
+
+`docker build --target <t> -t dkms/<t>:dev .` for `base`, `api`, `test` and `s3dev`, or
+`make build`. Stages: `base` has uv, the nonroot user `dkms` (uid 10001) and the locked
+dependencies without the project. `api` is the runtime (uvicorn on 8000, healthcheck on
+`/health/live`). `test` adds the `dev` group and `tests/` and has no Docker socket. `s3dev`
+adds the `s3dev` group. Every dependency sync uses `uv sync --frozen`. `make build` fails if
+`uv.lock` changes. MVP-004b adds the `worker` and `test-ml` targets after `s3dev`.
+
+### Services and ports
+
+| Service (dev) | Host binding | Notes |
+|---|---|---|
+| `postgres` | `127.0.0.1:15432` | Named volume `dkms-dev-pgdata` (persistent). `pg_isready` healthcheck. |
+| `s3dev` | `127.0.0.1:19000` | Moto in-memory state. **Not durable**: objects are lost when the container restarts. |
+| `storage-init` | none | One-shot. Idempotently creates `DKMS_S3_BUCKET` using `infra/storage_init.py` (boto3 from the lock). |
+| `api` | `127.0.0.1:18000` | Read-only root filesystem with tmpfs `/tmp`. Depends on healthy Postgres and S3 plus completed `storage-init`. No migrate service until MVP-006. |
+
+The test stack (`compose.test.yaml`) publishes no host ports. PostgreSQL data is on tmpfs,
+`s3dev` has no volume and `test` is read-only with tmpfs `/tmp`. `scripts/ci.sh` saves
+`docker compose logs` and `ps` to `.ci-logs/<project>/` before running
+`down -v --remove-orphans` on that project only. It exits with the `test` service's exit
+code. Logs are gitignored.
+
+### Commands
+
+| Command | Behaviour |
+|---|---|
+| `make build` | Builds the four targets, prints image IDs, runs `uv build`, checks `uv.lock` is unchanged. |
+| `make infra-up` | `docker compose up -d --wait`, then an explicit `storage-init` run. |
+| `make infra-down` | `docker compose stop`. Keeps the volume and its data. Never `down -v` here. |
+| `make infra-smoke` | Runs `tests/integration` against the dev stack via `127.0.0.1` DSNs. |
+| `make test-integration` | `scripts/ci.sh`: disposable project, `pytest -m integration` in the test container. |
+
+Integration tests (`tests/integration`, marker `integration`) read `DKMS_TEST_DATABASE_URL`,
+`DKMS_TEST_S3_ENDPOINT_URL`, `DKMS_TEST_S3_BUCKET`, `DKMS_TEST_S3_ACCESS_KEY_ID`,
+`DKMS_TEST_S3_SECRET_ACCESS_KEY` and optionally `DKMS_TEST_S3_REGION`. They fail, and do
+not skip, if any are missing. `make test-unit` does not collect them.
+
+### Credentials and configuration
+
+All credentials in the Compose files are dev-only placeholders (`CHANGE_ME`, or
+`dkms-test-only` in the test stack). Compose-only overrides use the `DEV_*` names listed in
+`.env.example`. They belong in the shell, not in `.env`, because the application rejects
+non-`DKMS_` keys in `.env`. The S3 emulator is a local/test convenience. It does not validate
+production IAM, encryption, object locking or durability.

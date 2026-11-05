@@ -1,0 +1,101 @@
+# Persistent local development stack (MVP-004a). Start with `make infra-up`, stop with
+# `make infra-down`. Data survives `down` in the named volume `dkms-dev-pgdata`.
+# Never run `down -v` on this project. Integration tests use compose.test.yaml instead.
+#
+# Credentials are dev-only placeholders. Override in the shell (not in .env, because
+# the app's Settings rejects non-DKMS_ keys in .env). See docs/environment.md.
+#
+# Host ports bind to 127.0.0.1 only, using non-default ports to avoid local clashes.
+# The s3dev emulator is NOT durable: its objects are lost when the container is recreated.
+
+name: dkms-dev
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+    environment:
+      POSTGRES_DB: dkms
+      POSTGRES_USER: dkms
+      POSTGRES_PASSWORD: ${DEV_PG_PASSWORD:-CHANGE_ME}
+    ports:
+      - "127.0.0.1:${DEV_PG_HOST_PORT:-15432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dkms -d dkms"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  s3dev:
+    build:
+      context: .
+      target: s3dev
+    image: dkms/s3dev:dev
+    ports:
+      - "127.0.0.1:${DEV_S3_HOST_PORT:-19000}:5000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/moto-api/', timeout=2).status == 200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  storage-init:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    command: ["python", "/infra/storage_init.py"]
+    environment:
+      DKMS_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_S3_BUCKET: ${DEV_S3_BUCKET:-dkms-originals}
+      DKMS_S3_REGION: us-east-1
+      DKMS_S3_ACCESS_KEY_ID: ${DEV_S3_ACCESS_KEY_ID:-CHANGE_ME}
+      DKMS_S3_SECRET_ACCESS_KEY: ${DEV_S3_SECRET_ACCESS_KEY:-CHANGE_ME}
+    volumes:
+      - ./infra:/infra:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      s3dev:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    ports:
+      - "127.0.0.1:${DEV_API_HOST_PORT:-18000}:8000"
+    environment:
+      DKMS_ENVIRONMENT: development
+      DKMS_DATABASE_URL: postgresql+psycopg://dkms:${DEV_PG_PASSWORD:-CHANGE_ME}@postgres:5432/dkms
+      DKMS_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_S3_BUCKET: ${DEV_S3_BUCKET:-dkms-originals}
+      DKMS_S3_REGION: us-east-1
+      DKMS_S3_ACCESS_KEY_ID: ${DEV_S3_ACCESS_KEY_ID:-CHANGE_ME}
+      DKMS_S3_SECRET_ACCESS_KEY: ${DEV_S3_SECRET_ACCESS_KEY:-CHANGE_ME}
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3dev:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+    name: dkms-dev-pgdata

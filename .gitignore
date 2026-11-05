@@ -21,3 +21,6 @@ models/cache/
 
 # Local runtime data
 *.log
+
+# CI and integration evidence logs (scripts/ci.sh).
+.ci-logs/

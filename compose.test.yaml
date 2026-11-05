@@ -1,0 +1,85 @@
+# Disposable integration stack (MVP-004a). Used only by scripts/ci.sh, which always passes
+# a unique `-p <project>`. This file is standalone: it must never be merged with
+# compose.yaml, because its services have no persistent volumes and no published ports.
+#
+# PostgreSQL data lives on tmpfs and the S3 emulator keeps state in memory, so `down -v`
+# on the test project removes everything it created. No Docker socket is mounted.
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+    environment:
+      POSTGRES_DB: dkms
+      POSTGRES_USER: dkms
+      POSTGRES_PASSWORD: dkms-test-only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dkms -d dkms"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 2s
+
+  s3dev:
+    build:
+      context: .
+      target: s3dev
+    image: dkms/s3dev:dev
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/moto-api/', timeout=2).status == 200 else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 2s
+
+  storage-init:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    command: ["python", "/infra/storage_init.py"]
+    environment:
+      DKMS_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_S3_BUCKET: dkms-test
+      DKMS_S3_REGION: us-east-1
+      DKMS_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_S3_SECRET_ACCESS_KEY: dkms-test-only
+    volumes:
+      - ./infra:/infra:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      s3dev:
+        condition: service_healthy
+    restart: "no"
+
+  test:
+    build:
+      context: .
+      target: test
+    image: dkms/test:dev
+    command: ["pytest", "-m", "integration", "-v"]
+    environment:
+      DKMS_TEST_RUN_ID: ${DKMS_TEST_RUN_ID:-unset}
+      DKMS_TEST_DATABASE_URL: postgresql://dkms:dkms-test-only@postgres:5432/dkms
+      DKMS_TEST_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_TEST_S3_BUCKET: dkms-test
+      DKMS_TEST_S3_REGION: us-east-1
+      DKMS_TEST_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_TEST_S3_SECRET_ACCESS_KEY: dkms-test-only
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3dev:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+    restart: "no"

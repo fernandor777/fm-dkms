@@ -36,3 +36,11 @@ Validation: driver re-ran `make check` exit 0 and `make test-unit` 31 passed. Pl
 Driver fix: worker's `ruff format .` had reformatted the plan/design markdown; reverted, Makefile now restricts ruff to `src tests`.
 Not run / blockers: none. Readiness arrives in MVP-028.
 Next: MVP-004 (split a: images/lock, b: compose harness)
+
+Issue: MVP-004a (images/harness for base, api, s3dev, test; parent MVP-004 NOT yet accepted until 004b)
+Status: ACCEPTED (subtask)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: Dockerfile, .dockerignore, compose.yaml, compose.test.yaml, scripts/{ci.sh,lock_images.py}, infra/{storage_init.py,images.lock.json}, tests/integration/*, Makefile, docs/environment.md
+Validation: driver re-ran `make test-integration` exit 0 (6 passed, teardown 0), `git diff --exit-code uv.lock` 0. Worker: all four targets build; PG 16.15 (latest 16.x per postgresql.org 2026-11-05), pgvector 0.8.7; two concurrent test projects isolated; dev volume survives.
+Not run / blockers: worker/test-ml targets, Tesseract eng+spa, OCR apt snapshot pins, CPU-vs-CUDA torch decision (004b). S3 emulator non-durable.
+Next: MVP-004b

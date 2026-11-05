@@ -7,8 +7,16 @@ UV ?= uv
 UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap check test-unit infra-up migrate test-integration test-e2e \
-        models-fetch test-ml build demo verify
+.PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
+        test-e2e models-fetch test-ml build demo verify
+
+# Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
+DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
+DEV_PG_PASSWORD ?= CHANGE_ME
+DEV_PG_HOST_PORT ?= 15432
+DEV_S3_HOST_PORT ?= 19000
+DEV_S3_ACCESS_KEY_ID ?= CHANGE_ME
+DEV_S3_SECRET_ACCESS_KEY ?= CHANGE_ME
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -27,15 +35,29 @@ check: ## Lock consistency, Ruff lint/format, mypy (offline)
 test-unit: ## Unit and contract tests (no network, Docker, weights or Postgres)
 	$(UV_RUN) pytest tests/unit tests/contract
 
+infra-up: ## Start persistent dev Postgres + S3 emulator, init bucket (MVP-004)
+	$(DEV_COMPOSE) up -d --wait
+	$(DEV_COMPOSE) run --rm storage-init
+
+infra-down: ## Stop the persistent dev stack; keeps volumes and data (MVP-004)
+	$(DEV_COMPOSE) stop
+
+infra-smoke: ## Run Postgres/pgvector/S3 smoke tests against the running dev stack (MVP-004)
+	DKMS_TEST_RUN_ID=dev-smoke \
+	DKMS_TEST_DATABASE_URL=postgresql://dkms:$(DEV_PG_PASSWORD)@127.0.0.1:$(DEV_PG_HOST_PORT)/dkms \
+	DKMS_TEST_S3_ENDPOINT_URL=http://127.0.0.1:$(DEV_S3_HOST_PORT) \
+	DKMS_TEST_S3_BUCKET=$${DEV_S3_BUCKET:-dkms-originals} \
+	DKMS_TEST_S3_ACCESS_KEY_ID=$(DEV_S3_ACCESS_KEY_ID) \
+	DKMS_TEST_S3_SECRET_ACCESS_KEY=$(DEV_S3_SECRET_ACCESS_KEY) \
+	$(UV_RUN) pytest -m integration -v tests/integration
+
 # Placeholders: these targets must fail until their owning issue lands.
-infra-up: ## Persistent local Postgres + S3 emulator (MVP-004)
-	@echo "infra-up: not implemented until MVP-004"; exit 1
 
 migrate: ## One-shot Alembic upgrade (MVP-006)
 	@echo "migrate: not implemented until MVP-006"; exit 1
 
 test-integration: ## Disposable Compose integration tests (MVP-004)
-	@echo "test-integration: not implemented until MVP-004"; exit 1
+	scripts/ci.sh
 
 test-e2e: ## Separate API + worker process E2E (MVP-030)
 	@echo "test-e2e: not implemented until MVP-030"; exit 1
@@ -46,8 +68,17 @@ models-fetch: ## Download and hash-verify pinned model artifacts (MVP-020)
 test-ml: ## Real Docling/Tesseract + BGE-M3 gate (MVP-031)
 	@echo "test-ml: not implemented until MVP-031"; exit 1
 
-build: ## Frozen Docker image + wheel build (MVP-004)
-	@echo "build: not implemented until MVP-004"; exit 1
+build: ## Frozen Docker images (base api test s3dev) + wheel/sdist (MVP-004)
+	@before=$$(sha256sum uv.lock | cut -d' ' -f1); \
+	for t in base api test s3dev; do \
+	  docker build --target $$t -t dkms/$$t:dev . || exit 1; \
+	  echo "image dkms/$$t:dev $$(docker image inspect -f '{{.Id}}' dkms/$$t:dev)"; \
+	done; \
+	after=$$(sha256sum uv.lock | cut -d' ' -f1); \
+	test "$$before" = "$$after" || { echo "error: uv.lock changed during image build"; exit 1; }
+	$(UV) build --out-dir dist
+	git diff --exit-code -- uv.lock
+	@echo "build: uv.lock unchanged"
 
 demo: ## Idempotent demo workflow (MVP-033)
 	@echo "demo: not implemented until MVP-033"; exit 1

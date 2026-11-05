@@ -1,0 +1,96 @@
+{
+  "images": {
+    "built": {
+      "api": {
+        "created": "2026-11-05T18:23:45.438849387-05:00",
+        "image_id": "sha256:c299ad109e6fae2a5bf52b304256d4316c5ea9e6d0f990824b642ed6893d0f79",
+        "platform": "linux/amd64",
+        "repo_digests": [],
+        "size_bytes": 269510726,
+        "tag": "dkms/api:dev"
+      },
+      "base": {
+        "created": "2026-11-05T18:23:38.227514934-05:00",
+        "image_id": "sha256:742ab0ccb70013b380267bb0958273a13a013b5736c6ed1f53d9989aa119909b",
+        "platform": "linux/amd64",
+        "repo_digests": [],
+        "size_bytes": 269445892,
+        "tag": "dkms/base:dev"
+      },
+      "s3dev": {
+        "created": "2026-11-05T18:23:55.216904141-05:00",
+        "image_id": "sha256:38ac2ca5473dbaf8d3b7580515fae9ffe96cde3423ed37dc07c4ad438283f73b",
+        "platform": "linux/amd64",
+        "repo_digests": [],
+        "size_bytes": 470316221,
+        "tag": "dkms/s3dev:dev"
+      },
+      "test": {
+        "created": "2026-11-05T18:25:51.119093709-05:00",
+        "image_id": "sha256:22156ab7f458c5fcdb0637ba2cd8a62c504b2f4374d38f6144564fe993ba6812",
+        "platform": "linux/amd64",
+        "repo_digests": [],
+        "size_bytes": 373939202,
+        "tag": "dkms/test:dev"
+      }
+    },
+    "postgres": {
+      "image_env_PG_VERSION": "16.15-1.pgdg12+2",
+      "index_digest_pinned": "sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f",
+      "platform": "linux/amd64",
+      "reference": "pgvector/pgvector:0.8.7-pg16-bookworm@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f",
+      "repo_digests": [
+        "pgvector/pgvector@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f"
+      ]
+    },
+    "python_base": {
+      "index_digest_pinned": "sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e",
+      "platform": "linux/amd64",
+      "reference": "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e",
+      "repo_digests": [
+        "python@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e"
+      ]
+    }
+  },
+  "inspected_at": "2026-11-05",
+  "observed": {
+    "os_release_base_image": {
+      "ID": "debian",
+      "PRETTY_NAME": "Debian GNU/Linux 12 (bookworm)",
+      "VERSION_CODENAME": "bookworm",
+      "VERSION_ID": "12"
+    },
+    "pgvector_default_version": "0.8.7",
+    "pgvector_installed_extversion": "0.8.7",
+    "postgres_server_version": "16.15 (Debian 16.15-1.pgdg12+2)",
+    "postgres_server_version_num": "160015",
+    "python_packages": {
+      "dkms/api:dev": {
+        "SQLAlchemy": "2.0.57",
+        "boto3": "1.43.125",
+        "fastapi": "0.162.0",
+        "pgvector": "0.5.1",
+        "psycopg": "3.3.8",
+        "pydantic": "2.14.3",
+        "uvicorn": "0.54.0"
+      },
+      "dkms/s3dev:dev": {
+        "moto": "5.2.5"
+      },
+      "dkms/test:dev": {
+        "mypy": "2.4.1",
+        "pytest": "9.2.0",
+        "ruff": "0.17.4"
+      }
+    },
+    "python_version_in_api_image": "3.12.14",
+    "uv_in_base_image": "uv 0.13.7 (x86_64-unknown-linux-gnu)"
+  },
+  "policy": {
+    "postgres_patch_baseline": "16.15 (current PostgreSQL 16 minor on 2026-11-05)",
+    "s3dev_durable": false
+  },
+  "schema": 1,
+  "uv_lock_sha256": "ec59573829718d369db2e912d8dbeaa476f09484a47c8aa732982cf89ea17b02",
+  "uv_version": "0.13.7"
+}

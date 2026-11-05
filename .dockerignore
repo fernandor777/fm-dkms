@@ -1,0 +1,26 @@
+# Keep build contexts small and free of host state, secrets and caches.
+.git
+.github
+.env
+.env.*
+!.env.example
+.venv
+venv
+dist
+build
+.ci-logs
+.claude
+docs
+infra/images.lock.json
+models
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.coverage
+htmlcov
+*.log
+Dockerfile
+compose*.yaml
