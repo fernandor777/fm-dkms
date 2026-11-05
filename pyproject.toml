@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dkms"
+version = "0.1.0"
+description = "DKMS Stage 1 MVP: CityHall GeoAI document knowledge management service"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi==0.162.0",
+    "pydantic==2.14.3",
+    "pydantic-settings==2.16.2",
+    "uvicorn==0.54.0",
+    "python-multipart==0.0.33",
+    "SQLAlchemy==2.0.57",
+    "alembic==1.20.1",
+    "psycopg[binary]==3.3.8",
+    "pgvector==0.5.1",
+    "boto3==1.43.125",
+    "httpx==0.28.1",
+]
+
+[project.optional-dependencies]
+ml = [
+    "docling==2.147.0",
+    "sentence-transformers==6.2.0",
+    "transformers==5.22.1",
+    "torch==2.15.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pytest-timeout==2.4.0",
+    "ruff==0.17.4",
+    "mypy==2.4.1",
+    "build==1.6.1",
+]
+s3dev = [
+    "moto[server,s3]==5.2.5",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dkms"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/dkms", "/pyproject.toml", "/uv.lock", "/.python-version"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "W"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/dkms"]
+warn_unused_ignores = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+    "integration: requires real PostgreSQL/pgvector and HTTP S3 emulator services",
+    "e2e: runs separate API and worker processes against disposable services",
+    "ml: requires the ml extra and real Docling/Tesseract/BGE-M3 artifacts",
+    "security: security and tenant-isolation tests",
+]

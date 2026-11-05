@@ -2,3 +2,22 @@
 __pycache__/
 .venv/
 .env
+
+# Build and tool caches
+dist/
+build/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local model and embedding caches (downloaded deliberately via make models-fetch)
+models/cache/
+.cache/huggingface/
+.cache/docling/
+.cache/torch/
+
+# Local runtime data
+*.log

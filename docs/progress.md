@@ -17,3 +17,12 @@ Contracts changed: none
 Validation: `bash scripts/preflight.sh` exit 0 (0 required failures, 4 warnings: RAM 15 GiB <16, no cgroup limit file, host tesseract lacks spa, PyPI 5s probe flaky); docker-hidden PATH and bad DOCKER_HOST runs exit 1 (driver re-ran after review fixes).
 Not run / blockers: none. uv 0.13.7 and Python 3.12.14 were installed by the driver (uv in ~/.local/uv-venv, symlinked to ~/.local/bin).
 Next: MVP-002
+
+Issue: MVP-002
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: pyproject.toml, uv.lock, .python-version, .gitignore, src/dkms/__init__.py, docs/adr/001-runtime-lock.md
+Contracts changed: none (sdist include list added in pyproject; CPU-torch switch only proposed in ADR, PyPI baseline kept)
+Validation: driver re-ran `uv lock --check` exit 0 (189 packages, 890 hashes). Worker: frozen sync, base import check, `python -m build`, ml --dry-run all exit 0; no resolver warnings.
+Not run / blockers: ML runtime import/inference not proven (MVP-020/031). PyPI torch pulls ~2.45 GB CUDA wheels; CPU wheel 2.15.0+cpu (209 MB) exists on the PyTorch CPU index; decide in MVP-004/020.
+Next: MVP-003
