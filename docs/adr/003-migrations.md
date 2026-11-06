@@ -161,3 +161,29 @@ and follows the 0001 conventions: explicit SQL in `migrations/sql/0002_collectio
 Migration 0001 tests written before 0003 set a search pointer to a version with no generation, and
 set `active_index_generation_id` to an unknown generation. 0003 makes both invalid (plan 5.2). Those
 tests must publish a READY generation first. They are not changed by this revision.
+
+## Revision 0004: publication pointer lock
+
+`0004_publication_lock` fixes a write skew in the 0003 deferred publication checks. It is
+forward-only and follows the 0001-0003 conventions. Revision 0003 is released and unchanged.
+
+- **The skew.** Under READ COMMITTED, one transaction sets `documents.search_version_id = V` and
+  another sets `V.active_index_generation_id = NULL`. Each deferred check runs before the other
+  transaction's write is visible, so both pass, and both commit. A document then points at a version
+  with no READY active generation. `test_migration_0004.py` reproduced this on 0003 in both orders.
+- **The fix.** `CREATE OR REPLACE FUNCTION` for the three 0003 trigger functions. Each takes
+  `pg_advisory_xact_lock(hashtextextended('dkms_pub:' || tenant_id || ':' || version_id, 0))` as its
+  first statement. The lock is exclusive and is released at COMMIT or ROLLBACK. The version is
+  `NEW.id` for the active-generation check and the reverse check. For the search-pointer check it is
+  the pointer value read at check time, which is `NEW.search_version_id` unless the transaction
+  changed the pointer again. The state is read after the lock is taken, so the second checker sees
+  the first checker's committed work. Triggers are unchanged; they keep the same function names.
+- **Ordering.** A checker that takes the lock second waits for the first transaction to COMMIT or
+  ROLLBACK, and then re-reads. If the first commits, the second sees its pointer and fails. If the
+  first rolls back, the second passes.
+- **Limits.** The lock protects only these three checks. Application code must not rely on it for
+  other invariants. Transactions that take locks on several versions can deadlock; PostgreSQL
+  detects this and aborts one of them. The lock adds one advisory lock per version update, which is
+  the publication path, not a hot read path.
+- **Privileges.** The functions keep the migrator as owner. `pg_advisory_xact_lock` and
+  `hashtextextended` are executable by PUBLIC by default, so `dkms_runtime` needs no new grant.

@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0003_index_pipeline"
+HEAD_REVISION = "0004_publication_lock"
 PREVIOUS_REVISION = "0002_collections"
 MIGRATION_SQL = (
     Path(__file__).resolve().parents[2] / "migrations" / "sql" / "0003_index_pipeline.sql"
