@@ -535,3 +535,46 @@ Decision record: `docs/adr/007-collections.md`. Endpoint documentation: `docs/ap
   `DOCUMENT_NOT_FOUND`. Member listing works on archived collections. Detach deletes first and
   requires the document to be readable only when no membership row existed (any lifecycle status).
   PATCH changes only fields whose effective value differs from the locked row.
+
+## Worker job queue (MVP-016a)
+
+Service: `dkms.application.job_queue.JobQueue(unit_of_work, *, uniform=random.uniform)` with
+`claim(worker_id, *, lease_seconds) -> JobLease | None`, `heartbeat(lease, *, lease_seconds) -> bool`
+and `fail(lease, *, code, retryable) -> None`. `LeaseLost` is raised by `fail` for a stale fence.
+SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is plan 8.2 verbatim).
+
+- **Transaction ownership (exception to plan 6):** each `JobQueue` method owns exactly one short
+  transaction through `UnitOfWork.transaction()`. The repository still never commits or rolls back.
+  No object IO, parsing or model call runs inside these transactions.
+- **Lock order:** job row first (`FOR UPDATE` in `fail`; the claim locks the candidate row with
+  `SKIP LOCKED`), then the version row. The document row is never locked by the queue.
+- **Clock:** every lease and retry time uses the PostgreSQL `clock_timestamp()`. Only the jitter
+  source is injected. Tests move database time with explicit UPDATEs of `lease_until` and
+  `next_attempt_at`, never by sleeping.
+- **Fence:** heartbeat and fail match `id`, `tenant_id`, `lease_owner`, `claim_generation`,
+  `status = 'LEASED'` and `lease_until > clock_timestamp()`. A stale heartbeat returns `False`.
+  A stale fail raises `LeaseLost` and changes nothing.
+- **Retry:** `retryable` and `attempts < max_attempts` gives `RETRY_WAIT` with
+  `next_attempt_at = clock_timestamp() + uniform(0, min(300, 2**attempts))`. Otherwise the job is
+  `DEAD`. The lease fields are cleared in both cases. `last_error_code` is an upper-snake typed code
+  (`[A-Z][A-Z0-9_]{0,127}`). `last_error_detail` stays NULL in this issue.
+- **Job and version status mapping:**
+
+  | Event | `processing_jobs.status` | `document_versions.index_status` |
+  |---|---|---|
+  | Upload accepted | `PENDING` | `QUEUED` (MVP-012) |
+  | Claim | `LEASED` | `PROCESSING`, only while no READY generation is active |
+  | Retryable failure with attempts left | `RETRY_WAIT` | `RETRY_WAIT`, only while no READY generation is active |
+  | Terminal failure, or retryable at the cap | `DEAD` | `FAILED`, only while no READY generation is active |
+
+  `error_code` is set with the version state on retry and terminal failure, and only while no READY
+  generation is active. Once a version has an active READY generation, a claim or failure of a
+  reindex never changes that version's `index_status` or `error_code`. The job state is then
+  authoritative for the reindex, as plan 5.3 requires. This is a deliberate refinement of the
+  issue text: claim sets `PROCESSING` unconditionally there, which would leave a READY version
+  stuck in `PROCESSING` after a failed reindex.
+- **Step is opaque:** `processing_jobs.step` is not written by this issue. MVP-021 defines the
+  pipeline step vocabulary.
+- **Not in this issue:** the worker loop (016c), the expired-lease and max-attempt reaper, and
+  publication (022). A LEASED job whose lease expired at `attempts = max_attempts` is not claimable
+  until that reaper exists.

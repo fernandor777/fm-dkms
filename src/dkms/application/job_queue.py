@@ -1,0 +1,176 @@
+"""Leased job queue use cases: claim, heartbeat and fail (plan 5.3, 8.2; MVP-016a).
+
+Transaction ownership (plan 6 exception): each public method owns exactly one short transaction
+through ``UnitOfWork``. The repositories still never commit. No object IO, parsing or model call
+happens inside a transaction. Lock order is job row first, then the version row; the document row
+is never locked here.
+
+Clock: every lease decision uses the PostgreSQL clock (``clock_timestamp()``), so tests move
+database time explicitly. Only the jitter source is injected (``uniform``).
+
+Index-state rule (plan 5.3): the version's ``index_status`` follows the job only while the version
+has no active READY generation. A failed reindex never changes a version that already serves a
+READY generation, and an active generation is never invalidated by a job failure.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Final
+from uuid import UUID
+
+from dkms.adapters.db.repositories import JobRepository
+from dkms.application.unit_of_work import UnitOfWork
+from dkms.domain import ValidationError, validate_opaque_id
+from dkms.domain.indexing import VersionIndexStatus
+from dkms.domain.jobs import JobLease, JobStatus
+
+__all__ = [
+    "RETRY_DELAY_CAP_SECONDS",
+    "FailureDecision",
+    "JobQueue",
+    "LeaseLost",
+    "decide_failure",
+    "retry_delay_seconds",
+    "retry_delay_upper_bound",
+]
+
+RETRY_DELAY_CAP_SECONDS: Final = 300
+_MAX_EXPONENT: Final = 16
+_ERROR_CODE: Final = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
+
+UniformFn = Callable[[float, float], float]
+
+
+class LeaseLost(Exception):
+    """The fence no longer matches: the lease expired, was reclaimed, or the job is terminal."""
+
+    def __init__(self, job_id: UUID) -> None:
+        super().__init__(f"lease lost for job {job_id}")
+        self.job_id = job_id
+
+
+def retry_delay_upper_bound(attempts: int) -> int:
+    """``min(300, 2**attempts)`` seconds (plan 8.2); ``attempts`` is the value after the claim."""
+    if attempts < 1:
+        raise ValueError("attempts must be >= 1 for a claimed job")
+    return min(RETRY_DELAY_CAP_SECONDS, 1 << min(attempts, _MAX_EXPONENT))
+
+
+def retry_delay_seconds(attempts: int, *, uniform: UniformFn) -> float:
+    """``uniform(0, min(300, 2**attempts))`` with the injected random source, clamped to range."""
+    upper = float(retry_delay_upper_bound(attempts))
+    value = uniform(0.0, upper)
+    return min(max(value, 0.0), upper)
+
+
+@dataclass(frozen=True)
+class FailureDecision:
+    job_status: JobStatus
+    delay_seconds: float | None
+    # None: the version row is left untouched (it already serves a READY generation).
+    version_status: VersionIndexStatus | None
+
+
+def decide_failure(
+    *,
+    attempts: int,
+    max_attempts: int,
+    retryable: bool,
+    has_active_generation: bool,
+    uniform: UniformFn,
+) -> FailureDecision:
+    """Pure fence-free decision: retry only when retryable and attempts remain."""
+    if retryable and attempts < max_attempts:
+        delay = retry_delay_seconds(attempts, uniform=uniform)
+        version = None if has_active_generation else VersionIndexStatus.RETRY_WAIT
+        return FailureDecision(JobStatus.RETRY_WAIT, delay, version)
+    version = None if has_active_generation else VersionIndexStatus.FAILED
+    return FailureDecision(JobStatus.DEAD, None, version)
+
+
+def _validate_code(code: str) -> str:
+    if _ERROR_CODE.fullmatch(code) is None:
+        raise ValidationError("error code must be an upper-case typed identifier", field="code")
+    return code
+
+
+def _validate_lease_seconds(lease_seconds: int) -> None:
+    if lease_seconds <= 0:
+        raise ValueError("lease_seconds must be positive")
+
+
+class JobQueue:
+    """Claim, heartbeat and fail for ``processing_jobs``. Each method is one short transaction."""
+
+    def __init__(self, unit_of_work: UnitOfWork, *, uniform: UniformFn = random.uniform) -> None:
+        self._uow = unit_of_work
+        self._uniform = uniform
+
+    def claim(self, worker_id: str, *, lease_seconds: int) -> JobLease | None:
+        validate_opaque_id(worker_id, field="worker_id", max_chars=128)
+        _validate_lease_seconds(lease_seconds)
+        with self._uow.transaction() as session:
+            repo = JobRepository(session)
+            row = repo.claim_next(worker_id=worker_id, lease_seconds=lease_seconds)
+            if row is None:
+                return None
+            repo.mark_version_processing(
+                tenant_id=row["tenant_id"], version_id=row["document_version_id"]
+            )
+            return JobLease(
+                job_id=row["id"],
+                tenant_id=row["tenant_id"],
+                document_id=row["document_id"],
+                version_id=row["document_version_id"],
+                worker_id=row["lease_owner"],
+                claim_generation=row["claim_generation"],
+                lease_until=row["lease_until"],
+                pipeline_fingerprint=row["pipeline_fingerprint"],
+                attempt=row["attempts"],
+            )
+
+    def heartbeat(self, lease: JobLease, *, lease_seconds: int) -> bool:
+        """Extend the lease from the DB clock. False when the fence no longer matches."""
+        _validate_lease_seconds(lease_seconds)
+        with self._uow.transaction() as session:
+            changed = JobRepository(session).extend_lease(lease, lease_seconds=lease_seconds)
+            return changed == 1
+
+    def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None:
+        """Record a typed failure. Raises ``LeaseLost`` and changes nothing for a stale worker."""
+        _validate_code(code)
+        with self._uow.transaction() as session:
+            repo = JobRepository(session)
+            job = repo.lock_fenced_job(lease)
+            if job is None:
+                raise LeaseLost(lease.job_id)
+            has_active = repo.lock_version_has_active(
+                tenant_id=lease.tenant_id, version_id=job["document_version_id"]
+            )
+            decision = decide_failure(
+                attempts=job["attempts"],
+                max_attempts=job["max_attempts"],
+                retryable=retryable,
+                has_active_generation=has_active,
+                uniform=self._uniform,
+            )
+            if decision.job_status is JobStatus.RETRY_WAIT:
+                assert decision.delay_seconds is not None
+                changed = repo.schedule_retry(
+                    lease, code=code, delay_seconds=decision.delay_seconds
+                )
+            else:
+                changed = repo.mark_dead(lease, code=code)
+            if changed != 1:
+                raise LeaseLost(lease.job_id)
+            if decision.version_status is not None:
+                repo.set_version_failure(
+                    tenant_id=lease.tenant_id,
+                    version_id=job["document_version_id"],
+                    index_status=decision.version_status.value,
+                    code=code,
+                )

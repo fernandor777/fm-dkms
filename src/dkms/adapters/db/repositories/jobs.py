@@ -1,19 +1,209 @@
-"""processing_jobs inserts (upload path). Upload never takes job locks (plan 5.3)."""
+"""processing_jobs access: upload-path inserts (plan 5.3) and the leased queue (plan 8.2, MVP-016a).
+
+Upload never takes job locks. Queue methods are fenced: every write names the job ID, tenant,
+lease owner, claim generation and status, and checks the database clock for lease expiry.
+Repositories never begin, commit or roll back; ``dkms.application.job_queue`` owns the transaction.
+"""
 
 from __future__ import annotations
 
 import uuid
+from typing import Any, Final, cast
 
-from sqlalchemy import func
+from sqlalchemy import CursorResult, func, text
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 
 from dkms.adapters.db.models import ProcessingJobRow
-from dkms.domain.jobs import JobKind, JobStatus
+from dkms.domain.jobs import JobKind, JobLease, JobStatus
+
+# Plan 8.2 reference claim SQL, verbatim apart from the bound parameter placeholders.
+CLAIM_SQL: Final = """
+WITH candidate AS (
+    SELECT id
+    FROM processing_jobs
+    WHERE attempts < max_attempts
+      AND (
+        (status IN ('PENDING', 'RETRY_WAIT') AND next_attempt_at <= clock_timestamp())
+        OR (status = 'LEASED' AND lease_until < clock_timestamp())
+      )
+    ORDER BY next_attempt_at, created_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+UPDATE processing_jobs AS j
+SET status = 'LEASED',
+    lease_owner = :worker_id,
+    lease_until = clock_timestamp() + make_interval(secs => :lease_seconds),
+    attempts = j.attempts + 1,
+    claim_generation = j.claim_generation + 1,
+    updated_at = clock_timestamp()
+FROM candidate c
+WHERE j.id = c.id
+RETURNING j.*
+"""
+
+_HEARTBEAT_SQL: Final = """
+UPDATE processing_jobs
+SET lease_until = clock_timestamp() + make_interval(secs => :lease_seconds),
+    updated_at = clock_timestamp()
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND lease_owner = :worker_id
+  AND claim_generation = :claim_generation
+  AND status = 'LEASED'
+  AND lease_until > clock_timestamp()
+"""
+
+_LOCK_FENCED_JOB_SQL: Final = """
+SELECT id, tenant_id, document_version_id, attempts, max_attempts
+FROM processing_jobs
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND lease_owner = :worker_id
+  AND claim_generation = :claim_generation
+  AND status = 'LEASED'
+  AND lease_until > clock_timestamp()
+FOR UPDATE
+"""
+
+_SCHEDULE_RETRY_SQL: Final = """
+UPDATE processing_jobs
+SET status = 'RETRY_WAIT',
+    next_attempt_at = clock_timestamp() + make_interval(secs => :delay_seconds),
+    lease_owner = NULL,
+    lease_until = NULL,
+    last_error_code = :code,
+    last_error_detail = NULL,
+    updated_at = clock_timestamp()
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND lease_owner = :worker_id
+  AND claim_generation = :claim_generation
+  AND status = 'LEASED'
+  AND lease_until > clock_timestamp()
+"""
+
+_MARK_DEAD_SQL: Final = """
+UPDATE processing_jobs
+SET status = 'DEAD',
+    lease_owner = NULL,
+    lease_until = NULL,
+    last_error_code = :code,
+    last_error_detail = NULL,
+    updated_at = clock_timestamp()
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND lease_owner = :worker_id
+  AND claim_generation = :claim_generation
+  AND status = 'LEASED'
+  AND lease_until > clock_timestamp()
+"""
+
+# Version index state moves only while no READY generation is published (plan 5.3): a failed
+# reindex must never change the state of a version that already serves a READY generation.
+_LOCK_VERSION_SQL: Final = """
+SELECT (active_index_generation_id IS NOT NULL) AS has_active
+FROM document_versions
+WHERE tenant_id = :tenant_id AND id = :version_id
+FOR UPDATE
+"""
+
+_VERSION_PROCESSING_SQL: Final = """
+UPDATE document_versions
+SET index_status = 'PROCESSING'
+WHERE tenant_id = :tenant_id
+  AND id = :version_id
+  AND active_index_generation_id IS NULL
+"""
+
+_VERSION_FAILURE_SQL: Final = """
+UPDATE document_versions
+SET index_status = :index_status,
+    error_code = :code
+WHERE tenant_id = :tenant_id
+  AND id = :version_id
+  AND active_index_generation_id IS NULL
+"""
+
+
+def _rowcount(result: object) -> int:
+    return int(cast(CursorResult[Any], result).rowcount)
+
+
+def _fence(lease: JobLease) -> dict[str, object]:
+    return {
+        "job_id": lease.job_id,
+        "tenant_id": lease.tenant_id,
+        "worker_id": lease.worker_id,
+        "claim_generation": lease.claim_generation,
+    }
 
 
 class JobRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    # -- leased queue (MVP-016a) ----------------------------------------------
+
+    def claim_next(self, *, worker_id: str, lease_seconds: int) -> RowMapping | None:
+        """Run the plan 8.2 claim statement; the returned row is the claimed job (or None)."""
+        result = self._session.execute(
+            text(CLAIM_SQL), {"worker_id": worker_id, "lease_seconds": lease_seconds}
+        )
+        return result.mappings().first()
+
+    def mark_version_processing(self, *, tenant_id: str, version_id: uuid.UUID) -> None:
+        self._session.execute(
+            text(_VERSION_PROCESSING_SQL), {"tenant_id": tenant_id, "version_id": version_id}
+        )
+
+    def extend_lease(self, lease: JobLease, *, lease_seconds: int) -> int:
+        """Fenced heartbeat. Returns the number of rows changed (0 means the lease is lost)."""
+        result = self._session.execute(
+            text(_HEARTBEAT_SQL), {**_fence(lease), "lease_seconds": lease_seconds}
+        )
+        return _rowcount(result)
+
+    def lock_fenced_job(self, lease: JobLease) -> RowMapping | None:
+        """Lock the job row (first in the lock order) if the fence still matches."""
+        result = self._session.execute(text(_LOCK_FENCED_JOB_SQL), _fence(lease))
+        return result.mappings().first()
+
+    def lock_version_has_active(self, *, tenant_id: str, version_id: uuid.UUID) -> bool:
+        """Lock the version row (second in the lock order); True when a generation is active."""
+        has_active: bool = self._session.execute(
+            text(_LOCK_VERSION_SQL), {"tenant_id": tenant_id, "version_id": version_id}
+        ).scalar_one()
+        return has_active
+
+    def schedule_retry(self, lease: JobLease, *, code: str, delay_seconds: float) -> int:
+        """Fenced RETRY_WAIT; ``next_attempt_at`` is the DB clock plus the delay."""
+        result = self._session.execute(
+            text(_SCHEDULE_RETRY_SQL),
+            {**_fence(lease), "code": code, "delay_seconds": delay_seconds},
+        )
+        return _rowcount(result)
+
+    def mark_dead(self, lease: JobLease, *, code: str) -> int:
+        """Fenced terminal DEAD state."""
+        result = self._session.execute(text(_MARK_DEAD_SQL), {**_fence(lease), "code": code})
+        return _rowcount(result)
+
+    def set_version_failure(
+        self, *, tenant_id: str, version_id: uuid.UUID, index_status: str, code: str
+    ) -> None:
+        self._session.execute(
+            text(_VERSION_FAILURE_SQL),
+            {
+                "tenant_id": tenant_id,
+                "version_id": version_id,
+                "index_status": index_status,
+                "code": code,
+            },
+        )
+
+    # -- upload path ------------------------------------------------------------
 
     def insert_pending_index_job(
         self,
