@@ -83,6 +83,10 @@ persistent database volume `dkms-dev-pgdata`.
 Settings are environment variables prefixed with `DKMS_` (see `src/dkms/config.py`). Production mode
 (`DKMS_ENVIRONMENT=production`) rejects fake adapters and debug mode.
 
+`DKMS_DATABASE_URL` (the application DSN, in `.env`) must use the least-privilege `dkms_runtime` role.
+The `dkms` role is the migrator and schema owner: its DSN (`DKMS_MIGRATION_DATABASE_URL`) is for
+`alembic`, `make migrate` and `make seed-profiles` only. See `docs/environment.md`.
+
 ## API
 
 Base path `/v1`. Identity comes from trusted gateway headers: `X-User-Id` and `X-Tenant-Id`

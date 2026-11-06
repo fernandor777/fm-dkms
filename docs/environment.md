@@ -143,7 +143,8 @@ extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `DKMS_MIGRATION_DATABASE_URL` | `alembic` (`migrations/env.py`), `migrate` service, tests | Migrator/owner DSN, `postgresql+psycopg://`. Required; the runtime DSN is never read by migrations. |
+| `DKMS_DATABASE_URL` | API and worker processes (host runs and `api` service) | Application DSN. Must use the `dkms_runtime` role, for example `postgresql+psycopg://dkms_runtime:<DEV_RUNTIME_PG_PASSWORD>@localhost:15432/dkms` on the dev stack. Never the `dkms` role. Goes in `.env` (see `.env.example`). |
+| `DKMS_MIGRATION_DATABASE_URL` | `alembic` (`migrations/env.py`), `make seed-profiles` (`dkms.cli`), `migrate` service, tests | Migrator/owner DSN (role `dkms`), `postgresql+psycopg://`. Migrations and seeding only. Never use it to run the API or worker. Export it in the shell; do not put it in `.env` (Settings rejects it there). The runtime DSN is never read by migrations. |
 | `DKMS_RUNTIME_DB_PASSWORD` | `postgres` container → `infra/postgres-init/01-roles.sql` | Password for the `dkms_runtime` login role. Dev default `CHANGE_ME`; test `dkms-test-only`. |
 | `DEV_RUNTIME_PG_PASSWORD` | `compose.yaml` (shell only) | Dev override for the runtime role password. Export it in the shell; do not put it in `.env`. |
 | `DKMS_TEST_RUNTIME_DATABASE_URL` | `tests/integration` | Login DSN of `dkms_runtime` on the `dkms` database. Its password is reused for throwaway databases. |
@@ -187,6 +188,7 @@ Ordering and credentials (MVP-006 review round 2):
   migrator DSN:
 
   ```
+  # Migrator DSN (role dkms), shell only, for seeding. Never for the API.
   DKMS_MIGRATION_DATABASE_URL=postgresql+psycopg://dkms:<password>@<host>:5432/dkms \
     python -m dkms.cli seed-profile --tenant-id <tenant> [--model-revision <revision>]
   make seed-profiles TENANT=<tenant> [MODEL_REVISION=<revision>]
