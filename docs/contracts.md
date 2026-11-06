@@ -124,3 +124,66 @@ These are narrow and recorded here; none changes a plan decision.
     domain value types. Plan 6 does not assign them a module; `ports/` imports them.
 16. **Parser/artifact `schema_version = 1`** is `PARSER_ARTIFACT_SCHEMA_VERSION`. The plan
     does not give a pipeline schema version, so none is defined here.
+
+## Identity and authorization (MVP-009)
+
+Implemented in `adapters/identity/trusted_headers.py`, `domain/authorization.py`,
+`adapters/db/scope.py` and `api/dependencies.py`. Plan sections 2, 7, 8.4.
+
+**Header identity is not an authentication boundary.** `X-User-Id`, `X-Tenant-Id` and
+`X-User-Roles` are trusted only because the gateway or reverse proxy in front of the API
+authenticates the caller, removes every client-supplied `X-User-*` and `X-Tenant-*` header,
+and sets them from the authenticated session. Direct API ingress must be blocked in pilot
+deployments. The spoofed-header proxy test is MVP-032.
+
+- `DKMS_AUTH_MODE` has one value, `trusted_headers`. Any other value fails settings
+  validation (`Settings` is typed `Literal`), so there is no runtime mode branch.
+  If application settings are missing from `app.state`, `get_identity` returns a 500
+  `INTERNAL_ERROR` problem.
+- `X-User-Id` and `X-Tenant-Id` are required and must each occur exactly once. Names are
+  compared case-insensitively on the raw ASGI headers. Duplicates are rejected, including
+  differing-case duplicates. Duplicate `X-User-Roles` is also rejected.
+- Values are UTF-8, not trimmed. Surrounding whitespace, blank values, control and bidi
+  characters, and values over 128 characters are rejected by `validate_opaque_id`.
+- `X-User-Roles` is an optional comma-separated list (`A,B` format). The value is split on
+  `,` and each token is compared exactly: case-sensitive, with no trimming. Only `DKMS_ADMIN`
+  is recognized. Unknown roles grant nothing. A token with surrounding whitespace is an
+  unknown role, so `DKMS_ADMIN,foo` is admin, while `foo, DKMS_ADMIN`, `DKMS_ADMIN ` and
+  ` DKMS_ADMIN` are not.
+- User IDs whose NFKC-casefolded form starts with `system:` (the reserved namespace of
+  `SYSTEM_WORKER_USER_ID = "system:worker"`) are never accepted from headers. This also
+  catches fullwidth-colon and long-s lookalikes. `system_worker_identity()` is the only way to construct
+  the worker identity, and it grants no admin role.
+- Any rejection is a generic 401 `UNAUTHENTICATED`. The response never echoes header values.
+  The internal reason is logged at WARNING on logger `dkms.api.identity` with the request ID.
+  Header values are never logged. The request ID comes from `RequestIdMiddleware`
+  (generated when absent or unsafe).
+
+**Policy (pure, `domain/authorization.py`).** Tenant equality is evaluated first, as an outer
+AND. Admin means `DKMS_ADMIN` in roles and the same tenant.
+
+| Function | Rule |
+|---|---|
+| `can_read_document(identity, DocumentFacts)` | same tenant AND (owner OR visibility TENANT OR admin) |
+| `can_write_document(identity, DocumentFacts)` | same tenant AND (owner OR admin); TENANT visibility grants no write, append or association |
+| `can_manage_collection(identity, CollectionFacts)` | same tenant AND (owner OR admin); collections are PRIVATE only |
+
+Collection membership grants no document permission.
+
+**SQL scope (`adapters/db/scope.py`).** The predicates are SQLAlchemy 2.0 expressions with the
+structure `tenant_id = :tenant AND (owner = :user OR visibility = 'TENANT' OR <admin>)`.
+`<admin>` is `true()` or `false()` from `identity.is_admin`. It is never a SQL column. When
+an OR group collapses to one term, SQLAlchemy drops the parentheses, but the tenant comparison
+stays a top-level AND term. Helpers take an `IdentityContext` only:
+`readable_documents_stmt`, `get_readable_document_stmt`, `get_writable_document_stmt`,
+`get_owned_collection_stmt` and `readable_version_stmt`.
+Lifecycle options: `readable_documents_stmt` lists ACTIVE documents by default.
+`get_readable_document_stmt` returns archived documents unless
+`lifecycle_status=ACTIVE` is passed. `get_writable_document_stmt` excludes ARCHIVED
+documents unless `include_archived=True` is passed. Lifecycle is a state gate, not part of
+the pure policy. The version helper joins the version
+to its path document, so a forged document/version pair matches no row.
+
+**Uniform denial (`api/dependencies.py`).** `require_found(row_or_none, code)` accepts
+`DOCUMENT_NOT_FOUND` or `COLLECTION_NOT_FOUND`. Missing and inaccessible resources produce
+the same 404 status, code and detail, and the detail carries no resource data.

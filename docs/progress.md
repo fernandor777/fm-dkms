@@ -87,3 +87,12 @@ Driver decisions: four 0001 tests rewritten to publish a READY generation first 
 Validation: driver re-ran make check 0 and make test-integration 0 (202 passed); worker ran twice, plus populated 0002->0003, dev make migrate.
 App-level (not DB) checks left to MVP-022: chunk_count vs actual rows, embedding hash vs chunk hash, claim_generation vs job fence.
 Next: MVP-009
+
+Issue: MVP-009
+Status: ACCEPTED (direct driver review of scope.py and trusted_headers.py)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: domain/{identity,authorization}.py, adapters/identity/trusted_headers.py, adapters/db/scope.py, api/dependencies.py, tests/{unit,security}/*, docs/contracts.md
+Decisions: tenant is always the outer AND term (asserted on compiled SQL); duplicate roles header -> 401; whole `system:` user namespace reserved; get-by-id does not filter ARCHIVED (list does); SQL==pure-policy parity test over 5 identities; dkms.domain.authorization added to import-isolation test by driver.
+Validation: driver re-ran make check 0, test-unit pass, test-integration 0.
+Not run: gateway header-spoof test (MVP-032).
+Next: MVP-010

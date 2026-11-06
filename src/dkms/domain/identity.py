@@ -4,6 +4,7 @@ Identity arrives from trusted headers set by the gateway, never from request JSO
 Only roles in the ``Role`` allowlist survive parsing.
 """
 
+import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -14,6 +15,11 @@ HEADER_USER_ID: Final = "X-User-Id"
 HEADER_TENANT_ID: Final = "X-Tenant-Id"
 HEADER_USER_ROLES: Final = "X-User-Roles"
 
+# Internal worker identity (plan 8.2). It is never obtainable from headers: any user ID in the
+# reserved ``system:`` namespace is rejected by the trusted-header adapter (MVP-009).
+SYSTEM_WORKER_USER_ID: Final = "system:worker"
+RESERVED_USER_ID_PREFIX: Final = "system:"
+
 
 class Role(StrEnum):
     """Trusted roles. Only ``DKMS_ADMIN`` grants cross-owner access (plan section 2)."""
@@ -22,11 +28,26 @@ class Role(StrEnum):
 
 
 def parse_roles(raw: str | None) -> frozenset[str]:
-    """Parse a comma-separated ``X-User-Roles`` value, keeping only allowlisted roles."""
+    """Parse a comma-separated ``X-User-Roles`` value, keeping only allowlisted roles.
+
+    Strict: the value is split on ``,`` and each token is compared exactly (case-sensitive,
+    no trimming). A token with surrounding whitespace is an unknown role and grants nothing,
+    so ``"foo, DKMS_ADMIN"`` and ``"DKMS_ADMIN "`` grant no admin role.
+    """
     if not raw:
         return frozenset()
     allowed = {role.value for role in Role}
-    return frozenset(part.strip() for part in raw.split(",") if part.strip() in allowed)
+    return frozenset(token for token in raw.split(",") if token in allowed)
+
+
+def is_reserved_user_id(value: str) -> bool:
+    """True for IDs whose NFKC-casefolded form starts with the reserved ``system:`` prefix.
+
+    NFKC folds compatibility characters, so fullwidth colon (U+FF1A) and long s (U+017F)
+    are caught as well as ASCII ``system:`` in any letter case.
+    """
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    return normalized.startswith(RESERVED_USER_ID_PREFIX)
 
 
 @dataclass(frozen=True)
@@ -46,3 +67,17 @@ class IdentityContext:
     @property
     def is_admin(self) -> bool:
         return Role.DKMS_ADMIN in self.roles
+
+
+def system_worker_identity(tenant_id: str, request_id: str) -> IdentityContext:
+    """Internal worker identity for scheduler/worker code paths. Grants no admin role.
+
+    Only trusted in-process code may construct it. The HTTP adapter never does (see
+    ``is_reserved_user_id``), so a client cannot impersonate the worker.
+    """
+    return IdentityContext(
+        tenant_id=tenant_id,
+        user_id=SYSTEM_WORKER_USER_ID,
+        roles=frozenset(),
+        request_id=request_id,
+    )
