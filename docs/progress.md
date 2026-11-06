@@ -113,3 +113,12 @@ Files: src/dkms/api/upload/*, config.py (upload_multipart_overhead_bytes), main.
 Validation: driver re-ran make check 0, make test-unit 532 passed.
 Deferred to worker (post-202): PDF page count/encryption in object streams, real decompressed DOCX sizes, DOCX XML well-formedness.
 Next: MVP-012
+
+Issue: MVP-012a (service layer; parent MVP-012 accepted after 012b route)
+Status: ACCEPTED (subtask; direct driver review of document_service.py)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: application/{document_service,pipeline,unit_of_work}.py, adapters/db/repositories/*, api/errors.py (+STORAGE_UNAVAILABLE 503, recorded contract addition), ADR 004, tests
+Protocol: precheck collections (no rows on failure) -> reserve (ON CONFLICT DO NOTHING + FOR UPDATE; updated_at is the fencing token) -> put object with no connection checked out -> optional lease refresh -> single final tx (operation lock, collections ORDER BY id FOR UPDATE, doc/version/pointer/refs/memberships/job/audit, COMMITTED + stored 202 body).
+Deviations accepted: service raises UploadError (mapped to ProblemError in 012b); row_revision is 2 after creation; committed replay skips collection pre-check.
+Validation: driver re-ran make check 0, make test-integration 0.
+Next: MVP-012b

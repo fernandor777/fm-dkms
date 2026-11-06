@@ -11,8 +11,6 @@ different identity is a conflict, and the command refuses to run (exit 1).
 
 from __future__ import annotations
 
-import hashlib
-import unicodedata
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
@@ -20,23 +18,14 @@ from enum import StrEnum
 from sqlalchemy import Engine, text
 
 from dkms.domain import validate_opaque_id
+from dkms.domain.embedding_spec import (  # noqa: F401 (re-exported for the seeding API)
+    PREPROCESSING_SPEC,
+    preprocessing_hash,
+)
 
 EMBEDDING_MODEL_ID = "BAAI/bge-m3"
 EMBEDDING_DIMENSIONS = 1024
 DISTANCE_METRIC = "cosine"
-
-# Documented preprocessing contract. Its SHA-256 is stored as embedding_profiles.preprocessing_hash.
-# Changing this text changes the hash, so every existing profile must be replaced by a new one.
-# The text carries no instruction prefix: BGE-M3 dense passages and queries are embedded raw.
-PREPROCESSING_SPEC = (
-    "dkms-embedding-preprocessing v1\n"
-    "unicode: NFC normalization of the input text\n"
-    "whitespace: CRLF and CR become LF; each run of whitespace becomes one ASCII space;\n"
-    "    leading and trailing whitespace is removed\n"
-    "instruction prefix: none, for passages and queries alike\n"
-    "tokenizer: BGE-M3 tokenizer, max_length 512 tokens including special tokens\n"
-    "pooling: CLS token; output is L2-normalized to unit norm (tolerance 1e-3); float32\n"
-)
 
 # Advisory lock keys for seeding (two int4 keys, see seed_profile).
 _LOCK_CLASS = "dkms-embedding-profile-seed"
@@ -59,12 +48,6 @@ class ProfileIdentity:
     normalized: bool
     distance_metric: str
     preprocessing_hash: str
-
-
-def preprocessing_hash() -> str:
-    """Lowercase hex SHA-256 of PREPROCESSING_SPEC (UTF-8)."""
-    normalized_spec = unicodedata.normalize("NFC", PREPROCESSING_SPEC)
-    return hashlib.sha256(normalized_spec.encode("utf-8")).hexdigest()
 
 
 def build_identity(model_revision: str) -> ProfileIdentity:

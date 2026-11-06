@@ -349,3 +349,40 @@ The receiver performs bounded synchronous disk writes and SHA-256 hashing per 64
 `receive_upload`. The route handler must stay `async` only for streaming the body. Format validation
 (`validate_received_upload`, which reads and parses the ZIP/XML package parts) must run through
 `run_in_threadpool`. Do not call it directly on the event loop.
+
+## Initial upload acceptance service (MVP-012a)
+
+Protocol and rationale: `docs/adr/004-upload-acceptance.md`. No HTTP route yet (MVP-012b).
+
+- **Error code added:** `STORAGE_UNAVAILABLE` (503) is in `ErrorCode` and `DEFAULT_STATUS`, the
+  error-code contract test and `tests/contract/snapshots/problem_details.json`. This is the only
+  API-surface change in this issue.
+- **Application errors:** `dkms.application.document_service.UploadError(code, status, detail,
+  headers)`. `code` is a plain string equal to an `ErrorCode` value (`IDEMPOTENCY_KEY_REUSED`,
+  `UPLOAD_IN_PROGRESS`, `COLLECTION_NOT_FOUND`, `COLLECTION_ARCHIVED`, `DOCUMENT_NOT_FOUND`,
+  `STORAGE_UNAVAILABLE`, `INTERNAL_ERROR`). The service does not import `dkms.api`, so it imports no
+  FastAPI. The route maps `UploadError` to `ProblemError`. Domain `ValidationError` is raised for an
+  invalid `Idempotency-Key` (1..128 printable ASCII, no spaces) and invalid commands, and maps to 422.
+- **Entry point:** `DocumentService(session_factory, store, settings, *, hooks=None,
+  lease_refresh_margin=60s).accept_initial_upload(identity, command, upload, idempotency_key)`
+  returns `AcceptedUpload(document_id, version_id, version_number, job_id, index_status,
+  replayed, status_code=202)`. The endpoint scope constant is `POST /v1/documents`.
+- **Request hash:** SHA-256 of canonical JSON (`sort_keys`, compact separators,
+  `ensure_ascii=False`). Covers the body fields, sorted unique references and collection IDs, and the
+  file `{sha256, size_bytes, mime_type, filename}`. Identity is not hashed.
+- **Pipeline fingerprint:** `dkms.application.pipeline.compute_pipeline_fingerprint(settings)`
+  (64 lowercase hex). Covers the parser backend, six limits, chunking 512/64, embedding model ID,
+  revision, dimension 1024 and `preprocessing_hash`. Model ID comes from `settings.embedding_model_id`.
+- **Repositories** (`dkms.adapters.db.repositories`): `UploadOperationRepository`,
+  `DocumentRepository`, `CollectionRepository`, `JobRepository`, `AuditRepository`. They take an
+  injected `Session`, never commit, and use no f-string SQL. `database_now(session)` reads
+  `clock_timestamp()`.
+- **Lock order:** `upload_operations` row (`FOR UPDATE`), then `collections` rows
+  (`ORDER BY id FOR UPDATE`, IDs sorted by UUID value via `lock_order`), then inserts. No
+  `processing_jobs` lock.
+- **Preprocessing spec:** `dkms.domain.embedding_spec` (`PREPROCESSING_SPEC`,
+  `preprocessing_hash()`), standard library only. `dkms.cli.models` re-exports both with the same
+  digest.
+- **Document shape:** version 1 `QUEUED`; `row_revision` 2 after the current pointer is set;
+  `search_version_id` NULL; job `PENDING` with `run_key` = the upload operation ID.
+- **Operation result body:** `result_status` 202 and `result_body` exactly as plan 7.3.

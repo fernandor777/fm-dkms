@@ -19,6 +19,7 @@ DOMAIN_AND_PORT_MODULES = [
     "dkms.domain.jobs",
     "dkms.domain.indexing",
     "dkms.domain.search",
+    "dkms.domain.embedding_spec",
     "dkms.domain.authorization",
     "dkms.ports",
     "dkms.ports.object_store",

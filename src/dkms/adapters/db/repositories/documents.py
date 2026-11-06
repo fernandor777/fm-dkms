@@ -1,0 +1,138 @@
+"""documents, document_versions and document_references writes for the initial upload."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from typing import Any, cast
+
+from sqlalchemy import CursorResult, func, update
+from sqlalchemy.orm import Session
+
+from dkms.adapters.db.models import DocumentReferenceRow, DocumentRow, DocumentVersionRow
+from dkms.adapters.db.scope import get_readable_document_stmt
+from dkms.domain.documents import ExternalReference
+from dkms.domain.identity import IdentityContext
+
+
+class DocumentRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def insert_document(
+        self,
+        *,
+        document_id: uuid.UUID,
+        tenant_id: str,
+        owner_user_id: str,
+        title: str,
+        description: str | None,
+        doc_type: str | None,
+        language: str,
+        metadata: dict[str, Any],
+        visibility: str,
+        created_by: str,
+    ) -> None:
+        """Insert an ACTIVE document with no pointers and row_revision 1; flushed immediately."""
+        self._session.add(
+            DocumentRow(
+                id=document_id,
+                tenant_id=tenant_id,
+                owner_user_id=owner_user_id,
+                title=title,
+                description=description,
+                doc_type=doc_type,
+                language=language,
+                metadata_json=metadata,
+                visibility=visibility,
+                lifecycle_status="ACTIVE",
+                current_version_id=None,
+                search_version_id=None,
+                row_revision=1,
+                created_by=created_by,
+                created_at=func.clock_timestamp(),
+                updated_at=func.clock_timestamp(),
+            )
+        )
+        self._session.flush()
+
+    def insert_version(
+        self,
+        *,
+        version_id: uuid.UUID,
+        tenant_id: str,
+        document_id: uuid.UUID,
+        version_number: int,
+        object_key: str,
+        sha256: str,
+        size_bytes: int,
+        mime_type: str,
+        original_filename: str,
+        source_client: str | None,
+        index_status: str,
+        created_by: str,
+    ) -> None:
+        self._session.add(
+            DocumentVersionRow(
+                id=version_id,
+                tenant_id=tenant_id,
+                document_id=document_id,
+                version_number=version_number,
+                object_key=object_key,
+                sha256=sha256,
+                size_bytes=size_bytes,
+                mime_type=mime_type,
+                original_filename=original_filename,
+                source_client=source_client,
+                index_status=index_status,
+                active_index_generation_id=None,
+                error_code=None,
+                error_summary=None,
+                created_by=created_by,
+                created_at=func.clock_timestamp(),
+            )
+        )
+        self._session.flush()
+
+    def set_current_version(
+        self, *, tenant_id: str, document_id: uuid.UUID, version_id: uuid.UUID
+    ) -> None:
+        """Move the upload pointer; the metadata revision increments with it (plan 5.3)."""
+        stmt = (
+            update(DocumentRow)
+            .where(DocumentRow.tenant_id == tenant_id, DocumentRow.id == document_id)
+            .values(
+                current_version_id=version_id,
+                row_revision=DocumentRow.row_revision + 1,
+                updated_at=func.clock_timestamp(),
+            )
+            # Keep objects already loaded in this session consistent with the new pointer.
+            .execution_options(synchronize_session="fetch")
+        )
+        result = cast(CursorResult[Any], self._session.execute(stmt))
+        if result.rowcount != 1:
+            raise RuntimeError("current version pointer update affected an unexpected row count")
+
+    def insert_references(
+        self,
+        *,
+        tenant_id: str,
+        document_id: uuid.UUID,
+        references: Sequence[ExternalReference],
+    ) -> None:
+        self._session.add_all(
+            DocumentReferenceRow(
+                tenant_id=tenant_id,
+                document_id=document_id,
+                ref_type=reference.ref_type,
+                ref_id=reference.ref_id,
+                relation_kind=reference.relation_kind,
+            )
+            for reference in references
+        )
+        self._session.flush()
+
+    def is_readable(self, identity: IdentityContext, document_id: uuid.UUID) -> bool:
+        """Current read authorization (tenant, owner, TENANT visibility or admin)."""
+        stmt = get_readable_document_stmt(identity, document_id)
+        return self._session.scalars(stmt).first() is not None
