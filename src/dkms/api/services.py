@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session, sessionmaker
 
+    from dkms.application.collection_service import CollectionService
     from dkms.ports.object_store import ObjectStore
 
 __all__ = [
@@ -135,11 +136,13 @@ class ServiceContainer:
         document_service: DocumentAcceptor | None = None,
         version_service: VersionAppender | None = None,
         read_service: ReadService | None = None,
+        collection_service: CollectionService | None = None,
     ) -> None:
         self._settings = settings
         self._documents: DocumentAcceptor | None = document_service
         self._versions: VersionAppender | None = version_service
         self._reads: ReadService | None = read_service
+        self._collections: CollectionService | None = collection_service
         self._backend: _UploadBackend | None = None
         self._built_services = 0
         self._lock = threading.RLock()
@@ -174,6 +177,15 @@ class ServiceContainer:
                         lambda: _build_read_service(self._settings, self._get_backend)
                     )
         return self._reads
+
+    def collections(self) -> CollectionService:
+        if self._collections is None:
+            with self._lock:
+                if self._collections is None:
+                    self._collections = self._build(
+                        lambda: _build_collection_service(self._settings, self._get_backend)
+                    )
+        return self._collections
 
     def close(self) -> None:
         """Dispose the shared engine (application shutdown). Services built earlier stop working."""
@@ -228,3 +240,12 @@ def _build_read_service(
 ) -> ReadService:
     backend = get_backend()
     return ReadService(backend.session_factory, backend.store, settings)
+
+
+def _build_collection_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> CollectionService:
+    from dkms.application.collection_service import CollectionService
+
+    backend = get_backend()
+    return CollectionService(backend.session_factory)

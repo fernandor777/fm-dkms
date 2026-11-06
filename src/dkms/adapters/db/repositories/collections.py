@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
-from dkms.adapters.db.models import CollectionDocumentRow, CollectionRow
-from dkms.adapters.db.scope import collection_owner_predicate
+from dkms.adapters.db.models import CollectionDocumentRow, CollectionRow, DocumentRow
+from dkms.adapters.db.scope import collection_owner_predicate, document_write_predicate
 from dkms.domain.identity import IdentityContext
 
 
@@ -78,3 +80,127 @@ class CollectionRepository:
             .on_conflict_do_nothing(index_elements=["tenant_id", "collection_id", "document_id"])
         )
         self._session.execute(stmt)
+
+
+# ----------------------------------------------------------------------------- MVP-015
+#
+# Collection lifecycle and membership queries. Every query applies ``collection_owner_predicate``
+# (same tenant AND (owner OR same-tenant admin)). Nothing here commits.
+
+
+def _page_key_clause(after: tuple[datetime, uuid.UUID]) -> ColumnElement[bool]:
+    after_at, after_id = after
+    return or_(
+        CollectionRow.created_at < after_at,
+        and_(CollectionRow.created_at == after_at, CollectionRow.id < after_id),
+    )
+
+
+class CollectionLifecycleRepository:
+    """Lock, read, insert, update and membership statements for the MVP-015 routes."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def get_managed(
+        self, identity: IdentityContext, collection_id: uuid.UUID, *, lock: bool
+    ) -> CollectionRow | None:
+        """The row when the caller may manage it, in any lifecycle status.
+
+        ``lock=True`` takes ``FOR UPDATE``. The row is then the current committed version, even
+        when another transaction changed it while this one waited (READ COMMITTED).
+        """
+        stmt = select(CollectionRow).where(
+            CollectionRow.id == collection_id,
+            collection_owner_predicate(identity),
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        return self._session.scalars(stmt).first()
+
+    def add(self, row: CollectionRow) -> None:
+        self._session.add(row)
+        self._session.flush()
+
+    def page(
+        self,
+        identity: IdentityContext,
+        *,
+        status: str,
+        context: tuple[str, str, str | None] | None,
+        after: tuple[datetime, uuid.UUID] | None,
+        limit: int,
+    ) -> list[CollectionRow]:
+        """Manageable collections with one status, newest first. ``limit`` is the page size + 1."""
+        stmt = select(CollectionRow).where(
+            collection_owner_predicate(identity),
+            CollectionRow.lifecycle_status == status,
+        )
+        if context is not None:
+            context_type, context_id, context_system = context
+            stmt = stmt.where(
+                CollectionRow.context_type == context_type,
+                CollectionRow.context_id == context_id,
+            )
+            if context_system is not None:
+                stmt = stmt.where(CollectionRow.context_system == context_system)
+        if after is not None:
+            stmt = stmt.where(_page_key_clause(after))
+        stmt = stmt.order_by(CollectionRow.created_at.desc(), CollectionRow.id.desc()).limit(limit)
+        return list(self._session.scalars(stmt))
+
+    def lock_document_for_attach(
+        self, identity: IdentityContext, document_id: uuid.UUID
+    ) -> tuple[uuid.UUID, str] | None:
+        """Document ID and lifecycle status under ``FOR SHARE`` when the caller may write it.
+
+        TENANT visibility grants no write, so a same-tenant reader gets None here.
+        """
+        stmt = (
+            select(DocumentRow.id, DocumentRow.lifecycle_status)
+            .where(DocumentRow.id == document_id, document_write_predicate(identity))
+            .with_for_update(read=True)
+        )
+        row = self._session.execute(stmt).first()
+        return None if row is None else (row[0], row[1])
+
+    def insert_membership(
+        self, *, tenant_id: str, collection_id: uuid.UUID, document_id: uuid.UUID, added_by: str
+    ) -> datetime | None:
+        """Insert one membership. Returns ``added_at`` when a row was created, else None."""
+        stmt = (
+            pg_insert(CollectionDocumentRow)
+            .values(
+                tenant_id=tenant_id,
+                collection_id=collection_id,
+                document_id=document_id,
+                added_by=added_by,
+            )
+            .on_conflict_do_nothing(index_elements=["tenant_id", "collection_id", "document_id"])
+            .returning(CollectionDocumentRow.added_at)
+        )
+        return self._session.execute(stmt).scalar_one_or_none()
+
+    def membership_added_at(
+        self, *, tenant_id: str, collection_id: uuid.UUID, document_id: uuid.UUID
+    ) -> datetime | None:
+        stmt = select(CollectionDocumentRow.added_at).where(
+            CollectionDocumentRow.tenant_id == tenant_id,
+            CollectionDocumentRow.collection_id == collection_id,
+            CollectionDocumentRow.document_id == document_id,
+        )
+        return self._session.scalars(stmt).first()
+
+    def delete_membership(
+        self, *, tenant_id: str, collection_id: uuid.UUID, document_id: uuid.UUID
+    ) -> bool:
+        stmt = (
+            delete(CollectionDocumentRow)
+            .where(
+                CollectionDocumentRow.tenant_id == tenant_id,
+                CollectionDocumentRow.collection_id == collection_id,
+                CollectionDocumentRow.document_id == document_id,
+            )
+            .returning(CollectionDocumentRow.document_id)
+        )
+        return self._session.execute(stmt).first() is not None

@@ -149,3 +149,13 @@ Driver fix: MVP-013 unit test now expects GET and POST on /versions.
 Validation: driver re-ran make check 0, test-unit 744, test-integration exit 0.
 Open: no integration-level client-disconnect test for downloads (unit-level only).
 Next: MVP-015
+
+Issue: MVP-015
+Status: ACCEPTED (direct driver review of collection_service.py lock sequences)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: application/collection_service.py, repositories/collections.py (CollectionLifecycleRepository), api/v1/collections.py, schemas/collections.py (additive), api/services.py, ADR 007, docs, tests (35 integration + 42 unit)
+Lock order: collection row FOR UPDATE -> document FOR SHARE (write predicate) -> ON CONFLICT DO NOTHING; archive/PATCH take the same collection lock, so attach-vs-archive serializes and never adds after archive.
+Precedence: PATCH 404 > If-Match 412 > ARCHIVED 409 > context 422; attach: 404 collection > 409 archived > 404 document.
+Validation: driver re-ran make check 0, test-unit, test-integration exit 0.
+Open (for user review): archived document attach returns 404 DOCUMENT_NOT_FOUND (no DOCUMENT_ARCHIVED code in plan); CollectionHooks test seam in production code; collections.py route imports private _document_view from reads.py.
+STOP POINT: user requested pausing after MVP-015 for initial review. Next would be MVP-016.

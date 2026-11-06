@@ -31,6 +31,7 @@ __all__ = [
     "CollectionListQuery",
     "CollectionPatch",
     "CollectionView",
+    "MembershipView",
 ]
 
 
@@ -99,15 +100,17 @@ class CollectionView(StrictModel):
 
 
 class CollectionListQuery(ListQuery):
-    """``GET /v1/collections`` filters: optional context pair (type and ID together)."""
+    """``GET /v1/collections`` filters: optional context pair (type and ID together), and an
+    optional system that requires the pair. Only ACTIVE collections are listed."""
 
     context_type: str | None = Field(default=None, min_length=1, max_length=MAX_OPAQUE_ID_CHARS)
     context_id: str | None = Field(default=None, min_length=1, max_length=MAX_OPAQUE_ID_CHARS)
+    context_system: str | None = Field(default=None, min_length=1, max_length=MAX_OPAQUE_ID_CHARS)
 
     @model_validator(mode="after")
     def _check_context_pair(self) -> Self:
         with domain_validation():
-            validate_context(self.context_type, self.context_id, None)
+            validate_context(self.context_type, self.context_id, self.context_system)
         return self
 
 
@@ -115,3 +118,12 @@ class AttachDocument(StrictModel):
     """``POST /v1/collections/{id}/documents`` body."""
 
     document_id: UUID
+
+
+class MembershipView(StrictModel):
+    """``POST /v1/collections/{id}/documents`` response: 201 when created, 200 on replay."""
+
+    collection_id: UUID
+    document_id: UUID
+    added_at: UtcDateTime
+    created: bool

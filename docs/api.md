@@ -157,3 +157,31 @@ version is served.
 - If the object fails while the body is streaming, the connection is cut. A client must never accept a
   short body as complete. A content mismatch found only after the last byte is audited but cannot be
   signalled once the bytes have been sent.
+
+## Collections (MVP-015)
+
+Collections are flat and PRIVATE. Every route requires the owner or a same-tenant admin. A missing,
+other-tenant or not-manageable collection returns the same `404 COLLECTION_NOT_FOUND` body. Client
+JSON cannot set `owner_user_id`, `tenant_id`, `visibility` or `parent_id` (422). Decision record:
+`docs/adr/007-collections.md`.
+
+**ETag and preconditions.** A collection's ETag is `"<row_revision>"` (strong). `PATCH` and `DELETE`
+require `If-Match` with that value. Absent: `428 PRECONDITION_REQUIRED`. Malformed (weak `W/`, `*`,
+unquoted, a list, zero): `412 PRECONDITION_FAILED`. Stale: `412 PRECONDITION_FAILED`.
+
+| Method and path | Behavior |
+|---|---|
+| `POST /v1/collections` | Body `{name, description?, context_type?, context_id?, context_system?}`. 201 with `Location`, `ETag: "1"`, and the collection. |
+| `GET /v1/collections` | Cursor list of ACTIVE collections you manage, newest first. Optional `context_type` and `context_id` (paired), plus `context_system` (needs the pair). `limit` 1..100, default 20. No counts. Archived collections are not listed; fetch them by ID. |
+| `GET /v1/collections/{id}` | 200 with the collection (any status) and its `ETag`. |
+| `PATCH /v1/collections/{id}` | Body fields `name`, `description`, `context_type`, `context_id`, `context_system`. Omitted means unchanged; `null` clears a nullable field; `name: null` is 422. The merged context pair is validated. 200 with the new `ETag`. A body with no effective change (empty, or values equal to the stored ones) is a no-op: 200, same `ETag`, no revision bump. 409 `COLLECTION_ARCHIVED` if archived. |
+| `DELETE /v1/collections/{id}` | Archive. 204 with the new `ETag`. Already archived at the current revision is 204 with no change. Memberships and documents are kept. A stale `If-Match` is 412 even when archived. |
+| `POST /v1/collections/{id}/documents` | Body `{document_id}`. 201 with `{collection_id, document_id, added_at, created: true}` when new, 200 with `created: false` on replay. The collection must be manageable and ACTIVE (409 if archived). The document must be writable by you (owner or admin) and ACTIVE, otherwise 404 `DOCUMENT_NOT_FOUND`. TENANT visibility does not allow association. |
+| `DELETE /v1/collections/{id}/documents/{document_id}` | Idempotent 204. The collection must be manageable (even if archived). An existing membership is always removed, even if the document is no longer readable by you. Only when no membership exists is the document required to be readable (else 404 `DOCUMENT_NOT_FOUND`). |
+| `GET /v1/collections/{id}/documents` | Cursor list of member documents you may read (`DocumentDetailView`, with `current_version_id`, `search_version_id` and `processing`), newest first. Hidden members are omitted without a count. Works on archived collections. |
+
+Attach precedence: collection 404, then collection ARCHIVED (409), then document 404.
+Patch precedence: collection 404, then `If-Match` (412), then ARCHIVED (409), then context validation (422).
+
+Archived collections refuse new uploads with `collection_ids` (409) and filtering with
+`GET /v1/documents?collection_id=` (409). Their membership rows are kept.

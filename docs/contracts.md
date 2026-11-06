@@ -498,3 +498,40 @@ Decision record: `docs/adr/006-read-apis.md`. Endpoint documentation: `docs/api.
 - **Ambiguities resolved here:** archived documents are readable by ID and history and content, but
   hidden from the list. A failed success-audit write aborts the download (fail closed). A denied-audit
   write failure is logged and does not change the 404.
+
+## Collection lifecycle and membership (MVP-015)
+
+Decision record: `docs/adr/007-collections.md`. Endpoint documentation: `docs/api.md`.
+
+- **Service:** `dkms.application.collection_service.CollectionService(session_factory, hooks=)`.
+  Methods: `create`, `update(identity, id, expected_revision=, command=)`,
+  `archive(identity, id, expected_revision=)` (returns the revision to use as the ETag),
+  `attach` (returns `MembershipRecord`), `detach` (returns whether a row was deleted), `get`,
+  `list_collections(identity, status=, context=, after=, limit=)` and
+  `list_members(identity, id, after=, limit=)` (returns `PageResult[DocumentRecord]`).
+  Failures raise `CollectionError(code, status, detail)`; the route maps it to problem+json.
+- **Helpers:** `merged_context(current_triple, PatchCollectionCommand)` validates the merged
+  context pair and returns the new triple. Route helpers `format_etag(revision)` and
+  `parse_if_match(header)` live in `dkms.api.v1.collections`. `parse_if_match` raises
+  `ProblemError` with `PRECONDITION_REQUIRED` (absent) or `PRECONDITION_FAILED` (malformed).
+- **Repository:** `dkms.adapters.db.repositories.collections.CollectionLifecycleRepository`:
+  `get_managed(lock=)`, `add`, `page`, `lock_document_for_attach` (`FOR SHARE`),
+  `insert_membership` (`ON CONFLICT DO NOTHING RETURNING`), `membership_added_at`,
+  `delete_membership`. The earlier `CollectionRepository` (upload attachment) is unchanged.
+- **Container:** `ServiceContainer.collections()` shares the single backend. `collection_service=`
+  injects a fake.
+- **Hooks:** `CollectionHooks.on_collection_locked(operation)` is a deliberately inert seam. It is
+  called inside the collection row lock in `update`, `archive`, `attach` and `detach`, and only
+  tests set it, to hold a transaction at a known point. Production never sets it.
+- **Schemas (additive):** `CollectionListQuery.context_system` (requires the pair) and
+  `MembershipView(collection_id, document_id, added_at, created)`. The `CollectionCreate`,
+  `CollectionPatch` and `CollectionView` snapshots are unchanged.
+- **Audit:** `COLLECTION_CREATED`, `COLLECTION_UPDATED`, `COLLECTION_ARCHIVED`,
+  `COLLECTION_DOCUMENT_ATTACHED`, `COLLECTION_DOCUMENT_DETACHED` (outcome `SUCCESS`, `collection_id`
+  set, `document_id` set for membership actions). Only real transitions are audited.
+- **Transactions:** one `Session.begin()` per public method, SQL only, no object IO. Repositories do
+  not commit. Reads use the same `SET TRANSACTION READ ONLY` pattern as the read service.
+- **Ambiguities resolved here:** archived documents cannot be attached and return 404
+  `DOCUMENT_NOT_FOUND`. Member listing works on archived collections. Detach deletes first and
+  requires the document to be readable only when no membership row existed (any lifecycle status).
+  PATCH changes only fields whose effective value differs from the locked row.
