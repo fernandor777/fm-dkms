@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import io
 import random
+import re
 import tempfile
 import zipfile
 from collections.abc import AsyncIterator, Iterator
@@ -233,6 +234,58 @@ def test_pdf_without_eof_marker_is_422(temp_root: Path) -> None:
 def test_encrypted_pdf_marker_in_trailer_is_422(temp_root: Path) -> None:
     body = _file_body(make_pdf(trailer_extra=b"/Encrypt 3 0 R"), "enc.pdf")
     _expect(ErrorCode.INVALID_DOCUMENT, 422, body)
+
+
+def _xref_stream_pdf() -> bytes:
+    """Cross-reference stream instead of a classic table; no real stream data (not parsed)."""
+    head = (
+        b"%PDF-1.5\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
+    )
+    xref_stream = (
+        b"3 0 obj\n<< /Type /XRef /Size 4 /W [1 1 1] /Root 1 0 R /Length 0 >>\n"
+        b"stream\n\nendstream\nendobj\n"
+    )
+    return head + xref_stream + b"startxref\n" + str(len(head)).encode() + b"\n%%EOF\n"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(b"%PDF-1.7\n%%EOF", id="header-and-eof-only"),
+        pytest.param(re.sub(rb"startxref\s+\d+\n", b"", make_pdf()), id="no-startxref"),
+        pytest.param(
+            re.sub(rb"startxref\s+\d+", b"startxref\n999999", make_pdf()), id="offset-past-eof"
+        ),
+        pytest.param(re.sub(rb"startxref\s+\d+", b"startxref\n0", make_pdf()), id="offset-zero"),
+        pytest.param(make_pdf().replace(b"/Root 1 0 R", b"/Info 1 0 R"), id="no-root"),
+        pytest.param(make_pdf() + b"junk\n", id="data-after-eof"),
+        pytest.param(make_pdf() + b"%%EOF junk\n", id="second-eof-with-text"),
+    ],
+)
+def test_malformed_pdf_structure_is_422(temp_root: Path, data: bytes) -> None:
+    _expect(ErrorCode.INVALID_DOCUMENT, 422, _file_body(data, "bad.pdf"))
+
+
+def test_classic_xref_and_trailer_pdf_is_accepted(temp_root: Path) -> None:
+    data = make_pdf()
+    assert _outcome(_file_body(data, "classic.pdf"), _roomy()).size_bytes == len(data)
+
+
+def test_xref_stream_pdf_is_accepted(temp_root: Path) -> None:
+    data = _xref_stream_pdf()
+    assert _outcome(_file_body(data, "xrefstm.pdf"), _roomy()).size_bytes == len(data)
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [b"\r\n", b"\n\n", b" \t\x00\n", b"\r"],
+    ids=["crlf", "blank-lines", "mixed-whitespace-with-nul", "bare-cr"],
+)
+def test_trailing_whitespace_after_eof_is_accepted(temp_root: Path, suffix: bytes) -> None:
+    data = make_pdf()[: -len(b"\n")] + suffix
+    assert _outcome(_file_body(data, "ws.pdf"), _roomy()).size_bytes == len(data)
 
 
 # -- DOCX --------------------------------------------------------------------------------
@@ -467,7 +520,7 @@ def test_literal_encrypt_text_in_content_stream_is_not_treated_as_encrypted(
 ) -> None:
     data = (
         b"%PDF-1.4\n1 0 obj\n<< >>\nstream\nBT (/Encrypt is just text) Tj ET\nendstream\n"
-        b"endobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+        b"endobj\ntrailer\n<< /Root 1 0 R >>\nstartxref\n9\n%%EOF\n"
     )
     assert _outcome(_file_body(data, "c.pdf"), _roomy()).size_bytes == len(data)
 

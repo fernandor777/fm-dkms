@@ -145,3 +145,48 @@ hashed. Identity is part of the key binding.
   returns 409 before any object write.
 - Collections are checked twice (pre-check and final lock). A collection archived in between
   yields 409 and commits nothing.
+
+## Amendment 2026-11-06: structural PDF checks at upload
+
+Status: accepted. Scope: `dkms.api.upload.validation._validate_pdf` only. No new error code, status
+or response shape; the change adds 422 `INVALID_DOCUMENT` rejections.
+
+### Context
+
+MVP-011 accepted a PDF on its `%PDF-` header and a `%%EOF` marker in the last 4 KiB. The bytes
+`%PDF-1.7\n%%EOF` passed, which contradicts the MVP-011 rule that fake PDFs are rejected at upload.
+
+### Decision
+
+Before 202, `_validate_pdf` also requires (each failure is 422 `INVALID_DOCUMENT`):
+
+1. `%%EOF` is the final token: only NUL, TAB, LF, FF, CR or SPACE follows it, within the last 4 KiB.
+2. A `startxref` in the last 4 KiB with an integer offset where `0 < offset < file size`. The last
+   occurrence in that window is used.
+3. An indirect `/Root N G R` reference in the first 4 KiB or the last 64 KiB.
+4. A `trailer <<` dictionary or a `/Type /XRef` marker in the first 4 KiB or the last 64 KiB.
+
+The existing best-effort `/Encrypt N G R` check is unchanged. The checks are byte-pattern and window
+tests only. No object, xref table or xref stream is parsed, and no offset is followed.
+
+### Rationale
+
+Mainstream PDF writers always emit these markers, and the tokens are cheap to find. Their absence
+catches truncated, concatenated or hand-made files that the header and `%%EOF` tests let through,
+without adding a parser to the request path (ADR 004 keeps parsing out of the upload route).
+
+### Explicit limits
+
+- **Not a structure check.** A file can carry the right tokens in the right places and still be a
+  broken PDF. The following are not checked at upload: whether xref offsets point at real objects,
+  xref table or stream consistency, whether `/Root` resolves, object numbering, page count,
+  linearization hints, and encryption referenced only from object streams. The worker (MVP-018) is
+  authoritative for these and reports failures as typed FAILED jobs.
+- **Marker matching is textual.** The patterns can match inside string or stream content. A marker
+  that falls outside the scanned windows, or is written in a different form (for example a comment
+  between `trailer` and `<<`), is not seen, so a valid file can be rejected. This is accepted as the
+  cost of not parsing.
+- **Trailing bytes are rejected.** Bytes after `%%EOF` other than PDF whitespace are now a 422, even
+  when the file is otherwise valid. Some producers append such bytes; they are rejected by design.
+- **Windows are fixed.** Head and tail scans stay at 4 KiB and 64 KiB. A file whose trailer or
+  `/Root` lies outside those windows is rejected, not accepted on a later scan.

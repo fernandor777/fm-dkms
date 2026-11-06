@@ -135,12 +135,27 @@ def make_docx(
 
 
 def make_pdf(*, trailer_extra: bytes = b"", drop_eof: bool = False) -> bytes:
-    """Minimal text PDF (no NUL bytes). Not a renderable document; header/EOF markers only."""
+    """Minimal classic-xref PDF (no NUL bytes). Not a renderable document.
+
+    Structure: header, two objects, an xref table with correct byte offsets, a trailer with
+    ``/Root``, and a ``startxref`` pointing at the xref table. ``trailer_extra`` is placed inside
+    the trailer dictionary; ``drop_eof`` omits the final ``%%EOF`` line.
+    """
+    header = b"%PDF-1.4\n"
+    obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    obj2 = b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
+    obj1_offset = len(header)
+    obj2_offset = obj1_offset + len(obj1)
+    xref_offset = obj2_offset + len(obj2)
+    xref = (
+        b"xref\n0 3\n"
+        b"0000000000 65535 f \n"
+        + f"{obj1_offset:010d} 00000 n \n".encode()
+        + f"{obj2_offset:010d} 00000 n \n".encode()
+    )
+    trailer = b"trailer\n<< /Size 3 /Root 1 0 R " + trailer_extra + b" >>\n"
     body = (
-        b"%PDF-1.4\n"
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
-        b"trailer\n<< /Root 1 0 R " + trailer_extra + b" >>\n"
+        header + obj1 + obj2 + xref + trailer + b"startxref\n" + str(xref_offset).encode() + b"\n"
     )
     if not drop_eof:
         body += b"%%EOF\n"
