@@ -23,7 +23,11 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import sql
+from pydantic import SecretStr
 from sqlalchemy.engine import make_url
+
+from dkms.adapters.storage.s3 import S3ObjectStore
+from dkms.config import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = REPO_ROOT / "alembic.ini"
@@ -150,3 +154,32 @@ def empty_db(admin_dsn: str, runtime_base_dsn: str) -> Iterator[DatabaseTarget]:
         yield target
     finally:
         drop_database(admin_dsn, target.name)
+
+
+S3_REQUIRED_ENV = (
+    "DKMS_TEST_S3_ENDPOINT_URL",
+    "DKMS_TEST_S3_BUCKET",
+    "DKMS_TEST_S3_ACCESS_KEY_ID",
+    "DKMS_TEST_S3_SECRET_ACCESS_KEY",
+)
+
+
+@pytest.fixture(scope="session")
+def s3_test_settings() -> Settings:
+    """Settings for the S3 adapter built from the DKMS_TEST_S3_* service variables (MVP-010)."""
+    for name in S3_REQUIRED_ENV:
+        _required(name)
+    return Settings(
+        _env_file=None,
+        environment="test",
+        s3_endpoint_url=os.environ["DKMS_TEST_S3_ENDPOINT_URL"],
+        s3_bucket=os.environ["DKMS_TEST_S3_BUCKET"],
+        s3_region=os.environ.get("DKMS_TEST_S3_REGION", "us-east-1"),
+        s3_access_key_id=SecretStr(os.environ["DKMS_TEST_S3_ACCESS_KEY_ID"]),
+        s3_secret_access_key=SecretStr(os.environ["DKMS_TEST_S3_SECRET_ACCESS_KEY"]),
+    )
+
+
+@pytest.fixture(scope="session")
+def s3_store(s3_test_settings: Settings) -> S3ObjectStore:
+    return S3ObjectStore(s3_test_settings)

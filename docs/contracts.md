@@ -187,3 +187,56 @@ to its path document, so a forged document/version pair matches no row.
 **Uniform denial (`api/dependencies.py`).** `require_found(row_or_none, code)` accepts
 `DOCUMENT_NOT_FOUND` or `COLLECTION_NOT_FOUND`. Missing and inaccessible resources produce
 the same 404 status, code and detail, and the detail carries no resource data.
+
+## Object storage (MVP-010)
+
+Implementation: `src/dkms/adapters/storage/` (`s3.py`, `keys.py`, `errors.py`). Port exceptions
+`StorageError`, `StorageNotFound`, `StorageUnavailable`, `StorageConflict` are in
+`ports/object_store.py`; `StorageIntegrityError` and `StorageObjectError` (subclasses of
+`StorageError`) are in `adapters/storage/errors.py`.
+
+- **Keys:** `originals/<sha256(tenant_id)>/<document_id>/<version_id>`, built only by
+  `original_object_key`. No raw tenant, filename, subject or collection value appears in a key.
+  `object_key_prefix_for_cleanup(tenant_id, document_id=None)` returns a listing prefix.
+- **Write (`put_stream`):** the stream is read in 1 MiB chunks into a private spool (8 MiB in
+  memory, then disk). Byte count and SHA-256 are verified before any network call; a short, long
+  or corrupt stream raises `StorageIntegrityError` and nothing is sent. Upload is one
+  `put_object` with `IfNoneMatch="*"`, `ChecksumSHA256`, `Metadata={sha256, size}` and the
+  explicit content type. A S3 PUT is atomic, so an interrupted client never leaves a partial object.
+  On 412 the existing object is compared by metadata SHA-256 and size: equal is an idempotent
+  success, otherwise `StorageConflict` (never overwritten). ETag is never compared with SHA-256.
+- **Read (`open_stream`):** context manager yielding a minimal `read(n)`/`close()` object (not a
+  full `BinaryIO`); the HTTP body is closed on normal exit, early exit and exception. Reads must be
+  bounded (n > 0). Transport failures during reads become `StorageUnavailable`. If the body ends
+  before the recorded size, `StorageObjectError` is raised (truncation). Bytes are not hashed on read.
+- **`stat`:** size and SHA-256 come from object metadata. Missing object: `StorageNotFound`.
+  Object without DKMS metadata or with a size that disagrees: `StorageObjectError`. Size metadata
+  must be ASCII digits (Unicode digits count as missing metadata).
+- **`iter_objects(prefix, *, older_than)`:** paginated `list_objects_v2` (`list_page_size`,
+  default 1000, continuation tokens followed); yields objects with `LastModified < older_than`
+  (timezone-aware required). Each yielded object costs one `head_object` (the metadata is needed
+  for a complete `StoredObject`); objects deleted between list and head are skipped. Foreign or
+  corrupt objects (no valid sha256/size metadata, or size mismatch) are skipped with a WARNING that
+  carries only the 12-hex key hash, so one bad object does not abort a sweep. `stat` still raises.
+- **`delete`:** idempotent for missing objects; internal cleanup only.
+- **Errors:** SDK errors are mapped and sanitized (fixed messages, no endpoint, bucket, key or
+  credential text; logs carry only the error code and a 12-hex-character key hash). `NoSuchBucket`,
+  throttling, 5xx, 409 `ConditionalRequestConflict`/`OperationAborted` (a retry reaches the 412
+  compare path), connect/read timeouts, connection, SSL and socket failures map to retryable
+  `StorageUnavailable`. Local botocore errors (`ParamValidationError`, invalid headers, bad DNS
+  names, checksum errors) and other client errors (e.g. `AccessDenied`) map to a non-retryable
+  `StorageError`.
+- **Content type:** `put_stream` accepts 1-255 printable ASCII characters (0x20-0x7E) and raises
+  `ValueError` before any network call otherwise (same validation style as the other arguments).
+- **Client:** boto3 client created lazily under a lock. `connect_timeout` 5 s, `read_timeout`
+  30 s, `retries={"max_attempts": 3, "mode": "standard"}` (botocore counts these as retries:
+  4 total attempts). Path-style addressing when `DKMS_S3_ENDPOINT_URL` is set. Static keys are used
+  only when both `DKMS_S3_ACCESS_KEY_ID` and `DKMS_S3_SECRET_ACCESS_KEY` are set; otherwise the
+  boto3 provider chain applies.
+- **Emulator findings (moto 5.2.5, `s3dev`):** `If-None-Match: *` is enforced (412 on second
+  put). Metadata round-trips. Moto does NOT validate `ChecksumSHA256`, so the adapter verifies
+  the digest itself before upload. Real providers must be checked by the 032 provider smoke test;
+  a provider that rejects `If-None-Match` will surface as a non-retryable `StorageError`. There
+  is no head-then-put fallback, so the create race window does not exist on the emulator.
+- **Limits:** one `put_object` per original (no multipart). The 25 MiB upload cap is enforced by
+  the API layer (MVP-011), not here.

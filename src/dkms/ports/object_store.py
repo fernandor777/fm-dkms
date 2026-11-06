@@ -7,6 +7,23 @@ from datetime import datetime
 from typing import BinaryIO, Protocol
 
 
+class StorageError(Exception):
+    """Base for typed object-store failures. Messages never carry endpoints, buckets,
+    credentials or object keys."""
+
+
+class StorageNotFound(StorageError):
+    """The requested object does not exist."""
+
+
+class StorageUnavailable(StorageError):
+    """The store cannot be reached or refused the request temporarily (retryable)."""
+
+
+class StorageConflict(StorageError):
+    """An object already exists at the key with different content. Never overwritten."""
+
+
 @dataclass(frozen=True)
 class StoredObject:
     key: str

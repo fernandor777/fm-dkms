@@ -96,3 +96,12 @@ Decisions: tenant is always the outer AND term (asserted on compiled SQL); dupli
 Validation: driver re-ran make check 0, test-unit pass, test-integration 0.
 Not run: gateway header-spoof test (MVP-032).
 Next: MVP-010
+
+Issue: MVP-010
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: adapters/storage/{s3,keys,errors}.py, ports/object_store.py (typed errors), tests/{unit,integration}, docs/contracts.md
+Facts: moto 5.2.5 enforces If-None-Match:* (412) but does not validate ChecksumSHA256, so the adapter verifies size/SHA before any network call; keys = originals/<sha256(tenant)>/<doc>/<ver>.
+Validation: driver re-ran make check 0 and make test-integration 0 (257 passed).
+Open: real provider must honour If-None-Match (MVP-032 smoke); iter_objects aborts on objects lacking DKMS metadata (MVP-029 may need skip-and-log); boto3 untyped imports use per-import ignores.
+Next: MVP-011
