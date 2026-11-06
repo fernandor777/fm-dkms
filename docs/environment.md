@@ -83,7 +83,7 @@ adds the `s3dev` group. Every dependency sync uses `uv sync --frozen`. `make bui
 | `postgres` | `127.0.0.1:15432` | Named volume `dkms-dev-pgdata` (persistent). `pg_isready` healthcheck. |
 | `s3dev` | `127.0.0.1:19000` | Moto in-memory state. **Not durable**: objects are lost when the container restarts. |
 | `storage-init` | none | One-shot. Idempotently creates `DKMS_S3_BUCKET` using `infra/storage_init.py` (boto3 from the lock). |
-| `api` | `127.0.0.1:18000` | Read-only root filesystem with tmpfs `/tmp`. Depends on healthy Postgres and S3 plus completed `storage-init`. No migrate service until MVP-006. |
+| `api` | `127.0.0.1:18000` | Read-only root filesystem with tmpfs `/tmp`. Connects as the `dkms_runtime` role (`DKMS_DATABASE_URL`). Depends on healthy Postgres and S3 plus completed `storage-init`. Never runs migrations; see the migrations section below. |
 
 The test stack (`compose.test.yaml`) publishes no host ports. PostgreSQL data is on tmpfs,
 `s3dev` has no volume and `test` is read-only with tmpfs `/tmp`. `scripts/ci.sh` saves
@@ -138,3 +138,40 @@ extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
 - `make test-ml-smoke` runs the container smoke (Tesseract languages, CPU torch, offline imports,
   OCR of an English and a Spanish PNG). It is not the ML gate. Real ML tests arrive in MVP-020/031.
   `pytest -m ml` currently collects zero tests and exits 5.
+
+## Migrations and runtime roles (MVP-006)
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `DKMS_MIGRATION_DATABASE_URL` | `alembic` (`migrations/env.py`), `migrate` service, tests | Migrator/owner DSN, `postgresql+psycopg://`. Required; the runtime DSN is never read by migrations. |
+| `DKMS_RUNTIME_DB_PASSWORD` | `postgres` container → `infra/postgres-init/01-roles.sql` | Password for the `dkms_runtime` login role. Dev default `CHANGE_ME`; test `dkms-test-only`. |
+| `DEV_RUNTIME_PG_PASSWORD` | `compose.yaml` (shell only) | Dev override for the runtime role password. Export it in the shell; do not put it in `.env`. |
+| `DKMS_TEST_RUNTIME_DATABASE_URL` | `tests/integration` | Login DSN of `dkms_runtime` on the `dkms` database. Its password is reused for throwaway databases. |
+
+Commands:
+
+- `make migrate`: starts Postgres, re-applies the roles file (idempotent), then runs
+  `alembic upgrade head` in the one-shot `migrate` service. The `api` service never migrates.
+- `alembic -c alembic.ini upgrade head --sql` (with `DKMS_MIGRATION_DATABASE_URL` set to any
+  `postgresql+psycopg://` DSN): prints the migration SQL without connecting.
+- `python scripts/migration_checksums.py --check` (run by `make check`).
+- `make test-integration`: runs `migrate` to head on the disposable stack before `pytest`. The
+  migration tests create and drop their own `dkms_t_*` databases.
+
+Existing dev volumes: the roles file only runs on an empty data directory, so `make migrate` applies
+it explicitly. `make infra-up` also starts the one-shot `migrate` service because it has no profile
+(like `storage-init`). The migration is idempotent and the roles step is not repeated there.
+Run `make migrate` once after upgrading a dev volume created before MVP-006.
+
+Ordering and credentials (MVP-006 review round 2):
+
+- `api` depends on `migrate` completing successfully, so `make infra-up` (which starts every
+  profile-free service) applies migrations before the API starts. If migration fails, `infra-up`
+  reports it. On a volume created before MVP-006, run `make migrate` first: it re-applies the roles
+  file that migration 0001 requires. `make infra-up` alone fails with the missing-role message.
+- `DEV_RUNTIME_PG_PASSWORD` must be the same value in the shell for every `make` command and for
+  the Postgres container that created the role. The role password is set when the roles file runs
+  (on volume creation, and again on each `make migrate`). Changing the shell value later without
+  running `make migrate` leaves the api (`DKMS_DATABASE_URL`) and the role out of sync.
+- Concurrent `alembic upgrade` runs against one database serialize on a PostgreSQL advisory lock,
+  so starting two migrations is safe; the second finds the database at head.

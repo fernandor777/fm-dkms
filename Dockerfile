@@ -1,4 +1,6 @@
 # DKMS container images (MVP-004a). Targets: base, api, s3dev, test.
+# MVP-006: api, test and worker also ship alembic.ini and migrations/ (SQL is read at runtime
+# by revision 0001 through a path relative to migrations/).
 # MVP-004b adds `worker` (ml extra + pinned OCR/libmagic packages) and `test-ml`
 # after `s3dev`; the `base` stage is shared, so they only add stages below it.
 #
@@ -43,6 +45,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # API runtime: project installed non-editable from the locked environment.
 FROM base AS api
 COPY src ./src
+COPY alembic.ini ./
+COPY migrations ./migrations
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 USER dkms
@@ -64,6 +68,8 @@ CMD ["moto_server", "-H", "0.0.0.0", "-p", "5000"]
 # Test runner: dev group + tests. No Docker socket, no published ports.
 FROM base AS test
 COPY src ./src
+COPY alembic.ini ./
+COPY migrations ./migrations
 COPY tests ./tests
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable --no-default-groups --group dev
@@ -113,6 +119,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # The worker entrypoint arrives in MVP-016/021; this CMD is a placeholder that fails on purpose.
 FROM ocr AS worker
 COPY src ./src
+COPY alembic.ini ./
+COPY migrations ./migrations
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --extra ml
 ENV HOME=/tmp \

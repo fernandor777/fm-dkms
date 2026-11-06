@@ -17,10 +17,13 @@ services:
       POSTGRES_DB: dkms
       POSTGRES_USER: dkms
       POSTGRES_PASSWORD: ${DEV_PG_PASSWORD:-CHANGE_ME}
+      # Read by infra/postgres-init/01-roles.sql (\getenv) for the dkms_runtime role (MVP-006).
+      DKMS_RUNTIME_DB_PASSWORD: ${DEV_RUNTIME_PG_PASSWORD:-CHANGE_ME}
     ports:
       - "127.0.0.1:${DEV_PG_HOST_PORT:-15432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dkms -d dkms"]
       interval: 5s
@@ -78,7 +81,8 @@ services:
       - "127.0.0.1:${DEV_API_HOST_PORT:-18000}:8000"
     environment:
       DKMS_ENVIRONMENT: development
-      DKMS_DATABASE_URL: postgresql+psycopg://dkms:${DEV_PG_PASSWORD:-CHANGE_ME}@postgres:5432/dkms
+      # Runtime role (MVP-006): dkms_runtime, not the migrator/owner.
+      DKMS_DATABASE_URL: postgresql+psycopg://dkms_runtime:${DEV_RUNTIME_PG_PASSWORD:-CHANGE_ME}@postgres:5432/dkms
       DKMS_S3_ENDPOINT_URL: http://s3dev:5000
       DKMS_S3_BUCKET: ${DEV_S3_BUCKET:-dkms-originals}
       DKMS_S3_REGION: us-east-1
@@ -94,7 +98,30 @@ services:
         condition: service_healthy
       storage-init:
         condition: service_completed_successfully
+      # Schema must exist before the API starts (MVP-006). api never runs migrations itself.
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
+
+  # One-shot Alembic upgrade with the migrator role (MVP-006). Started by `make migrate`
+  # (`make migrate`, or via `make infra-up` because it has no profile). api waits for its
+  # successful completion; the api service itself never migrates.
+  # Exits non-zero on any migration failure.
+  migrate:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DKMS_MIGRATION_DATABASE_URL: postgresql+psycopg://dkms:${DEV_PG_PASSWORD:-CHANGE_ME}@postgres:5432/dkms
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   # ML worker (MVP-004b). Profile `ml`: not started by `make infra-up`. Build and run with
   # `make build-ml` and `docker compose -p dkms-dev -f compose.yaml --profile ml up worker`.

@@ -38,11 +38,13 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 echo "ci: project $PROJECT"
-"${COMPOSE[@]}" build test s3dev storage-init
+"${COMPOSE[@]}" build test s3dev storage-init migrate
 # Long-running services first. `--wait` cannot wait on the one-shot storage-init (it reports
 # an exited container as an error), so the bucket init runs as its own step and must exit 0.
 "${COMPOSE[@]}" up -d --wait postgres s3dev
 "${COMPOSE[@]}" run --rm --no-deps storage-init
+# Migrations to head (migrator role) before the tests; the test service then uses dkms_runtime.
+"${COMPOSE[@]}" run --rm --no-deps migrate
 # --no-deps: dependencies are already up. Only the test container is attached, so its exit
 # code is returned; the other services are stopped by the teardown trap.
 "${COMPOSE[@]}" up --no-deps --no-build --exit-code-from test --abort-on-container-exit test

@@ -26,11 +26,12 @@ bootstrap: ## Create .venv from the frozen lock (never rewrites uv.lock)
 	@command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found"; exit 1; }
 	$(UV) sync --frozen --group dev
 
-check: ## Lock consistency, Ruff lint/format, mypy (offline)
+check: ## Lock consistency, Ruff lint/format, mypy, migration checksums (offline)
 	$(UV) lock --check
-	$(UV_RUN) ruff check src tests
-	$(UV_RUN) ruff format --check src tests
+	$(UV_RUN) ruff check src tests migrations scripts/migration_checksums.py
+	$(UV_RUN) ruff format --check src tests migrations scripts/migration_checksums.py
 	$(UV_RUN) mypy
+	$(UV_RUN) python scripts/migration_checksums.py --check
 
 test-unit: ## Unit and contract tests (no network, Docker, weights or Postgres)
 	$(UV_RUN) pytest tests/unit tests/contract
@@ -53,8 +54,14 @@ infra-smoke: ## Run Postgres/pgvector/S3 smoke tests against the running dev sta
 
 # Placeholders: these targets must fail until their owning issue lands.
 
-migrate: ## One-shot Alembic upgrade (MVP-006)
-	@echo "migrate: not implemented until MVP-006"; exit 1
+# Runtime role grants are created by infra/postgres-init/01-roles.sql. The init directory only runs on
+# an empty data volume, so the roles file is re-applied (idempotently) before each migration.
+# Export DEV_RUNTIME_PG_PASSWORD in the shell to override the placeholder.
+# --build: the migrate image must carry the current migrations/ (a cached image holds stale SQL).
+migrate: ## One-shot Alembic upgrade to head with the migrator role (MVP-006)
+	$(DEV_COMPOSE) up -d --wait postgres
+	$(DEV_COMPOSE) exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dkms -d dkms -f /docker-entrypoint-initdb.d/01-roles.sql
+	$(DEV_COMPOSE) run --rm --build migrate
 
 test-integration: ## Disposable Compose integration tests (MVP-004)
 	scripts/ci.sh

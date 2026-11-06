@@ -12,8 +12,11 @@ services:
       POSTGRES_DB: dkms
       POSTGRES_USER: dkms
       POSTGRES_PASSWORD: dkms-test-only
+      DKMS_RUNTIME_DB_PASSWORD: dkms-test-only
     tmpfs:
       - /var/lib/postgresql/data
+    volumes:
+      - ./infra/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dkms -d dkms"]
       interval: 2s
@@ -58,6 +61,24 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # One-shot migration to head before the tests (MVP-006). scripts/ci.sh runs it explicitly
+  # (`run --rm --no-deps migrate`); the test service also depends on its successful completion.
+  migrate:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DKMS_MIGRATION_DATABASE_URL: postgresql+psycopg://dkms:dkms-test-only@postgres:5432/dkms
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   test:
     build:
       context: .
@@ -67,6 +88,7 @@ services:
     environment:
       DKMS_TEST_RUN_ID: ${DKMS_TEST_RUN_ID:-unset}
       DKMS_TEST_DATABASE_URL: postgresql://dkms:dkms-test-only@postgres:5432/dkms
+      DKMS_TEST_RUNTIME_DATABASE_URL: postgresql://dkms_runtime:dkms-test-only@postgres:5432/dkms
       DKMS_TEST_S3_ENDPOINT_URL: http://s3dev:5000
       DKMS_TEST_S3_BUCKET: dkms-test
       DKMS_TEST_S3_REGION: us-east-1
@@ -81,6 +103,8 @@ services:
       s3dev:
         condition: service_healthy
       storage-init:
+        condition: service_completed_successfully
+      migrate:
         condition: service_completed_successfully
     restart: "no"
 

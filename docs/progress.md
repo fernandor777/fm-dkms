@@ -61,3 +61,12 @@ Files: src/dkms/{domain,ports,api/schemas}/*, tests/{factories.py,conftest.py,co
 Contracts changed: none vs plan; 10 recorded interpretations in docs/contracts.md. Driver decisions: job `step` stays nullable free text (plan: TEXT) with documented values chosen in MVP-016/021; explicit null search collection_ids treated as omitted.
 Validation: driver re-ran `make check` exit 0, `make test-unit` 147 passed.
 Next: MVP-006
+
+Issue: MVP-006
+Status: ACCEPTED (direct driver SQL review: all 413 lines read; fix packet applied)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: alembic.ini, migrations/*, scripts/migration_checksums.py, infra/postgres-init/01-roles.sql, src/dkms/adapters/db/models/*, tests/integration/*, compose*.yaml, Makefile, Dockerfile, scripts/ci.sh, docs/adr/003-migrations.md
+Driver review fixes: DB metadata backstop 32 KiB (app enforces 16 KiB); upload_operations document_id/version_id immutable; missing dkms_runtime role fails hard; api compose uses dkms_runtime DSN; `make migrate` rebuilds the image.
+Validation: driver re-ran `make check` 0 and `make test-integration` 0 (84 passed, no leftover containers).
+Not run / blockers: missing-role case verified manually only (.ci-logs, not committed); `alembic check` not run; 0003 owns active-generation FK/trigger. Revision is forward-only.
+Next: MVP-007
