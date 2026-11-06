@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from starlette.requests import ClientDisconnect
 
 from dkms.api.schemas.common import encode_created_cursor, encode_version_cursor
 from dkms.api.services import ServiceContainer
@@ -136,6 +137,7 @@ class FakeReads:
         self.list_error: ReadError | None = None
         self.stream_fail_after: int | None = None
         self.stream_error: Exception = StorageUnavailable("connection reset")
+        self.open_error: Exception | None = None
         self.opened = 0
         self.failures: list[str] = []
         self.started = 0
@@ -174,6 +176,8 @@ class FakeReads:
 
         @contextmanager
         def _open() -> Iterator[ChunkedStream]:
+            if fake.open_error is not None:
+                raise fake.open_error
             fake.opened += 1
             try:
                 yield ChunkedStream(
@@ -451,8 +455,8 @@ def test_download_success_sets_the_required_headers_and_streams_the_bytes() -> N
         "attachment; filename=\"guide.txt\"; filename*=UTF-8''guide.txt"
     )
     assert "originals" not in json.dumps(dict(response.headers))
-    assert reads.calls.index("verify_original") < reads.calls.index("record_download_started")
-    assert reads.calls.index("record_download_started") < reads.calls.index("open_original")
+    assert reads.calls.index("verify_original") < reads.calls.index("open_original")
+    assert reads.calls.index("open_original") < reads.calls.index("record_download_started")
     assert reads.opened == 1
     assert reads.closed == 1
 
@@ -491,7 +495,46 @@ def test_download_storage_unavailable_is_503() -> None:
     assert reads.failures == ["storage_unavailable"]
 
 
+def test_head_ok_but_open_fails_is_a_sanitized_error_with_one_failure_audit() -> None:
+    """The object opens before any header, so a failed GET is a status code, not a cut body."""
+    reads = FakeReads()
+    target = _target()
+    reads.target = target
+    reads.open_error = StorageNotFound("NoSuchKey at bucket dkms-prod")
+
+    response = _client(reads).get(
+        f"/v1/documents/{uuid4()}/versions/{uuid4()}/content", headers=HEADERS
+    )
+
+    assert response.status_code == 500
+    body = response.json()
+    assert body["code"] == "INTERNAL_ERROR"
+    assert "dkms-prod" not in response.text
+    assert "NoSuchKey" not in response.text
+    assert target.object_key not in response.text
+    assert reads.calls.count("record_download_failed") == 1
+    assert reads.failures == ["object_missing"]
+    assert "record_download_started" not in reads.calls
+    assert reads.opened == 0
+
+
+def test_open_unavailable_is_503_with_one_failure_audit_and_no_success_audit() -> None:
+    reads = FakeReads()
+    reads.target = _target()
+    reads.open_error = StorageUnavailable("endpoint down")
+
+    response = _client(reads).get(
+        f"/v1/documents/{uuid4()}/versions/{uuid4()}/content", headers=HEADERS
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "STORAGE_UNAVAILABLE"
+    assert reads.failures == ["storage_unavailable"]
+    assert "record_download_started" not in reads.calls
+
+
 def test_download_is_not_streamed_when_the_success_audit_fails() -> None:
+    """The handle is opened first, so the audit failure must close it and stream nothing."""
     reads = FakeReads()
     reads.target = _target()
     reads.started_error = RuntimeError("audit insert failed")
@@ -502,8 +545,11 @@ def test_download_is_not_streamed_when_the_success_audit_fails() -> None:
 
     assert response.status_code == 500
     assert response.json()["code"] == "INTERNAL_ERROR"
-    assert "open_original" not in reads.calls
-    assert reads.opened == 0
+    assert response.content != CONTENT
+    assert "record_download_started" in reads.calls
+    assert reads.failures == []
+    assert reads.opened == 1
+    assert reads.closed == 1
 
 
 def test_mid_stream_failure_never_completes_the_body() -> None:
@@ -537,8 +583,9 @@ def test_mid_stream_oserror_is_audited_and_cuts_the_body() -> None:
     assert reads.closed == 1
 
 
-def test_response_that_is_never_iterated_opens_no_object_handle() -> None:
-    """Building the response runs the pre-header checks but never opens the object."""
+def test_response_that_is_never_iterated_releases_the_handle() -> None:
+    """Building the response opens the object (after HEAD, before the success audit). A response
+    that is never iterated still holds that handle until it is closed; closing it releases it."""
     reads = FakeReads()
     reads.target = _target()
     services = ServiceContainer(_settings(), read_service=reads)  # type: ignore[arg-type]
@@ -548,12 +595,46 @@ def test_response_that_is_never_iterated_opens_no_object_handle() -> None:
     )
 
     assert isinstance(response, StreamingResponse)
-    assert reads.calls == ["resolve_download", "verify_original", "record_download_started"]
-    assert reads.opened == 0
+    assert reads.calls == [
+        "resolve_download",
+        "verify_original",
+        "open_original",
+        "record_download_started",
+    ]
+    assert reads.opened == 1
     assert reads.closed == 0
-    # Closing the unstarted body must not open the object either.
     asyncio.run(response.body_iterator.aclose())  # type: ignore[union-attr]
-    assert reads.opened == 0
+    assert reads.closed == 1
+    # Closing again is a no-op.
+    asyncio.run(response.body_iterator.aclose())  # type: ignore[union-attr]
+    assert reads.closed == 1
+
+
+def test_client_disconnect_mid_send_releases_the_handle() -> None:
+    """A send that fails (client gone) is not left to the GC: the response closes the handle."""
+    reads = FakeReads()
+    reads.target = _target()
+    services = ServiceContainer(_settings(), read_service=reads)  # type: ignore[arg-type]
+    response = asyncio.run(
+        download_version_content(uuid4(), uuid4(), identity=_identity(), services=services)
+    )
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+        if message["type"] == "http.response.body":
+            raise OSError("client gone")
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+    with pytest.raises(ClientDisconnect):
+        asyncio.run(response(scope, receive, send))  # type: ignore[arg-type]
+
+    assert sent[0]["type"] == "http.response.start"
+    assert reads.opened == 1
+    assert reads.closed == 1
 
 
 def test_download_requires_identity() -> None:

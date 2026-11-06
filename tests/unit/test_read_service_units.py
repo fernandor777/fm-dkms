@@ -1,8 +1,8 @@
 """MVP-014 unit tests for read-service helpers and the streaming guard (no DB, no S3).
 
 Covers: storage failure classification, pre-header verification against the version row,
-the body iterator's byte/SHA verification and cleanup (including GeneratorExit), the async
-adapter's close behavior, Content-Disposition safety, and audit failures never changing outcomes.
+the streaming body's byte/SHA verification and handle cleanup (exhaustion, errors, early close),
+Content-Disposition safety, and audit failures never changing outcomes.
 """
 
 from __future__ import annotations
@@ -89,10 +89,6 @@ class CloseSpy:
         self.closed = 0
 
 
-def _drain(gen: Iterator[bytes]) -> bytes:
-    return b"".join(gen)
-
-
 def _opener(stream: Any, spy: CloseSpy) -> Callable[[], AbstractContextManager[Any]]:
     @contextmanager
     def _open() -> Iterator[Any]:
@@ -105,15 +101,23 @@ def _opener(stream: Any, spy: CloseSpy) -> Callable[[], AbstractContextManager[A
     return _open
 
 
-def _make_iter(
+def _make_body(
     stream: Any, target: DownloadTarget, spy: CloseSpy, failures: list[str]
-) -> Iterator[bytes]:
-    return reads_route._iter_original(
-        _opener(stream, spy),
+) -> reads_route._OriginalBody:
+    """Open the handle the way the route does (before the response), then wrap it as the body."""
+    cm = _opener(stream, spy)()
+    opened = cm.__enter__()
+    chunks = reads_route._iter_original(
+        opened,
         target=target,
         on_failure=failures.append,
         classify=ReadService.classify_storage_error,
     )
+    return reads_route._OriginalBody(chunks, cm)
+
+
+async def _collect(body: reads_route._OriginalBody) -> bytes:
+    return b"".join([chunk async for chunk in body])
 
 
 # --------------------------------------------------------------- classification
@@ -201,127 +205,113 @@ def test_verify_original_propagates_missing_object() -> None:
 # --------------------------------------------------------------- body iterator
 
 
-def test_body_iterator_streams_all_bytes_and_closes_the_handle() -> None:
+def test_body_streams_all_bytes_and_closes_the_handle_on_exhaustion() -> None:
     spy = CloseSpy()
     failures: list[str] = []
 
-    body = _drain(_make_iter(ChunkedStream(CONTENT), _target(), spy, failures))
+    body = asyncio.run(_collect(_make_body(ChunkedStream(CONTENT), _target(), spy, failures)))
 
     assert body == CONTENT
     assert failures == []
     assert (spy.opened, spy.closed) == (1, 1)
 
 
-def test_body_iterator_opens_nothing_until_first_next() -> None:
-    spy = CloseSpy()
-    gen = _make_iter(ChunkedStream(CONTENT), _target(), spy, [])
-    assert spy.opened == 0
-    gen.close()
-    assert (spy.opened, spy.closed) == (0, 0)
-
-
-def test_body_iterator_aborts_on_truncation_without_completing() -> None:
+def test_body_aborts_on_truncation_without_completing() -> None:
     spy = CloseSpy()
     failures: list[str] = []
+    body = _make_body(ChunkedStream(CONTENT[:1000]), _target(), spy, failures)
 
     with pytest.raises(reads_route.DownloadAbortedError):
-        _drain(_make_iter(ChunkedStream(CONTENT[:1000]), _target(), spy, failures))
+        asyncio.run(_collect(body))
 
     assert failures == ["truncated"]
     assert spy.closed == 1
 
 
-def test_body_iterator_detects_sha_mismatch_but_does_not_cut_the_body() -> None:
+def test_body_detects_sha_mismatch_but_does_not_cut_the_body() -> None:
     """Detection only: the bytes are already sent, so the audit and log are the only signal."""
     spy = CloseSpy()
     failures: list[str] = []
+    body = _make_body(ChunkedStream(CONTENT), _target(sha256="0" * 64), spy, failures)
 
-    body = _drain(_make_iter(ChunkedStream(CONTENT), _target(sha256="0" * 64), spy, failures))
-
-    assert body == CONTENT
+    assert asyncio.run(_collect(body)) == CONTENT
     assert failures == ["object_invalid"]
     assert spy.closed == 1
 
 
-def test_body_iterator_maps_a_mid_stream_storage_failure_and_reraises() -> None:
+def test_body_maps_a_mid_stream_storage_failure_and_reraises() -> None:
     spy = CloseSpy()
     failures: list[str] = []
     stream = ChunkedStream(CONTENT, fail_after=64 * 1024, error=StorageUnavailable("reset"))
+    body = _make_body(stream, _target(), spy, failures)
 
-    gen = _make_iter(stream, _target(), spy, failures)
-    assert len(next(gen)) == 64 * 1024
-    with pytest.raises(StorageUnavailable):
-        next(gen)
+    async def run() -> None:
+        assert len(await body.__anext__()) == 64 * 1024
+        with pytest.raises(StorageUnavailable):
+            await body.__anext__()
+
+    asyncio.run(run())
 
     assert failures == ["storage_unavailable"]
     assert spy.closed == 1
 
 
-def test_body_iterator_handles_oserror_mid_stream() -> None:
+def test_body_handles_oserror_mid_stream() -> None:
     """OSError (socket reset, TLS) is a transport failure: audited, logged, re-raised."""
     spy = CloseSpy()
     failures: list[str] = []
     stream = ChunkedStream(CONTENT, fail_after=64 * 1024, error=OSError("connection reset"))
+    body = _make_body(stream, _target(), spy, failures)
 
-    gen = _make_iter(stream, _target(), spy, failures)
-    assert len(next(gen)) == 64 * 1024
-    with pytest.raises(OSError):
-        next(gen)
+    async def run() -> None:
+        assert len(await body.__anext__()) == 64 * 1024
+        with pytest.raises(OSError):
+            await body.__anext__()
+
+    asyncio.run(run())
 
     assert failures == ["storage_unavailable"]
     assert spy.closed == 1
 
 
-def test_body_iterator_classifies_unexpected_exceptions_as_stream_error() -> None:
+def test_body_classifies_unexpected_exceptions_as_stream_error() -> None:
     spy = CloseSpy()
     failures: list[str] = []
     stream = ChunkedStream(CONTENT, fail_after=0, error=RuntimeError("sdk bug"))
+    body = _make_body(stream, _target(), spy, failures)
 
     with pytest.raises(RuntimeError):
-        _drain(_make_iter(stream, _target(), spy, failures))
+        asyncio.run(_collect(body))
 
     assert failures == ["stream_error"]
     assert spy.closed == 1
 
 
-def test_client_disconnect_closes_the_handle_through_generator_exit() -> None:
-    """GeneratorExit (consumer stopped early) closes the handle and is not audited as a failure."""
+def test_consumer_stopping_early_closes_the_handle_once_and_is_not_a_failure() -> None:
+    """A disconnect (aclose before exhaustion) releases the handle and is not audited."""
     spy = CloseSpy()
     failures: list[str] = []
-    gen = _make_iter(ChunkedStream(CONTENT), _target(), spy, failures)
-
-    assert len(next(gen)) == 64 * 1024
-    gen.close()
-
-    assert spy.closed == 1
-    assert failures == []
-
-
-def test_async_adapter_closes_the_sync_generator_when_closed_early() -> None:
-    spy = CloseSpy()
-    gen = _make_iter(ChunkedStream(CONTENT), _target(), spy, [])
+    body = _make_body(ChunkedStream(CONTENT), _target(), spy, failures)
 
     async def consume_one_then_close() -> None:
-        body = reads_route._stream_body(gen)  # type: ignore[arg-type]
-        first = await body.__anext__()
-        assert len(first) == 64 * 1024
+        assert len(await body.__anext__()) == 64 * 1024
+        await body.aclose()
         await body.aclose()
 
     asyncio.run(consume_one_then_close())
 
     assert spy.closed == 1
+    assert failures == []
 
 
-def test_async_adapter_streams_everything_to_the_end() -> None:
+def test_body_that_is_never_iterated_releases_the_handle_on_aclose() -> None:
     spy = CloseSpy()
-    gen = _make_iter(ChunkedStream(CONTENT), _target(), spy, [])
+    body = _make_body(ChunkedStream(CONTENT), _target(), spy, [])
+    assert (spy.opened, spy.closed) == (1, 0)
 
-    async def collect() -> bytes:
-        parts = [chunk async for chunk in reads_route._stream_body(gen)]  # type: ignore[arg-type]
-        return b"".join(parts)
+    asyncio.run(body.aclose())
 
-    assert asyncio.run(collect()) == CONTENT
-    assert spy.closed == 1
+    assert (spy.opened, spy.closed) == (1, 1)
 
 
 # ----------------------------------------------------------- audit never raises

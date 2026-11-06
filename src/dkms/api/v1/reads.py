@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import AsyncIterator, Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager
 from functools import partial
-from typing import Annotated, Any, BinaryIO, Final
+from typing import Annotated, Any, BinaryIO, Final, NoReturn, cast
 from uuid import UUID
 
 import anyio
@@ -27,6 +27,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
+from starlette.types import Receive, Scope, Send
 
 from dkms.api.dependencies import get_identity, get_services, require_found
 from dkms.api.errors import PROBLEM_MEDIA_TYPE, ErrorCode, ProblemDetails, ProblemError
@@ -222,17 +223,17 @@ def _disposition(filename: str) -> str:
 
 
 def _iter_original(
-    open_stream: Callable[[], AbstractContextManager[BinaryIO]],
+    stream: BinaryIO,
     *,
     target: DownloadTarget,
     on_failure: Callable[[str], None],
     classify: Callable[[BaseException], str],
 ) -> Generator[bytes, None, None]:
-    """Open the original lazily, yield it in 64 KiB chunks, and check it while streaming.
+    """Yield an already-open original in 64 KiB chunks and check it while streaming.
 
-    The object handle is opened on the first ``next()``, not when the response is built, and it
-    is closed by the ``with`` block on exhaustion, on error, and on ``GeneratorExit``. A response
-    that is never iterated therefore never holds a handle.
+    The route opens the object before any header is sent and hands the open stream here. The
+    handle is NOT closed by this generator; ``_OriginalBody`` owns it and releases it on
+    exhaustion, on error, and on ``aclose``.
 
     Integrity, honestly stated. The authoritative gates run before any header is sent: the HEAD
     check (``verify_original``) compares size and SHA-256 metadata with the version row. This
@@ -250,14 +251,13 @@ def _iter_original(
     digest = hashlib.sha256()
     delivered = 0
     try:
-        with open_stream() as stream:
-            while True:
-                chunk = stream.read(CHUNK_BYTES)
-                if not chunk:
-                    break
-                delivered += len(chunk)
-                digest.update(chunk)
-                yield chunk
+        while True:
+            chunk = stream.read(CHUNK_BYTES)
+            if not chunk:
+                break
+            delivered += len(chunk)
+            digest.update(chunk)
+            yield chunk
     except DownloadAbortedError:
         raise
     except Exception as exc:
@@ -284,18 +284,84 @@ def _next_or_none(chunks: Iterator[bytes]) -> bytes | None:
     return next(chunks, None)
 
 
-async def _stream_body(chunks: Generator[bytes, None, None]) -> AsyncIterator[bytes]:
-    """Async adapter: each chunk is read in a thread under a shield, so a disconnect cannot
-    interleave with a read. The sync generator is closed in ``finally``."""
+def _exit_handle(opener: AbstractContextManager[BinaryIO]) -> None:
+    """Close the object handle. Runs in the threadpool; a close error is logged, never raised."""
     try:
-        while True:
-            with anyio.CancelScope(shield=True):
-                chunk = await run_in_threadpool(_next_or_none, chunks)
-            if chunk is None:
-                return
-            yield chunk
-    finally:
+        opener.__exit__(None, None, None)
+    except Exception as exc:
+        logger.warning("object handle close failed error=%s", type(exc).__name__)
+
+
+def _close_original(
+    chunks: Generator[bytes, None, None], opener: AbstractContextManager[BinaryIO]
+) -> None:
+    """Stop the chunk generator first (so no read is in flight), then close the handle."""
+    try:
         chunks.close()
+    finally:
+        _exit_handle(opener)
+
+
+async def _release_stream(opener: AbstractContextManager[BinaryIO]) -> None:
+    """Close an opened handle that will never be streamed, even if the request is cancelled."""
+    with anyio.CancelScope(shield=True):
+        await run_in_threadpool(_exit_handle, opener)
+
+
+class _OriginalBody:
+    """Async body of the download response. It owns the already-open object handle.
+
+    Each chunk is read in a thread under a shield, so a disconnect cannot interleave with a read.
+    The handle is released exactly once: on exhaustion, on a failed read, or on ``aclose``.
+    """
+
+    def __init__(
+        self,
+        chunks: Generator[bytes, None, None],
+        opener: AbstractContextManager[BinaryIO],
+    ) -> None:
+        self._chunks = chunks
+        self._opener = opener
+        self._closed = False
+
+    def __aiter__(self) -> _OriginalBody:
+        return self
+
+    async def __anext__(self) -> bytes:
+        if self._closed:
+            raise StopAsyncIteration
+        try:
+            with anyio.CancelScope(shield=True):
+                chunk = await run_in_threadpool(_next_or_none, self._chunks)
+        except BaseException:
+            await self.aclose()
+            raise
+        if chunk is None:
+            await self.aclose()
+            raise StopAsyncIteration
+        return chunk
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(_close_original, self._chunks, self._opener)
+
+
+class _OriginalResponse(StreamingResponse):
+    """StreamingResponse that always releases the object handle.
+
+    Starlette does not close ``body_iterator`` when the client disconnects or the send side is
+    cancelled, so the handle is released here, in ``finally``. A body that was never iterated is
+    released by the same call.
+    """
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await cast(_OriginalBody, self.body_iterator).aclose()
 
 
 # ------------------------------------------------------------------------ routes
@@ -417,20 +483,25 @@ async def download_version_content(
         # HEAD only: size and SHA-256 metadata must match the version row before any header.
         await run_in_threadpool(reads.verify_original, target)
     except StorageError as exc:
-        reason = reads.classify_storage_error(exc)
-        await run_in_threadpool(reads.record_download_failed, identity, target, reason)
-        if reason == REASON_STORAGE_UNAVAILABLE:
-            raise ProblemError(ErrorCode.STORAGE_UNAVAILABLE, _STORAGE_UNAVAILABLE_DETAIL) from None
-        raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
-    # Fail closed: if the success audit cannot be written, nothing is streamed (500).
-    await run_in_threadpool(reads.record_download_started, identity, target)
+        await _fail_download(reads, identity, target, exc)
 
-    chunks = _iter_original(
-        partial(reads.open_original, target),
-        target=target,
-        on_failure=partial(_report_failure, reads, identity, target),
-        classify=reads.classify_storage_error,
-    )
+    # Open the object before any header is sent, so a failed GET is a sanitized error and not a
+    # 200 with a cut body. Nothing is read yet. The handle is closed by _OriginalResponse on
+    # every path, including a response that is never iterated.
+    opener = reads.open_original(target)
+    try:
+        with anyio.CancelScope(shield=True):
+            stream = await run_in_threadpool(opener.__enter__)
+    except Exception as exc:
+        await _fail_download(reads, identity, target, exc)
+
+    try:
+        # Fail closed: if the success audit cannot be written, nothing is streamed (500).
+        await run_in_threadpool(reads.record_download_started, identity, target)
+    except BaseException:
+        await _release_stream(opener)
+        raise
+
     headers = {
         "content-type": target.mime_type,
         "content-length": str(target.size_bytes),
@@ -439,7 +510,24 @@ async def download_version_content(
         "cache-control": "private, no-store",
         "x-content-type-options": "nosniff",
     }
-    return StreamingResponse(_stream_body(chunks), headers=headers)
+    chunks = _iter_original(
+        stream,
+        target=target,
+        on_failure=partial(_report_failure, reads, identity, target),
+        classify=reads.classify_storage_error,
+    )
+    return _OriginalResponse(_OriginalBody(chunks, opener), headers=headers)
+
+
+async def _fail_download(
+    reads: ReadService, identity: IdentityContext, target: DownloadTarget, exc: Exception
+) -> NoReturn:
+    """Audit a pre-header download failure once (no success audit) and raise the sanitized error."""
+    reason = reads.classify_storage_error(exc)
+    await run_in_threadpool(reads.record_download_failed, identity, target, reason)
+    if reason == REASON_STORAGE_UNAVAILABLE:
+        raise ProblemError(ErrorCode.STORAGE_UNAVAILABLE, _STORAGE_UNAVAILABLE_DETAIL) from None
+    raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
 
 
 def _report_failure(

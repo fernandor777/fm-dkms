@@ -12,11 +12,13 @@ Download sequence (the HTTP route drives it):
    records the REQUESTED IDs and the caller gets ``None`` (the route returns the uniform 404).
 2. ``verify_original``: HEAD only (no object handle). Size and SHA-256 metadata are compared
    with the version row before any header is sent. This is the authoritative pre-header gate.
-3. ``record_download_started``: ``VERSION_DOWNLOADED`` / ``SUCCESS`` audit, before the response
-   is returned. If it fails, nothing is streamed.
-4. ``open_original``: GET, called lazily by the body generator on first iteration. A response
-   that is never iterated never opens the object.
-5. The route streams the bytes. Mid-stream failures call ``record_download_failed``. A mismatch
+3. ``open_original``: GET, entered by the route before any header is sent. A failed open is
+   audited as a failure and returned as a sanitized error, with no success audit.
+4. ``record_download_started``: ``VERSION_DOWNLOADED`` / ``SUCCESS`` audit, after the object is
+   open and before the response is returned. If it fails, the handle is closed and nothing is
+   streamed.
+5. The route streams the bytes and closes the handle on every path, including a response that
+   is never iterated. Mid-stream failures call ``record_download_failed``. A mismatch
    found only at the end of the body is detected and audited, but cannot be signalled to the
    client after the bytes are sent.
 
