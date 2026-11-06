@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, TypeVar
 from uuid import UUID
 
+from dkms.application.read_service import ReadService
 from dkms.application.upload_protocol import AcceptedUpload
 from dkms.config import Settings
 from dkms.domain.documents import CreateDocumentCommand, NewVersionCommand, ValidatedUpload
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DocumentAcceptor",
     "ServiceContainer",
+    "ReadService",
     "ServicesNotConfiguredError",
     "VersionAppender",
 ]
@@ -132,10 +134,12 @@ class ServiceContainer:
         *,
         document_service: DocumentAcceptor | None = None,
         version_service: VersionAppender | None = None,
+        read_service: ReadService | None = None,
     ) -> None:
         self._settings = settings
         self._documents: DocumentAcceptor | None = document_service
         self._versions: VersionAppender | None = version_service
+        self._reads: ReadService | None = read_service
         self._backend: _UploadBackend | None = None
         self._built_services = 0
         self._lock = threading.RLock()
@@ -161,6 +165,15 @@ class ServiceContainer:
                         lambda: _build_version_service(self._settings, self._get_backend)
                     )
         return self._versions
+
+    def reads(self) -> ReadService:
+        if self._reads is None:
+            with self._lock:
+                if self._reads is None:
+                    self._reads = self._build(
+                        lambda: _build_read_service(self._settings, self._get_backend)
+                    )
+        return self._reads
 
     def close(self) -> None:
         """Dispose the shared engine (application shutdown). Services built earlier stop working."""
@@ -208,3 +221,10 @@ def _build_version_service(
 
     backend = get_backend()
     return VersionService(backend.session_factory, backend.store, settings)
+
+
+def _build_read_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> ReadService:
+    backend = get_backend()
+    return ReadService(backend.session_factory, backend.store, settings)

@@ -40,13 +40,16 @@ from dkms.domain.jobs import JobStatus
 
 __all__ = [
     "CreateDocumentMetadata",
+    "DocumentDetailView",
     "DocumentListQuery",
     "DocumentView",
     "ExternalReferenceBody",
+    "ExternalReferenceView",
     "NewVersionMetadata",
     "ProcessingSummaryView",
     "UploadAccepted",
     "UploadLinks",
+    "VersionHistoryView",
     "VersionView",
 ]
 
@@ -175,10 +178,31 @@ class VersionView(StrictModel):
     created_at: UtcDateTime
 
 
-class DocumentListQuery(ListQuery):
-    """``GET /v1/documents`` filters: optional collection, doc type and paired reference."""
+class ExternalReferenceView(StrictModel):
+    ref_type: str
+    ref_id: str
+    relation_kind: str
 
-    collection_id: UUID | None = None
+
+class DocumentDetailView(DocumentView):
+    """Read model for ``GET /v1/documents`` items and ``GET /v1/documents/{id}`` (plan 7.1)."""
+
+    references: list[ExternalReferenceView]
+
+
+class VersionHistoryView(VersionView):
+    """One history entry: the immutable version fields plus its pointer roles (plan 7.1)."""
+
+    source_client: str | None
+    created_by: str
+    is_current: bool
+    is_search: bool
+
+
+class DocumentListQuery(ListQuery):
+    """``GET /v1/documents`` filters: optional collections (OR), doc type and paired reference."""
+
+    collection_ids: list[UUID] = Field(default_factory=list, max_length=MAX_COLLECTION_IDS)
     doc_type: str | None = Field(default=None, min_length=1, max_length=MAX_DOC_TYPE_CHARS)
     reference_type: str | None = Field(default=None, min_length=1, max_length=MAX_REF_TYPE_CHARS)
     reference_id: str | None = Field(default=None, min_length=1, max_length=MAX_REF_ID_CHARS)

@@ -109,3 +109,51 @@ curl -sS -X POST http://localhost:8000/v1/documents/$DOC_ID/versions \
   -F 'file=@guide-v2.txt;type=text/plain' \
   -F 'metadata={"expected_current_version_id":"'$VERSION_ID'"};type=application/json'
 ```
+
+## GET /v1/documents
+
+Cursor list of documents the caller may read (same tenant and owner, a TENANT document, or a
+same-tenant admin). ACTIVE documents only. Newest first, with ties ordered by ID descending.
+
+Query: `limit` (1..100, default 20), `cursor` (opaque, from `next_cursor`), `doc_type`,
+`reference_type` and `reference_id` (both or neither), `collection_id` (repeat up to 20 times; a
+document matches when it is in any of them).
+
+Response: `{"items": [DocumentDetailView], "next_cursor": string | null}`. There are no totals or
+counts. `next_cursor` is null on the last page. Each item has the document fields, `references` and
+`processing` (`current_version_index_status`, `active_job_status`).
+
+- `404 COLLECTION_NOT_FOUND`: a requested collection is missing or not manageable by the caller.
+- `409 COLLECTION_ARCHIVED`: a requested collection is archived.
+- `422 VALIDATION_ERROR`: bad limit, unpaired reference, bad filter, or a malformed or wrong-kind cursor.
+
+## GET /v1/documents/{document_id}
+
+One readable document, archived documents included. Response: `DocumentDetailView`.
+`404 DOCUMENT_NOT_FOUND` when the document is missing, belongs to another tenant or is not readable.
+
+## GET /v1/documents/{document_id}/versions
+
+Version history, newest version first (`version_number` DESC, then ID DESC). Same `limit` and
+`cursor` rules. Items carry `id`, `document_id`, `version_number`, `sha256`, `size_bytes`,
+`mime_type`, `original_filename`, `index_status`, `active_index_generation_id`, `error_code`,
+`error_summary`, `created_at`, `source_client`, `created_by`, `is_current` and `is_search`. No object
+key is ever returned. A cursor from another list is `422`. `404 DOCUMENT_NOT_FOUND` when the document is not readable.
+
+## GET /v1/documents/{document_id}/versions/{version_id}/content
+
+Streams the original bytes as an attachment. The version must belong to the path document, the
+tenant, and the document must be readable. Anything else returns the same
+`404 DOCUMENT_NOT_FOUND` body, and a `ACCESS_DENIED` audit row is written.
+
+Headers: `Content-Type` (stored MIME), `Content-Length`, `Content-Disposition: attachment` (ASCII
+fallback plus RFC 5987 `filename*`), `ETag: "<sha256>"`, `X-Content-Type-Options: nosniff`,
+`Cache-Control: private, no-store`. Downloads do not depend on indexing; an accepted but unindexed
+version is served.
+
+- `500 INTERNAL_ERROR`: the stored object is missing or does not match its record. A `DOWNLOAD_FAILED`
+  audit row is written. The body has no key or URL.
+- `503 STORAGE_UNAVAILABLE`: object storage is unavailable. Retry later.
+- If the object fails while the body is streaming, the connection is cut. A client must never accept a
+  short body as complete. A content mismatch found only after the last byte is audited but cannot be
+  signalled once the bytes have been sent.

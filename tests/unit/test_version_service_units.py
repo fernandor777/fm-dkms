@@ -135,4 +135,4 @@ def test_openapi_documents_the_append_route_with_a_required_idempotency_key() ->
 
 def test_append_route_accepts_post_only() -> None:
     schema = create_app(Settings(_env_file=None, environment="test")).openapi()
-    assert set(schema["paths"]["/v1/documents/{document_id}/versions"]) == {"post"}
+    assert set(schema["paths"]["/v1/documents/{document_id}/versions"]) == {"post", "get"}

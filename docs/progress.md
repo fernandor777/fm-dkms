@@ -139,3 +139,13 @@ Lock order: operation FOR UPDATE -> document FOR UPDATE (write predicate, ACTIVE
 Driver fix: parallel-append test counted the v1 upload's own PENDING job; assertion now counts jobs for versions after v1.
 Validation: driver ran make check 0, test-unit 669, test-integration x2 exit 0 (373 passed).
 Next: review fixes then MVP-014
+
+Issue: MVP-014
+Status: ACCEPTED (direct driver review of repositories/reads.py SQL)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: application/read_service.py, repositories/reads.py, api/v1/reads.py, schemas additions, ADR 006, docs/api.md, tests
+Behavior: all reads authorized in SQL via scope predicates; download verifies HEAD size+SHA before headers, SHA at end, audits VERSION_DOWNLOADED / ACCESS_DENIED / DOWNLOAD_FAILED; archived docs hidden from list, readable by id; no totals.
+Driver fix: MVP-013 unit test now expects GET and POST on /versions.
+Validation: driver re-ran make check 0, test-unit 744, test-integration exit 0.
+Open: no integration-level client-disconnect test for downloads (unit-level only).
+Next: MVP-015

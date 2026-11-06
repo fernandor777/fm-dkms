@@ -455,3 +455,46 @@ Protocol and rationale: `docs/adr/005-version-append.md`. Endpoint documentation
   validated (`extra='forbid'`, so `owner_user_id`, `tenant_id`, `object_key`, `version_number`,
   `current_version_id`, `document_id` are 422). The body limit middleware covers
   `/v1/documents/{uuid}/versions` (`api.upload.limits.UPLOAD_ROUTE_PATTERNS`).
+
+## Authorized read APIs and original download (MVP-014)
+
+Decision record: `docs/adr/006-read-apis.md`. Endpoint documentation: `docs/api.md`.
+
+- **Service:** `dkms.application.read_service.ReadService(session_factory, store, settings)`.
+  Methods: `list_documents(identity, DocumentFilters, after=(created_at, id), limit)`,
+  `get_document`, `list_versions(identity, document_id, after=(version_number, id), limit)`
+  (None when the document is not readable), `resolve_download`, `verify_original`, `open_original`,
+  `record_download_started`, `record_download_failed`, `classify_storage_error`. Results are
+  `PageResult[T]` (`items`, `has_more`), `DocumentRecord`, `VersionRecord` and `DownloadTarget`.
+  `ReadError(code, status, detail)` carries `COLLECTION_NOT_FOUND` or `COLLECTION_ARCHIVED`. The
+  route maps it to problem+json.
+- **Container:** `ServiceContainer.reads()` builds the service lazily and shares the backend.
+  `read_service=` injects a fake in tests.
+- **Repository:** `dkms.adapters.db.repositories.reads.ReadRepository` (no commits). It returns
+  `DocumentPageRow`, `VersionPageRow`, and `DocumentVersionRow` for the download. The current-version
+  processing summary comes from correlated scalar subqueries.
+- **Read transactions:** `SET TRANSACTION READ ONLY` at the start of every metadata read. Audit writes
+  are separate short write transactions.
+- **Route module:** `dkms.api.v1.reads` (router included by `dkms.api.v1`). Services are called
+  through `run_in_threadpool`.
+- **Schemas (additive):** `ExternalReferenceView`, `DocumentDetailView(DocumentView)` with
+  `references`, `VersionHistoryView(VersionView)` with `source_client`, `created_by`, `is_current`,
+  `is_search`. `DocumentListQuery.collection_id` is replaced by `collection_ids` (max 20). That DTO
+  was not used before. `DocumentView` and `VersionView` are unchanged, so their snapshots are unchanged.
+- **Audit actions:** `ACCESS_DENIED` (outcome `DENIED`, requested document/version IDs, metadata
+  `{action: download}`), `VERSION_DOWNLOADED` (outcome `SUCCESS`, metadata `{action: download}`),
+  `DOWNLOAD_FAILED` (outcome `FAILURE`, metadata `{action: download, reason}`). `reason` is one of
+  `object_missing`, `object_invalid`, `storage_unavailable`, `truncated`, `stream_error`. No collection IDs, titles or keys.
+- **Errors:** no new `ErrorCode`. Uses `DOCUMENT_NOT_FOUND`, `COLLECTION_NOT_FOUND`,
+  `COLLECTION_ARCHIVED`, `VALIDATION_ERROR`, `UNAUTHENTICATED`, `INTERNAL_ERROR` and `STORAGE_UNAVAILABLE`.
+- **Cursor and filter validation:** done in the route on every call (`decode_created_cursor` or
+  `decode_version_cursor`, `DocumentListQuery`). Domain validation failures become 422 with the
+  codec's fixed message (for example `cursor is invalid`). No input value is echoed.
+- **Download guard:** `dkms.api.v1.reads._iter_original(open_stream, target=, on_failure=, classify=)`
+  opens the object lazily, hashes and counts while streaming, cuts the response on truncation
+  (`DownloadAbortedError`), audits and re-raises on any stream exception, and closes the handle in its
+  `with` block. A SHA mismatch found at the end is audited and logged only (detection, not prevention).
+  `ReadService.verify_original` (HEAD) is the authoritative pre-header gate.
+- **Ambiguities resolved here:** archived documents are readable by ID and history and content, but
+  hidden from the list. A failed success-audit write aborts the download (fail closed). A denied-audit
+  write failure is logged and does not change the 404.
