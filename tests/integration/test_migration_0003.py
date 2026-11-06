@@ -408,7 +408,7 @@ def test_populated_0002_database_upgrades_to_0003_with_rows_intact(
     assert versions == [HEAD_REVISION]
 
 
-def test_empty_database_reaches_0003_head_with_one_head(
+def test_empty_database_reaches_head_with_one_head(
     empty_db: DatabaseTarget, run_alembic: RunAlembic
 ) -> None:
     upgrade = run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", "head")

@@ -158,4 +158,18 @@ Lock order: collection row FOR UPDATE -> document FOR SHARE (write predicate) ->
 Precedence: PATCH 404 > If-Match 412 > ARCHIVED 409 > context 422; attach: 404 collection > 409 archived > 404 document.
 Validation: driver re-ran make check 0, test-unit, test-integration exit 0.
 Open (for user review): archived document attach returns 404 DOCUMENT_NOT_FOUND (no DOCUMENT_ARCHIVED code in plan); CollectionHooks test seam in production code; collections.py route imports private _document_view from reads.py.
-STOP POINT: user requested pausing after MVP-015 for initial review. Next would be MVP-016.
+Issue: Post-MVP-015 review fixes (not a backlog issue)
+Status: ACCEPTED (fixes committed by driver after MVP-015 review)
+Driver: Sonnet 5.5 (commit trailers); Worker: not recorded in this ledger
+Commit: a50008f fix(upload) release refreshed reservation token on failure; 5e3e35d fix(download) open object stream before response headers; f32bd83 fix(upload) reject PDFs lacking minimal structure; 02d243a docs(env) host API runs as dkms_runtime, migrator DSN is shell-only; b41dcf3 fix(db) serialize search-pointer and active-generation checks
+Files: src/dkms/application/upload_protocol.py, src/dkms/api/v1/reads.py, src/dkms/application/read_service.py, src/dkms/api/upload/validation.py, .env.example, README.md, docs/environment.md, docs/adr/003-migrations.md, docs/adr/004-upload-acceptance.md, docs/contracts.md, migrations/{sql,versions}/0004_publication_lock.*, migrations/checksums.json, tests (upload, download, PDF validation, migration 0004)
+Contracts changed: ADR 004 amendment (minimal PDF structure: final %%EOF, in-range startxref, /Root, trailer or xref-stream marker; docs/contracts.md PDF row updated). ADR 003 "Revision 0004" (publication pointer lock). Migration 0004_publication_lock adds a pg_advisory_xact_lock on hashtextextended('dkms_pub:'||tenant||':'||version) in the three 0003 publication trigger functions. This is an unplanned schema revision: plan section 4.2 lists only 0001-0003. MVP-022 publication locking must account for it.
+Validation: driver re-ran unit 809 passed, integration 444 passed (run twice), `make check` green. The search-pointer / active-generation skew was reproduced on 0003 by a forced-interleaving test, not by the natural commit-time race.
+Not run / blockers: none recorded.
+Next: MVP-016
+
+Open items (carried forward)
+- MVP-015 (for user review): archived document attach returns 404 DOCUMENT_NOT_FOUND; no DOCUMENT_ARCHIVED code exists in the plan.
+- MVP-015 (for user review): CollectionHooks test seam lives in production code.
+- MVP-015 (for user review): collections.py route imports private _document_view from reads.py.
+- Makefile:48 `infra-smoke` uses the dkms role for DKMS_TEST_DATABASE_URL. Left as is.
