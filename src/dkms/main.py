@@ -11,6 +11,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from dkms.api.errors import install_problem_handlers, install_request_id_middleware
+from dkms.api.upload.limits import BodyLimitMiddleware, upload_max_body_bytes
 from dkms.api.v1 import health as health_api
 from dkms.api.v1 import router as v1_router
 from dkms.config import Settings
@@ -33,6 +34,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
 
+    # Added before the request-ID middleware so that the ID is set in scope first (outermost).
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_body_bytes=upload_max_body_bytes(resolved),
+    )
     install_request_id_middleware(app)
     install_problem_handlers(app)
 

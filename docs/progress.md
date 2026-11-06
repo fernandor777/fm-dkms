@@ -105,3 +105,11 @@ Facts: moto 5.2.5 enforces If-None-Match:* (412) but does not validate ChecksumS
 Validation: driver re-ran make check 0 and make test-integration 0 (257 passed).
 Open: real provider must honour If-None-Match (MVP-032 smoke); iter_objects aborts on objects lacking DKMS metadata (MVP-029 may need skip-and-log); boto3 untyped imports use per-import ignores.
 Next: MVP-011
+
+Issue: MVP-011
+Status: ACCEPTED (pending review fixes below if any)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: src/dkms/api/upload/*, config.py (upload_multipart_overhead_bytes), main.py (BodyLimitMiddleware on upload routes), tests/unit/test_upload_*, tests/fixtures/uploads/builders.py, docs/contracts.md
+Validation: driver re-ran make check 0, make test-unit 532 passed.
+Deferred to worker (post-202): PDF page count/encryption in object streams, real decompressed DOCX sizes, DOCX XML well-formedness.
+Next: MVP-012

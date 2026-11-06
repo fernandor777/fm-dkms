@@ -240,3 +240,112 @@ Implementation: `src/dkms/adapters/storage/` (`s3.py`, `keys.py`, `errors.py`). 
   is no head-then-put fallback, so the create race window does not exist on the emulator.
 - **Limits:** one `put_object` per original (no multipart). The 25 MiB upload cap is enforced by
   the API layer (MVP-011), not here.
+
+## Upload validation (MVP-011)
+
+Scope: `dkms.api.upload` (intake and format checks only; no routes until MVP-012). Nothing here
+parses pages, runs OCR or computes embeddings, and nothing touches the database or object storage.
+
+### Limits and body budget
+
+- Body budget per upload route (`POST /v1/documents` and `POST /v1/documents/{document_id}/versions`,
+  where `document_id` is a UUID; a trailing slash is the same route; look-alike paths such as
+  `/v1/documents/x/versions` or `.../versions/extra` are not upload routes):
+  `DKMS_MAX_UPLOAD_BYTES + DKMS_METADATA_MAX_BYTES + DKMS_UPLOAD_MULTIPART_OVERHEAD_BYTES`
+  (default 25 MiB + 16 KiB + 64 KiB). The overhead allowance covers multipart boundaries and part
+  headers and is configurable.
+- `BodyLimitMiddleware` (pure ASGI, installed by `create_app` on the upload routes only) counts bytes
+  actually received, so chunked requests without `Content-Length` are bounded too. A declared
+  `Content-Length` above the budget is answered 413 before the application runs. Otherwise the first
+  chunk that would exceed the budget is not forwarded; the application sees `http.disconnect`, and any
+  response it produces afterwards is replaced by the 413 problem response. The body is never buffered.
+  Each trip logs one WARNING on logger `dkms.api.upload` with request ID, budget and reason
+  (`declared` or `received`) only: no path, headers, filename or body content.
+- The receiver enforces the same budget and the per-part caps independently.
+
+### Multipart rules (before 202)
+
+- Content type must be `multipart/form-data` with a boundary (otherwise 415 `UNSUPPORTED_FILE_TYPE`).
+- Exactly two parts: `file` (one file part with a `filename`) and `metadata` (a form field). Missing,
+  duplicate, unknown or extra parts, nested multipart, a filename on `metadata`, a metadata content type
+  other than `application/json` or `text/plain`, disallowed part headers (only `Content-Disposition`
+  and `Content-Type`, once each), control characters in header values, non-UTF-8 header values, and
+  malformed or truncated bodies are 422 `VALIDATION_ERROR`.
+- A body that ends before the closing boundary (or mid-part) is 422 `VALIDATION_ERROR` with detail
+  "incomplete multipart body". Completion is tracked through python-multipart's `on_end` callback.
+- The file streams into a private `mkdtemp` directory (mode 0700) with a server-generated file name,
+  is hashed with SHA-256 while streaming (64 KiB reads), and is removed when the `receive_upload` block
+  exits (success, error, client disconnect or cancellation). Client filenames never reach disk.
+- File larger than `DKMS_MAX_UPLOAD_BYTES`: 413 `UPLOAD_LIMIT_EXCEEDED`.
+- Metadata larger than `DKMS_METADATA_MAX_BYTES`: 413 `UPLOAD_LIMIT_EXCEEDED` (size limit).
+
+### Metadata (before 202)
+
+`parse_metadata_json(raw, model)` accepts a UTF-8 (optional BOM) JSON object with no duplicate keys and
+no NaN/Infinity, then validates it through `CreateDocumentMetadata` or `NewVersionMetadata`. Invalid JSON
+or non-object input, and schema failures, are 422 `VALIDATION_ERROR`. Server-owned fields (`tenant_id`,
+`owner_user_id`, `current_version_id`, `parent_id`, `object_key`, `version_number`, ...) and any unknown key
+are rejected because the models forbid extra fields. The detail names only known or reserved field names
+and never echoes submitted values.
+
+### Filename
+
+`sanitize_display_filename`: NFC; only the last path component is kept (both `/` and `\` separators, and a
+drive prefix is removed); control, format, bidi, surrogate and unassigned characters are removed;
+whitespace is collapsed; empty, `.` and `..` results are rejected; names are capped at 255 characters while
+keeping a short extension. `content_disposition_attachment` (for MVP-014) emits ASCII-only
+`attachment; filename="<fallback>"; filename*=UTF-8''<percent-encoded>` with no CR, LF or unescaped quote.
+
+### Format validation (before 202)
+
+The type is decided from the sanitized extension (allowlist `.txt`, `.md`, `.pdf`, `.docx`) and the content
+signature. The declared part Content-Type must be generic (`application/octet-stream` or absent) or match
+the extension.
+
+| Input | Outcome |
+|---|---|
+| Unknown extension; declared type conflicts with extension | 415 `UNSUPPORTED_FILE_TYPE` |
+| `.pdf` with a ZIP signature, or `.docx` with a PDF header (real file of another supported type) | 415 `UNSUPPORTED_FILE_TYPE` |
+| Empty file; `.pdf` without `%PDF-` header; `.docx` without ZIP signature | 422 `INVALID_DOCUMENT` |
+| Text with NUL, invalid UTF-8 (strict; BOM allowed), C0 controls other than TAB/LF/FF/CR, DEL, or C1 controls other than U+0085 (NEL, allowed), or no non-whitespace content | 422 `INVALID_DOCUMENT` |
+| Text longer than `DKMS_MAX_EXTRACTED_CHARS` characters | 413 `UPLOAD_LIMIT_EXCEEDED` |
+| PDF without `%%EOF` in the last 4 KiB; an indirect `/Encrypt N G R` reference in the first 4 KiB or the last 64 KiB (best effort; a literal `/Encrypt` in content is not flagged) | 422 `INVALID_DOCUMENT` |
+| DOCX: not a ZIP; missing `[Content_Types].xml` or `word/document.xml`; no WordprocessingML content type; more than `DKMS_MAX_DOCX_ENTRIES` entries; absolute, backslash, drive-letter, `..` or control-character entry names; duplicate entries; encrypted entries; declared uncompressed total above `DKMS_MAX_DOCX_UNCOMPRESSED_BYTES`; the whole package above `DKMS_MAX_COMPRESSION_RATIO`; any entry of at least 64 KiB above `DKMS_MAX_COMPRESSION_RATIO`; `vbaProject.bin` or `macroEnabled` content types or a vbaProject relationship; package XML that is not UTF-8 (UTF-16/32 BOMs, NUL, undecodable bytes), contains `<!DOCTYPE` or `<!ENTITY` (case-insensitive), or is not well-formed; `TargetMode="External"` relationships except hyperlinks (any prefix, attribute order or quote style); UNC or drive-absolute internal relationship targets | 422 `INVALID_DOCUMENT` |
+
+Only the small package parts (`[Content_Types].xml` and `.rels`, capped at 1 MiB each) are read. They are
+parsed with `xml.etree.ElementTree` after the UTF-8 and DTD/entity checks; relationships are matched by local
+name, so namespace prefixes do not matter. Entries are never extracted to disk. The per-entry ratio rule
+exempts entries under 64 KiB, so tiny repetitive parts pass; the whole-archive ratio and the total
+uncompressed cap still apply to them.
+
+### Success result
+
+`validate_received_upload` returns the domain `ValidatedUpload(local_path, original_filename, mime_type,
+size_bytes, sha256)`. `mime_type` is canonical (`text/plain`, `text/markdown`, `application/pdf`,
+`application/vnd.openxmlformats-officedocument.wordprocessingml.document`). `local_path` is valid only inside
+the `receive_upload` block, so the caller must hand it off (storage, MVP-012) before the block exits.
+
+### Deferred to the worker (after 202; failures become typed FAILED jobs)
+
+- PDF page count (`DKMS_MAX_PDF_PAGES`), PDF parsing, encryption detection without the best-effort marker
+  scan, and any password handling. Encrypted PDFs have no password support in Stage 1.
+- DOCX document XML well-formedness, body parsing, nested archive contents and embedded object contents.
+- OCR, extraction and the extracted-text/chunk limits (`DKMS_MAX_CHUNKS`) that depend on parser output.
+- Real format detection by parser (for example a DOCX that passes these API checks but fails parsing).
+
+### Ambiguities resolved here (documented decisions)
+
+- Metadata size and text-length caps are 413 `UPLOAD_LIMIT_EXCEEDED`. Malformed or invalid metadata is 422
+  `VALIDATION_ERROR`. Format and structure failures are 422 `INVALID_DOCUMENT`. A non-multipart request body is 415.
+- Hyperlink relationships marked `TargetMode="External"` are accepted because they are not fetched; other
+  external relationships are rejected.
+- Relative relationship targets such as `../customXml/item1.xml` are accepted because they are normal in DOCX.
+- A trailing slash on an upload route is treated as the upload route, so it cannot bypass the body cap.
+- U+0085 (NEL) is allowed in text content; other C1 controls are rejected.
+
+### Performance note (MVP-012 requirement)
+
+The receiver performs bounded synchronous disk writes and SHA-256 hashing per 64 KiB chunk inside
+`receive_upload`. The route handler must stay `async` only for streaming the body. Format validation
+(`validate_received_upload`, which reads and parses the ZIP/XML package parts) must run through
+`run_in_threadpool`. Do not call it directly on the event loop.

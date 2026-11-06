@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     max_chunks: int = Field(default=5000, gt=0)
     metadata_max_bytes: int = Field(default=16384, gt=0)
     max_collections_per_request: int = Field(default=20, gt=0)
+    # Allowance for multipart framing (boundaries, part headers) on top of file + metadata.
+    upload_multipart_overhead_bytes: int = Field(default=64 * 1024, gt=0)
 
     # Search limits -------------------------------------------------------
     search_max_query_chars: int = Field(default=2000, gt=0)
