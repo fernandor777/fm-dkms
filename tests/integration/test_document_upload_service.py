@@ -601,6 +601,38 @@ def test_lease_refresh_path_commits_under_the_refreshed_token(h: Harness) -> Non
     assert h.counts()["documents"] == 1
 
 
+def test_failure_after_lease_refresh_releases_the_refreshed_reservation(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The refresh issues a new token. A failure after it must release under that token, or the
+    # compare-and-set release matches nothing and the retry below is rejected as in progress.
+    service = h.service(lease_refresh_margin=timedelta(hours=1))
+    original_finalize = DocumentService._finalize
+    calls = 0
+
+    def fail_once(self: DocumentService, *args: Any, **kwargs: Any) -> AcceptedUpload:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("injected finalize failure")
+        return original_finalize(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DocumentService, "_finalize", fail_once)
+        with pytest.raises(RuntimeError, match="injected finalize failure"):
+            service.accept_initial_upload(h.alice, h.command(), h.upload(), KEY)
+
+    assert calls == 1
+    assert h.lease_expired(), "the failed request released its refreshed reservation"
+    assert h.counts()["documents"] == 0
+
+    retry = service.accept_initial_upload(h.alice, h.command(), h.upload(), KEY)
+
+    assert retry.replayed is False
+    assert h.operation().status == "COMMITTED"
+    assert h.counts()["documents"] == 1
+
+
 # ---------------------------------------------------------------------------
 # Idempotent replay and conflicts
 # ---------------------------------------------------------------------------

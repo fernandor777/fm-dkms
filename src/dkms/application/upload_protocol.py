@@ -230,6 +230,8 @@ class UploadProtocol:
         )
         if isinstance(reserved, AcceptedUpload):
             return reserved
+        # The latest reservation carries the token in force; a refresh issues a new one.
+        latest = reserved
         try:
             if hooks.after_reserve is not None:
                 hooks.after_reserve()
@@ -239,12 +241,13 @@ class UploadProtocol:
             current = self.refresh_lease_if_due(identity, reserved, access)
             if isinstance(current, AcceptedUpload):
                 return current
+            latest = current
             return finalize(current)
         except BaseException as exc:
             # Any failure after the reservation releases it so an immediate retry can take over.
             # A fence loss means another request owns the reservation: never touch it.
             if not isinstance(exc, FenceLost):
-                self.release_reservation(reserved)
+                self.release_reservation(latest)
             raise
 
     # ------------------------------------------------------------------ step 1
