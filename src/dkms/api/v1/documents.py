@@ -14,11 +14,11 @@ from typing import Annotated, Any
 import anyio
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 
 from dkms.api.dependencies import get_identity, get_services, get_settings
 from dkms.api.errors import PROBLEM_MEDIA_TYPE, ErrorCode, ProblemDetails, ProblemError
-from dkms.api.schemas.documents import CreateDocumentMetadata, UploadAccepted, UploadLinks
+from dkms.api.schemas.documents import CreateDocumentMetadata, UploadAccepted
 from dkms.api.services import ServiceContainer, ServicesNotConfiguredError
 from dkms.api.upload import (
     UploadClientDisconnected,
@@ -27,15 +27,16 @@ from dkms.api.upload import (
     request_body_chunks,
     validate_received_upload,
 )
-from dkms.application.document_service import AcceptedUpload, validate_idempotency_key
+from dkms.api.v1._upload_common import (
+    CLIENT_CLOSED_REQUEST,
+    IDEMPOTENT_REPLAYED_HEADER,
+    accepted_response,
+    checked_idempotency_key,
+)
 from dkms.config import Settings
-from dkms.domain import ValidationError as DomainValidationError
 from dkms.domain.identity import IdentityContext
 
 router = APIRouter()
-
-CLIENT_CLOSED_REQUEST: int = 499
-IDEMPOTENT_REPLAYED_HEADER = "Idempotent-Replayed"
 
 _PROBLEM_CONTENT: dict[str, Any] = {
     PROBLEM_MEDIA_TYPE: {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
@@ -78,37 +79,6 @@ CREATE_DOCUMENT_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _checked_idempotency_key(value: str) -> str:
-    try:
-        validate_idempotency_key(value)
-    except DomainValidationError as exc:
-        raise ProblemError(ErrorCode.VALIDATION_ERROR, exc.message) from None
-    return value
-
-
-def _accepted_response(accepted: AcceptedUpload) -> JSONResponse:
-    document_id = str(accepted.document_id)
-    body = UploadAccepted(
-        document_id=accepted.document_id,
-        version_id=accepted.version_id,
-        version_number=accepted.version_number,
-        job_id=accepted.job_id,
-        index_status=accepted.index_status,
-        links=UploadLinks(
-            document=f"/v1/documents/{document_id}",
-            processing=f"/v1/documents/{document_id}/processing",
-        ),
-    )
-    headers = {"Location": f"/v1/documents/{document_id}"}
-    if accepted.replayed:
-        headers[IDEMPOTENT_REPLAYED_HEADER] = "true"
-    return JSONResponse(
-        content=body.model_dump(mode="json"),
-        status_code=accepted.status_code,
-        headers=headers,
-    )
-
-
 @router.post(
     "/documents",
     status_code=202,
@@ -129,7 +99,7 @@ async def create_document(
         ),
     ],
 ) -> Response:
-    key = _checked_idempotency_key(idempotency_key)
+    key = checked_idempotency_key(idempotency_key)
     try:
         # Building the engine and object store may do blocking work: keep it off the loop.
         documents = await run_in_threadpool(services.documents)
@@ -156,4 +126,4 @@ async def create_document(
     except UploadClientDisconnected:
         # The client is gone; temp files were already removed by receive_upload.
         return Response(status_code=CLIENT_CLOSED_REQUEST)
-    return _accepted_response(accepted)
+    return accepted_response(accepted)

@@ -1,4 +1,4 @@
-"""documents, document_versions and document_references writes for the initial upload."""
+"""documents, document_versions and document_references writes for upload and append."""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ import uuid
 from collections.abc import Sequence
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, func, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.orm import Session
 
 from dkms.adapters.db.models import DocumentReferenceRow, DocumentRow, DocumentVersionRow
-from dkms.adapters.db.scope import get_readable_document_stmt
+from dkms.adapters.db.scope import get_readable_document_stmt, get_writable_document_stmt
 from dkms.domain.documents import ExternalReference
 from dkms.domain.identity import IdentityContext
 
@@ -136,3 +136,38 @@ class DocumentRepository:
         """Current read authorization (tenant, owner, TENANT visibility or admin)."""
         stmt = get_readable_document_stmt(identity, document_id)
         return self._session.scalars(stmt).first() is not None
+
+    def find_writable(
+        self, identity: IdentityContext, document_id: uuid.UUID
+    ) -> DocumentRow | None:
+        """The document when the caller may write it and it is ACTIVE. No lock is taken."""
+        stmt = get_writable_document_stmt(identity, document_id)
+        return self._session.scalars(stmt).first()
+
+    def is_writable(self, identity: IdentityContext, document_id: uuid.UUID) -> bool:
+        """Current write authorization: same tenant, owner or admin, and ACTIVE (no lock)."""
+        return self.find_writable(identity, document_id) is not None
+
+    def lock_writable(
+        self, identity: IdentityContext, document_id: uuid.UUID
+    ) -> DocumentRow | None:
+        """Lock the document row ``FOR UPDATE`` when the caller may write it and it is ACTIVE.
+
+        The predicate is evaluated inside the lock (READ COMMITTED re-evaluates it on the latest
+        row version), so a concurrent owner or lifecycle change is seen before the append.
+        """
+        stmt = (
+            get_writable_document_stmt(identity, document_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).first()
+
+    def next_version_number(self, *, tenant_id: str, document_id: uuid.UUID) -> int:
+        """max(version_number) + 1. Call only while holding the document row lock."""
+        stmt = select(func.coalesce(func.max(DocumentVersionRow.version_number), 0) + 1).where(
+            DocumentVersionRow.tenant_id == tenant_id,
+            DocumentVersionRow.document_id == document_id,
+        )
+        number: int = self._session.execute(stmt).scalar_one()
+        return number

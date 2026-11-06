@@ -420,7 +420,7 @@ def test_engine_is_kept_when_service_construction_succeeds(monkeypatch: pytest.M
 def test_container_is_built_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
 
-    def build(settings: Settings) -> FakeAcceptor:
+    def build(settings: Settings, _get_backend: object = None) -> FakeAcceptor:
         try:
             asyncio.get_running_loop()
         except RuntimeError:

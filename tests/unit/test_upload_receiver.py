@@ -108,6 +108,10 @@ def _upload_app(settings: Settings, calls: list[dict[str, Any]]) -> FastAPI:
             parse_metadata_json(received.metadata, NewVersionMetadata, settings)
             return JSONResponse({"document_id": document_id, "size": received.size_bytes})
 
+    # The real POST /v1/documents/{document_id}/versions route (MVP-013) is registered by
+    # create_app and shares this path. Move the test route to the front, as for the route above.
+    app.router.routes.insert(0, app.router.routes.pop())
+
     return app
 
 

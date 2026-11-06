@@ -5,14 +5,8 @@ Sequence (no HTTP here; MVP-012b adds the route and maps ``UploadError`` to prob
 0. Read-only transaction: unless the key already holds a COMMITTED result, every requested
    collection must exist in the tenant, be manageable by the caller (owner or same-tenant admin)
    and be ACTIVE. Nothing is reserved or written before this passes.
-1. Reservation transaction: ``INSERT .. ON CONFLICT DO NOTHING`` on the idempotency key, then
-   ``SELECT .. FOR UPDATE`` of the winning row. Same key and different request hash is a 409.
-   COMMITTED returns the stored result after re-checking current document read access. A live
-   IN_PROGRESS lease is a 409 with Retry-After. An expired or ABANDONED reservation is taken over
-   under the row lock, reusing its allocated IDs and object key.
-2. Object write with NO transaction open: ``put_stream`` to the reserved, deterministic key.
-3. Optional lease refresh (tiny transaction, fenced by the reservation token) when the write took
-   close to the lease deadline.
+1-3. The shared protocol (``dkms.application.upload_protocol``): reservation transaction, object
+   write with NO transaction open, optional lease refresh, release on any failure.
 4. Final transaction, committed once: fence on the locked operation row, lock the requested
    collections in ascending UUID order and re-check them, then insert the document, version 1,
    references, memberships, the PENDING index job, the audit event, move the current pointer and
@@ -29,33 +23,45 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
-import math
-import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from typing import Any, Final, Literal
+from collections.abc import Mapping, Sequence
+from datetime import timedelta
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from dkms.adapters.db.models import UploadOperationRow
 from dkms.adapters.db.repositories import (
     AuditRepository,
     CollectionRepository,
     DocumentRepository,
     JobRepository,
-    LeaseState,
     UploadOperationRepository,
-    database_now,
 )
 from dkms.adapters.db.repositories.collections import lock_order
-from dkms.adapters.storage.keys import original_object_key
 from dkms.application.pipeline import compute_pipeline_fingerprint
 from dkms.application.unit_of_work import UnitOfWork
+from dkms.application.upload_protocol import (
+    ACCEPTED_STATUS_CODE,
+    CODE_COLLECTION_ARCHIVED,
+    CODE_COLLECTION_NOT_FOUND,
+    CODE_DOCUMENT_NOT_FOUND,
+    CODE_IDEMPOTENCY_KEY_REUSED,
+    CODE_INTERNAL_ERROR,
+    CODE_STORAGE_UNAVAILABLE,
+    CODE_UPLOAD_IN_PROGRESS,
+    DEFAULT_LEASE_REFRESH_MARGIN,
+    IDEMPOTENCY_KEY_HEADER,
+    AcceptedUpload,
+    ReplayAccess,
+    Reservation,
+    ServiceHooks,
+    UploadError,
+    UploadProtocol,
+    accepted_body,
+    key_reused_error,
+    validate_idempotency_key,
+)
 from dkms.config import Settings
-from dkms.domain import ValidationError
 from dkms.domain.collections import CollectionStatus
 from dkms.domain.documents import (
     CreateDocumentCommand,
@@ -65,85 +71,28 @@ from dkms.domain.documents import (
 )
 from dkms.domain.identity import IdentityContext
 from dkms.domain.indexing import VersionIndexStatus
-from dkms.ports.object_store import ObjectStore, StorageConflict, StorageError, StorageUnavailable
+from dkms.ports.object_store import ObjectStore
 
-logger = logging.getLogger(__name__)
+__all__ = [
+    "ACCEPTED_STATUS_CODE",
+    "CODE_COLLECTION_ARCHIVED",
+    "CODE_COLLECTION_NOT_FOUND",
+    "CODE_DOCUMENT_NOT_FOUND",
+    "CODE_IDEMPOTENCY_KEY_REUSED",
+    "CODE_INTERNAL_ERROR",
+    "CODE_STORAGE_UNAVAILABLE",
+    "CODE_UPLOAD_IN_PROGRESS",
+    "ENDPOINT_SCOPE",
+    "IDEMPOTENCY_KEY_HEADER",
+    "AcceptedUpload",
+    "DocumentService",
+    "ServiceHooks",
+    "UploadError",
+    "compute_request_hash",
+    "validate_idempotency_key",
+]
 
 ENDPOINT_SCOPE: Final = "POST /v1/documents"
-LEASE_SECONDS: Final = 15 * 60
-DEFAULT_LEASE_REFRESH_MARGIN: Final = timedelta(seconds=60)
-ACCEPTED_STATUS_CODE: Final = 202
-IDEMPOTENCY_KEY_HEADER: Final = "Idempotency-Key"
-_IDEMPOTENCY_KEY: Final = re.compile(r"[\x21-\x7e]{1,128}")
-
-# Error codes as plain strings. They equal ``dkms.api.errors.ErrorCode`` values; the API layer
-# maps them to ProblemError. Importing ErrorCode here would pull FastAPI into the service.
-CODE_IDEMPOTENCY_KEY_REUSED: Final = "IDEMPOTENCY_KEY_REUSED"
-CODE_UPLOAD_IN_PROGRESS: Final = "UPLOAD_IN_PROGRESS"
-CODE_COLLECTION_NOT_FOUND: Final = "COLLECTION_NOT_FOUND"
-CODE_COLLECTION_ARCHIVED: Final = "COLLECTION_ARCHIVED"
-CODE_DOCUMENT_NOT_FOUND: Final = "DOCUMENT_NOT_FOUND"
-CODE_STORAGE_UNAVAILABLE: Final = "STORAGE_UNAVAILABLE"
-CODE_INTERNAL_ERROR: Final = "INTERNAL_ERROR"
-
-
-class UploadError(Exception):
-    """Service-level failure with a stable code, HTTP status and sanitized detail."""
-
-    def __init__(
-        self,
-        code: str,
-        status: int,
-        detail: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-    ) -> None:
-        super().__init__(code)
-        self.code = code
-        self.status = status
-        self.detail = detail
-        self.headers: dict[str, str] = dict(headers or {})
-
-
-@dataclass(frozen=True)
-class AcceptedUpload:
-    """UploadAccepted values plus replay information. ``status_code`` is 202 for every outcome."""
-
-    document_id: UUID
-    version_id: UUID
-    version_number: int
-    job_id: UUID
-    index_status: Literal["QUEUED"]
-    replayed: bool
-    status_code: int = ACCEPTED_STATUS_CODE
-
-
-@dataclass(frozen=True)
-class ServiceHooks:
-    """Optional synchronization points. Production leaves them None; tests use them to force
-    deterministic interleavings between two requests."""
-
-    after_reserve: Callable[[], None] | None = None
-    after_put: Callable[[], None] | None = None
-
-
-@dataclass(frozen=True)
-class _Reservation:
-    operation_id: UUID
-    document_id: UUID
-    version_id: UUID
-    object_key: str
-    token: datetime  # the operation's updated_at as last written by this request's lease
-    lease_until: datetime
-
-
-def validate_idempotency_key(value: str) -> None:
-    """1..128 printable ASCII characters with no spaces (0x21-0x7E)."""
-    if _IDEMPOTENCY_KEY.fullmatch(value) is None:
-        raise ValidationError(
-            f"{IDEMPOTENCY_KEY_HEADER} must be 1-128 printable ASCII characters without spaces",
-            field=IDEMPOTENCY_KEY_HEADER,
-        )
 
 
 def compute_request_hash(command: CreateDocumentCommand, upload: ValidatedUpload) -> str:
@@ -191,35 +140,6 @@ def _require_usable_collections(requested: Sequence[UUID], statuses: Mapping[UUI
         raise UploadError(CODE_COLLECTION_ARCHIVED, 409, "A requested collection is archived.")
 
 
-def _in_progress(remaining: timedelta) -> UploadError:
-    seconds = max(1, math.ceil(remaining.total_seconds()))
-    return UploadError(
-        CODE_UPLOAD_IN_PROGRESS,
-        409,
-        "An upload with this Idempotency-Key is already in progress.",
-        headers={"Retry-After": str(seconds)},
-    )
-
-
-def _accepted_body(document_id: UUID, version_id: UUID, job_id: UUID) -> dict[str, Any]:
-    """202 body exactly as plan 7.3 (UploadAccepted)."""
-    return {
-        "document_id": str(document_id),
-        "version_id": str(version_id),
-        "version_number": 1,
-        "job_id": str(job_id),
-        "index_status": VersionIndexStatus.QUEUED.value,
-        "links": {
-            "document": f"/v1/documents/{document_id}",
-            "processing": f"/v1/documents/{document_id}/processing",
-        },
-    }
-
-
-class _FenceLost(UploadError):
-    """Another request owns the reservation now. The loser must not release it."""
-
-
 class DocumentService:
     def __init__(
         self,
@@ -231,10 +151,11 @@ class DocumentService:
         lease_refresh_margin: timedelta = DEFAULT_LEASE_REFRESH_MARGIN,
     ) -> None:
         self._uow = UnitOfWork(session_factory)
-        self._store = store
+        self._protocol = UploadProtocol(
+            session_factory, store, lease_refresh_margin=lease_refresh_margin
+        )
         self._settings = settings
         self._hooks = hooks or ServiceHooks()
-        self._lease_refresh_margin = lease_refresh_margin
         self._pipeline_fingerprint = compute_pipeline_fingerprint(settings)
 
     def accept_initial_upload(
@@ -251,25 +172,20 @@ class DocumentService:
 
         self._precheck(identity, idempotency_key, request_hash, collection_ids)
 
-        reserved = self._reserve(identity, idempotency_key, request_hash)
-        if isinstance(reserved, AcceptedUpload):
-            return reserved
-        try:
-            if self._hooks.after_reserve is not None:
-                self._hooks.after_reserve()
-            self._put_original(upload, reserved)
-            if self._hooks.after_put is not None:
-                self._hooks.after_put()
-            current = self._refresh_lease_if_due(identity, reserved)
-            if isinstance(current, AcceptedUpload):
-                return current
-            return self._finalize(identity, command, upload, current, collection_ids)
-        except BaseException as exc:
-            # Any failure after the reservation releases it so an immediate retry can take over.
-            # A fence loss means another request owns the reservation: never touch it.
-            if not isinstance(exc, _FenceLost):
-                self._release_reservation(reserved)
-            raise
+        return self._protocol.run(
+            identity,
+            ENDPOINT_SCOPE,
+            idempotency_key,
+            request_hash,
+            document_id=uuid4(),
+            version_id=uuid4(),
+            upload=upload,
+            access=ReplayAccess.READ,
+            hooks=self._hooks,
+            finalize=lambda reserved: self._finalize(
+                identity, command, upload, reserved, collection_ids
+            ),
+        )
 
     # ------------------------------------------------------------------ step 0
 
@@ -289,11 +205,7 @@ class DocumentService:
                 idempotency_key=idempotency_key,
             )
             if existing is not None and existing[1] != request_hash:
-                raise UploadError(
-                    CODE_IDEMPOTENCY_KEY_REUSED,
-                    409,
-                    "The Idempotency-Key was already used with a different request.",
-                )
+                raise key_reused_error()
             if not collection_ids:
                 return
             if existing is not None and existing[0] == UploadOperationStatus.COMMITTED.value:
@@ -304,131 +216,6 @@ class DocumentService:
             )
             _require_usable_collections(collection_ids, statuses)
 
-    # ------------------------------------------------------------------ step 1
-
-    def _reserve(
-        self,
-        identity: IdentityContext,
-        idempotency_key: str,
-        request_hash: str,
-    ) -> _Reservation | AcceptedUpload:
-        operation_id = uuid4()
-        document_id = uuid4()
-        version_id = uuid4()
-        object_key = original_object_key(identity.tenant_id, document_id, version_id)
-        with self._uow.transaction() as session:
-            ops = UploadOperationRepository(session)
-            inserted = False
-            row = None
-            # One retry of insert+lock: each statement sees a fresh READ COMMITTED snapshot.
-            for _attempt in range(2):
-                inserted = ops.insert_reservation(
-                    operation_id=operation_id,
-                    tenant_id=identity.tenant_id,
-                    actor_user_id=identity.user_id,
-                    endpoint_scope=ENDPOINT_SCOPE,
-                    idempotency_key=idempotency_key,
-                    request_hash=request_hash,
-                    document_id=document_id,
-                    version_id=version_id,
-                    object_key=object_key,
-                    lease_seconds=LEASE_SECONDS,
-                )
-                row = ops.lock_by_key(
-                    tenant_id=identity.tenant_id,
-                    actor_user_id=identity.user_id,
-                    endpoint_scope=ENDPOINT_SCOPE,
-                    idempotency_key=idempotency_key,
-                )
-                if row is not None:
-                    break
-            if row is None:
-                raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail())
-            # The row is ours exactly when its ID is the one generated for this request.
-            inserted = row.id == operation_id
-            if row.request_hash != request_hash:
-                raise UploadError(
-                    CODE_IDEMPOTENCY_KEY_REUSED,
-                    409,
-                    "The Idempotency-Key was already used with a different request.",
-                )
-            if row.status == UploadOperationStatus.COMMITTED.value:
-                return self._replay(session, identity, row)
-            if inserted:
-                return _Reservation(
-                    operation_id=operation_id,
-                    document_id=document_id,
-                    version_id=version_id,
-                    object_key=object_key,
-                    token=row.updated_at,
-                    lease_until=_lease_until(row),
-                )
-            if row.status not in (
-                UploadOperationStatus.IN_PROGRESS.value,
-                UploadOperationStatus.ABANDONED.value,
-            ):
-                raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail())
-            now = database_now(session)
-            lease_until = _lease_until(row)
-            if row.status == UploadOperationStatus.IN_PROGRESS.value and lease_until > now:
-                raise _in_progress(lease_until - now)
-            # Expired lease or ABANDONED: take over under the row lock, same IDs and key.
-            lease = ops.set_lease(operation_id=row.id, lease_seconds=LEASE_SECONDS)
-            return _Reservation(
-                operation_id=row.id,
-                document_id=row.document_id,
-                version_id=row.version_id,
-                object_key=row.object_key,
-                token=lease.updated_at,
-                lease_until=lease.lease_until,
-            )
-
-    # ------------------------------------------------------------------ step 2
-
-    def _put_original(self, upload: ValidatedUpload, reserved: _Reservation) -> None:
-        """Object IO. Called with no database connection checked out by this service."""
-        try:
-            with upload.local_path.open("rb") as stream:
-                self._store.put_stream(
-                    reserved.object_key,
-                    stream,
-                    size_bytes=upload.size_bytes,
-                    sha256=upload.sha256,
-                    content_type=upload.mime_type,
-                )
-        except OSError:
-            logger.error("upload source unreadable operation_id=%s", reserved.operation_id)
-            raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail()) from None
-        except StorageConflict:
-            # Same object key with different bytes is an invariant violation, not a client
-            # replay. Never reported as a key conflict, and never logged with the key.
-            logger.error("object conflict at reserved key operation_id=%s", reserved.operation_id)
-            raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail()) from None
-        except StorageUnavailable:
-            raise UploadError(
-                CODE_STORAGE_UNAVAILABLE,
-                503,
-                "Original storage is temporarily unavailable. Retry with the same Idempotency-Key.",
-            ) from None
-        except StorageError:
-            raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail()) from None
-
-    # ------------------------------------------------------------------ step 3
-
-    def _refresh_lease_if_due(
-        self, identity: IdentityContext, reserved: _Reservation
-    ) -> _Reservation | AcceptedUpload:
-        with self._uow.transaction() as session:
-            if database_now(session) <= reserved.lease_until - self._lease_refresh_margin:
-                return reserved
-            replay = self._fence(session, identity, reserved)
-            if replay is not None:
-                return replay
-            lease = UploadOperationRepository(session).set_lease(
-                operation_id=reserved.operation_id, lease_seconds=LEASE_SECONDS
-            )
-            return _with_lease(reserved, lease)
-
     # ------------------------------------------------------------------ step 4
 
     def _finalize(
@@ -436,12 +223,12 @@ class DocumentService:
         identity: IdentityContext,
         command: CreateDocumentCommand,
         upload: ValidatedUpload,
-        reserved: _Reservation,
+        reserved: Reservation,
         collection_ids: tuple[UUID, ...],
     ) -> AcceptedUpload:
         job_id = uuid4()
-        with self._uow.transaction() as session:
-            replay = self._fence(session, identity, reserved)
+        with self._protocol.transaction() as session:
+            replay = self._protocol.fence(session, identity, reserved, ReplayAccess.READ)
             if replay is not None:
                 return replay
 
@@ -517,7 +304,7 @@ class DocumentService:
                     "collection_count": len(collection_ids),
                 },
             )
-            body = _accepted_body(reserved.document_id, reserved.version_id, job_id)
+            body = accepted_body(reserved.document_id, reserved.version_id, 1, job_id)
             UploadOperationRepository(session).mark_committed(
                 operation_id=reserved.operation_id,
                 result_status=ACCEPTED_STATUS_CODE,
@@ -531,96 +318,3 @@ class DocumentService:
             index_status="QUEUED",
             replayed=False,
         )
-
-    # ------------------------------------------------------------------ helpers
-
-    def _fence(
-        self,
-        session: Session,
-        identity: IdentityContext,
-        reserved: _Reservation,
-    ) -> AcceptedUpload | None:
-        """Lock the operation row and decide. None means this request still owns the reservation.
-
-        COMMITTED (another request finished) returns the stored replay. A takeover or a changed
-        token by another request raises UPLOAD_IN_PROGRESS; this request must not publish.
-        """
-        row = UploadOperationRepository(session).lock_by_id(
-            tenant_id=identity.tenant_id, operation_id=reserved.operation_id
-        )
-        if row is None:
-            raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail())
-        if row.status == UploadOperationStatus.COMMITTED.value:
-            return self._replay(session, identity, row)
-        if (
-            row.status != UploadOperationStatus.IN_PROGRESS.value
-            or row.updated_at != reserved.token
-        ):
-            now = database_now(session)
-            remaining = max(timedelta(0), _lease_until(row) - now)
-            lost = _in_progress(remaining)
-            raise _FenceLost(lost.code, lost.status, lost.detail, headers=lost.headers)
-        return None
-
-    def _release_reservation(self, reserved: _Reservation) -> None:
-        """Expire this request's own reservation so a retry takes it over. Never raises.
-
-        Compare-and-set on the status and the fencing token. A failure is logged by exception
-        type only, and the original error is what the caller sees.
-        """
-        try:
-            with self._uow.transaction() as session:
-                released = UploadOperationRepository(session).release_lease(
-                    operation_id=reserved.operation_id, token=reserved.token
-                )
-            if not released:
-                logger.info(
-                    "reservation not released: owned by another request or committed "
-                    "operation_id=%s",
-                    reserved.operation_id,
-                )
-        except Exception as exc:
-            logger.error(
-                "could not release reservation operation_id=%s error=%s",
-                reserved.operation_id,
-                type(exc).__name__,
-            )
-
-    def _replay(
-        self,
-        session: Session,
-        identity: IdentityContext,
-        row: UploadOperationRow,
-    ) -> AcceptedUpload:
-        """Return the stored 202 after re-checking that the caller can still read the document."""
-        body = row.result_body
-        if body is None or row.result_status is None:
-            raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail())
-        document_id = UUID(str(body["document_id"]))
-        if document_id != row.document_id:
-            raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail())
-        if not DocumentRepository(session).is_readable(identity, document_id):
-            raise UploadError(CODE_DOCUMENT_NOT_FOUND, 404, "The requested document was not found.")
-        return AcceptedUpload(
-            document_id=document_id,
-            version_id=UUID(str(body["version_id"])),
-            version_number=int(str(body["version_number"])),
-            job_id=UUID(str(body["job_id"])),
-            index_status="QUEUED",
-            replayed=True,
-            status_code=row.result_status,
-        )
-
-
-def _lease_until(row: UploadOperationRow) -> datetime:
-    if row.lease_until is None:
-        raise UploadError(CODE_INTERNAL_ERROR, 500, _internal_detail())
-    return row.lease_until
-
-
-def _with_lease(reserved: _Reservation, lease: LeaseState) -> _Reservation:
-    return replace(reserved, token=lease.updated_at, lease_until=lease.lease_until)
-
-
-def _internal_detail() -> str:
-    return "An internal error occurred. Contact the operator with the request_id."

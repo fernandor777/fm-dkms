@@ -8,6 +8,9 @@ no connections. Settings are stored on ``app.state.settings``.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from dkms.api.errors import install_problem_handlers, install_request_id_middleware
@@ -16,6 +19,15 @@ from dkms.api.upload.limits import BodyLimitMiddleware, upload_max_body_bytes
 from dkms.api.v1 import health as health_api
 from dkms.api.v1 import router as v1_router
 from dkms.config import Settings
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Dispose the shared database engine when the application shuts down."""
+    yield
+    services = getattr(app.state, "services", None)
+    if isinstance(services, ServiceContainer):
+        services.close()
 
 
 def create_app(
@@ -37,6 +49,7 @@ def create_app(
         version="0.1.0",
         docs_url="/docs" if expose_docs else None,
         redoc_url=None,
+        lifespan=_lifespan,
         openapi_url="/openapi.json" if expose_docs else None,
         # Starlette debug mode renders tracebacks; it is intentionally never enabled.
         debug=False,

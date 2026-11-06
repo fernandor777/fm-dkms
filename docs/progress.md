@@ -130,3 +130,12 @@ Files (012b): api/v1/documents.py, api/services.py (lazy container), api/errors.
 Validation: driver re-ran make check 0, test-unit 643, test-integration 0 (316 passed incl. 28 route tests: replay, 409 key reuse, concurrent same-key, storage 503 then retry, lost response, mid-upload disconnect, tenant isolation, temp cleanup).
 Notes: unconfigured services -> 500 INTERNAL_ERROR (no generic 503 code); client disconnect -> 499.
 Next: MVP-013
+
+Issue: MVP-013
+Status: ACCEPTED (direct driver review of version_service.py transaction sequence)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: application/{upload_protocol,version_service}.py (shared reserve/put/fence/replay/release protocol; document_service refactored onto it), api/v1/versions.py, api/services.py (single shared engine), repositories/documents.py (additive), ADR 005, docs, tests
+Lock order: operation FOR UPDATE -> document FOR UPDATE (write predicate, ACTIVE) -> expected-pointer check (VERSION_CONFLICT) -> max+1 -> insert version -> pointer + row_revision -> job -> audit -> COMMITTED. search_version_id never touched.
+Driver fix: parallel-append test counted the v1 upload's own PENDING job; assertion now counts jobs for versions after v1.
+Validation: driver ran make check 0, test-unit 669, test-integration x2 exit 0 (373 passed).
+Next: review fixes then MVP-014

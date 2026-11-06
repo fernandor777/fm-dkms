@@ -424,3 +424,34 @@ plan 7.1-7.3 and the 012a service contract above. Endpoint documentation: `docs/
 - **OpenAPI:** the route documents 202 (with the `Location` and `Idempotent-Replayed` headers) and
   the 401, 404, 409, 413, 415, 422, 500 and 503 problem responses. Error responses list
   `application/problem+json` and also `application/json` (FastAPI adds the model's default media type).
+
+## Version append service and shared upload protocol (MVP-013)
+
+Protocol and rationale: `docs/adr/005-version-append.md`. Endpoint documentation: `docs/api.md`.
+
+- **Shared protocol:** `dkms.application.upload_protocol` holds `UploadProtocol` (reserve, put,
+  refresh, fence, replay, release, and the `run` template), `ReplayAccess` (`READ` or `WRITE`),
+  `Reservation`, `FenceLost`, `ServiceHooks`, `AcceptedUpload`, `UploadError`, the `CODE_*` strings,
+  `accepted_body(document_id, version_id, version_number, job_id)` and
+  `validate_idempotency_key`. `dkms.application.document_service` re-exports the names it used
+  before (`UploadError`, `AcceptedUpload`, `ServiceHooks`, `ENDPOINT_SCOPE`, `compute_request_hash`,
+  and the `CODE_*` strings), so existing imports keep working.
+- **Service entry point:** `dkms.application.version_service.VersionService(session_factory, store,
+  settings, *, hooks=None, lease_refresh_margin=60s).append_version(identity, document_id,
+  command: NewVersionCommand, upload: ValidatedUpload, idempotency_key) -> AcceptedUpload`.
+  `version_number` is the new number. `replayed` and `status_code` (202) follow the initial service.
+- **Scope and hash:** `version_endpoint_scope(document_id)` is `POST /v1/documents/{document_id}/versions`.
+  `compute_version_request_hash(document_id, command, upload)` hashes `{scope,
+  expected_current_version_id, source_client, file{sha256, size_bytes, mime_type, filename}}`.
+- **Repository additions (additive):** `DocumentRepository.is_writable` (no lock),
+  `lock_writable` (`FOR UPDATE`, write predicate and ACTIVE), `next_version_number` (max + 1).
+  No repository commits.
+- **Audit action:** `VERSION_APPENDED`, outcome `SUCCESS`, `document_version_id` = the new version,
+  metadata `{version_id, version_number, job_id}`, no collection.
+- **Error codes:** `VERSION_CONFLICT` (409) is in `ErrorCode` and `DEFAULT_STATUS` since MVP-005.
+  No new code is added. The service's `CODE_VERSION_CONFLICT` string equals it.
+- **Route:** `POST /v1/documents/{document_id}/versions` in `dkms.api.v1.versions`. Path
+  `document_id` must be a UUID (422). `metadata` is parsed as `NewVersionMetadata` before the file is
+  validated (`extra='forbid'`, so `owner_user_id`, `tenant_id`, `object_key`, `version_number`,
+  `current_version_id`, `document_id` are 422). The body limit middleware covers
+  `/v1/documents/{uuid}/versions` (`api.upload.limits.UPLOAD_ROUTE_PATTERNS`).

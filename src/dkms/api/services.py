@@ -5,8 +5,13 @@ at import or application construction: the first call to :meth:`ServiceContainer
 creates the lazy SQLAlchemy engine, the S3 object store and the :class:`DocumentService`. Engine
 and store creation open no connection (psycopg and boto3 clients connect on first use).
 
-Tests inject a ready-made document service (``ServiceContainer(settings, document_service=...)``)
-to use a throwaway database, a fake or flaky store, or synchronization hooks.
+One :class:`_UploadBackend` (engine, sessionmaker, S3 store) belongs to each container and is built
+once, on the first service that needs it. Both upload services are built from it, so a container
+has one engine and one pool. ``close()`` disposes that engine at application shutdown.
+
+Tests inject ready-made services (``ServiceContainer(settings, document_service=...,
+version_service=...)``) to use a throwaway database, a fake or flaky store, or synchronization
+hooks.
 
 Configuration errors (missing ``DKMS_DATABASE_URL`` or S3 settings) raise
 :class:`ServicesNotConfiguredError`; the route maps it to a sanitized 500 problem.
@@ -16,17 +21,27 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Protocol
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol, TypeVar
+from uuid import UUID
 
-from dkms.application.document_service import AcceptedUpload
+from dkms.application.upload_protocol import AcceptedUpload
 from dkms.config import Settings
-from dkms.domain.documents import CreateDocumentCommand, ValidatedUpload
+from dkms.domain.documents import CreateDocumentCommand, NewVersionCommand, ValidatedUpload
 from dkms.domain.identity import IdentityContext
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import Engine
+    from sqlalchemy.orm import Session, sessionmaker
+
+    from dkms.ports.object_store import ObjectStore
 
 __all__ = [
     "DocumentAcceptor",
     "ServiceContainer",
     "ServicesNotConfiguredError",
+    "VersionAppender",
 ]
 
 logger = logging.getLogger("dkms.api.services")
@@ -48,32 +63,37 @@ class DocumentAcceptor(Protocol):
     ) -> AcceptedUpload: ...
 
 
-class ServiceContainer:
-    """Builds application services on first use and caches them (thread-safe)."""
+class VersionAppender(Protocol):
+    """The part of ``VersionService`` used by the version append route."""
 
-    def __init__(
+    def authorize_target(
+        self, identity: IdentityContext, document_id: UUID, idempotency_key: str
+    ) -> None: ...
+
+    def append_version(
         self,
-        settings: Settings,
-        *,
-        document_service: DocumentAcceptor | None = None,
-    ) -> None:
-        self._settings = settings
-        self._documents: DocumentAcceptor | None = document_service
-        self._lock = threading.Lock()
-
-    @property
-    def settings(self) -> Settings:
-        return self._settings
-
-    def documents(self) -> DocumentAcceptor:
-        if self._documents is None:
-            with self._lock:
-                if self._documents is None:
-                    self._documents = _build_document_service(self._settings)
-        return self._documents
+        identity: IdentityContext,
+        document_id: UUID,
+        command: NewVersionCommand,
+        upload: ValidatedUpload,
+        idempotency_key: str,
+    ) -> AcceptedUpload: ...
 
 
-def _build_document_service(settings: Settings) -> DocumentAcceptor:
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True)
+class _UploadBackend:
+    """Engine, sessionmaker and S3 store shared by one container's upload services."""
+
+    engine: Engine
+    session_factory: sessionmaker[Session]
+    store: ObjectStore
+
+
+def _open_backend(settings: Settings) -> _UploadBackend:
+    """Build the store, then the engine. Configuration errors are sanitized."""
     # Imported here so that create_app does not load SQLAlchemy engines or boto3 clients.
     from dkms.adapters.db.session import (
         DatabaseNotConfiguredError,
@@ -81,12 +101,11 @@ def _build_document_service(settings: Settings) -> DocumentAcceptor:
         build_sessionmaker,
     )
     from dkms.adapters.storage.s3 import S3ObjectStore
-    from dkms.application.document_service import DocumentService
 
     if settings.storage_backend != "s3":
         raise ServicesNotConfiguredError("object storage backend is not configured")
     # The store is built first: it is the cheaper check, and a failure here leaves no engine to
-    # clean up. Once the engine exists, any later failure disposes it before propagating.
+    # clean up.
     try:
         store = S3ObjectStore(settings)
     except ValueError as exc:
@@ -97,8 +116,95 @@ def _build_document_service(settings: Settings) -> DocumentAcceptor:
     except (DatabaseNotConfiguredError, ValueError) as exc:
         logger.error("database configuration rejected error=%s", type(exc).__name__)
         raise ServicesNotConfiguredError("required services are not configured") from None
-    try:
-        return DocumentService(build_sessionmaker(engine), store, settings)
-    except BaseException:
-        engine.dispose()
-        raise
+    return _UploadBackend(engine, build_sessionmaker(engine), store)
+
+
+class ServiceContainer:
+    """Builds application services on first use and caches them (thread-safe).
+
+    Lock: ``self._lock`` (re-entrant) guards every field below. ``documents()`` and ``versions()``
+    run their builders under it, and the builders pull the backend through ``_get_backend``.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        document_service: DocumentAcceptor | None = None,
+        version_service: VersionAppender | None = None,
+    ) -> None:
+        self._settings = settings
+        self._documents: DocumentAcceptor | None = document_service
+        self._versions: VersionAppender | None = version_service
+        self._backend: _UploadBackend | None = None
+        self._built_services = 0
+        self._lock = threading.RLock()
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    def documents(self) -> DocumentAcceptor:
+        if self._documents is None:
+            with self._lock:
+                if self._documents is None:
+                    self._documents = self._build(
+                        lambda: _build_document_service(self._settings, self._get_backend)
+                    )
+        return self._documents
+
+    def versions(self) -> VersionAppender:
+        if self._versions is None:
+            with self._lock:
+                if self._versions is None:
+                    self._versions = self._build(
+                        lambda: _build_version_service(self._settings, self._get_backend)
+                    )
+        return self._versions
+
+    def close(self) -> None:
+        """Dispose the shared engine (application shutdown). Services built earlier stop working."""
+        with self._lock:
+            backend, self._backend = self._backend, None
+        if backend is not None:
+            backend.engine.dispose()
+
+    # ------------------------------------------------------------------ helpers (lock held)
+
+    def _get_backend(self) -> _UploadBackend:
+        with self._lock:
+            if self._backend is None:
+                self._backend = _open_backend(self._settings)
+            return self._backend
+
+    def _build(self, build: Callable[[], _T]) -> _T:
+        """Run one service builder. A failure disposes the engine only if no service uses it."""
+        try:
+            service = build()
+        except BaseException:
+            with self._lock:
+                if self._built_services == 0 and self._backend is not None:
+                    backend, self._backend = self._backend, None
+                    backend.engine.dispose()
+            raise
+        with self._lock:
+            self._built_services += 1
+        return service
+
+
+def _build_document_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> DocumentAcceptor:
+    from dkms.application.document_service import DocumentService
+
+    backend = get_backend()
+    return DocumentService(backend.session_factory, backend.store, settings)
+
+
+def _build_version_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> VersionAppender:
+    from dkms.application.version_service import VersionService
+
+    backend = get_backend()
+    return VersionService(backend.session_factory, backend.store, settings)
