@@ -53,3 +53,11 @@ Files (004b): Dockerfile (ocr/worker/test-ml targets), compose*.yaml (ml profile
 Validation: driver re-ran `uv lock --check`, `make test-ml-smoke` (offline imports, tesseract eng/spa/osd, CPU torch, OCR keywords), `make check`, `make test-unit`. Worker: build-ml, test-integration exit 0.
 Not run / blockers: real model weights (MVP-020); OCR accent fidelity (n-tilde, a-acute misread with a test font) to be measured on a real corpus in MVP-018/031. Docling layout/table artifacts still unpinned (MVP-020).
 Next: MVP-005
+
+Issue: MVP-005
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: src/dkms/{domain,ports,api/schemas}/*, tests/{factories.py,conftest.py,contract/*}, docs/contracts.md
+Contracts changed: none vs plan; 10 recorded interpretations in docs/contracts.md. Driver decisions: job `step` stays nullable free text (plan: TEXT) with documented values chosen in MVP-016/021; explicit null search collection_ids treated as omitted.
+Validation: driver re-ran `make check` exit 0, `make test-unit` 147 passed.
+Next: MVP-006

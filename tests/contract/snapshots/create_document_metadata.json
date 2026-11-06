@@ -1,0 +1,169 @@
+{
+  "$defs": {
+    "DocumentVisibility": {
+      "enum": [
+        "PRIVATE",
+        "TENANT"
+      ],
+      "title": "DocumentVisibility",
+      "type": "string"
+    },
+    "ExternalReferenceBody": {
+      "additionalProperties": false,
+      "properties": {
+        "ref_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Ref Id",
+          "type": "string"
+        },
+        "ref_type": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Ref Type",
+          "type": "string"
+        },
+        "relation_kind": {
+          "default": "RELATED",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Relation Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref_type",
+        "ref_id"
+      ],
+      "title": "ExternalReferenceBody",
+      "type": "object"
+    },
+    "JsonValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Language": {
+      "enum": [
+        "en",
+        "es",
+        "und"
+      ],
+      "title": "Language",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Multipart ``metadata`` JSON for ``POST /v1/documents``.",
+  "properties": {
+    "collection_ids": {
+      "items": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Collection Ids",
+      "type": "array"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "maxLength": 4000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "doc_type": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Doc Type"
+    },
+    "language": {
+      "$ref": "#/$defs/Language"
+    },
+    "metadata": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "references": {
+      "items": {
+        "$ref": "#/$defs/ExternalReferenceBody"
+      },
+      "title": "References",
+      "type": "array"
+    },
+    "source_client": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Client"
+    },
+    "title": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "visibility": {
+      "$ref": "#/$defs/DocumentVisibility",
+      "default": "PRIVATE"
+    }
+  },
+  "required": [
+    "title",
+    "language"
+  ],
+  "title": "CreateDocumentMetadata",
+  "type": "object"
+}

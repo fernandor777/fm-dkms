@@ -1,0 +1,254 @@
+{
+  "$defs": {
+    "JobKind": {
+      "enum": [
+        "INDEX_VERSION",
+        "REINDEX_VERSION"
+      ],
+      "title": "JobKind",
+      "type": "string"
+    },
+    "JobStatus": {
+      "enum": [
+        "PENDING",
+        "LEASED",
+        "RETRY_WAIT",
+        "SUCCEEDED",
+        "DEAD"
+      ],
+      "title": "JobStatus",
+      "type": "string"
+    },
+    "JobView": {
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {
+          "minimum": 0,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "document_version_id": {
+          "format": "uuid",
+          "title": "Document Version Id",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/JobKind"
+        },
+        "last_error_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Error Code"
+        },
+        "last_error_detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Error Detail"
+        },
+        "max_attempts": {
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "next_attempt_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Attempt At"
+        },
+        "status": {
+          "$ref": "#/$defs/JobStatus"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "document_version_id",
+        "kind",
+        "status",
+        "attempts",
+        "max_attempts",
+        "last_error_code",
+        "last_error_detail",
+        "next_attempt_at",
+        "updated_at"
+      ],
+      "title": "JobView",
+      "type": "object"
+    },
+    "Page_ProcessingVersionEntry_": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ProcessingVersionEntry"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Cursor"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "Page[ProcessingVersionEntry]",
+      "type": "object"
+    },
+    "ProcessingVersionEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "active_index_generation_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Active Index Generation Id"
+        },
+        "index_status": {
+          "$ref": "#/$defs/VersionIndexStatus"
+        },
+        "version_id": {
+          "format": "uuid",
+          "title": "Version Id",
+          "type": "string"
+        },
+        "version_number": {
+          "minimum": 1,
+          "title": "Version Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version_id",
+        "version_number",
+        "index_status",
+        "active_index_generation_id"
+      ],
+      "title": "ProcessingVersionEntry",
+      "type": "object"
+    },
+    "VersionIndexStatus": {
+      "description": "``document_versions.index_status`` (plan 5.3; baseline version states).",
+      "enum": [
+        "STORED",
+        "QUEUED",
+        "PROCESSING",
+        "READY",
+        "RETRY_WAIT",
+        "FAILED",
+        "SUPERSEDED"
+      ],
+      "title": "VersionIndexStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /v1/documents/{id}/processing``: both pointers, versions, jobs.",
+  "properties": {
+    "current_version_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Current Version Id"
+    },
+    "document_id": {
+      "format": "uuid",
+      "title": "Document Id",
+      "type": "string"
+    },
+    "jobs": {
+      "items": {
+        "$ref": "#/$defs/JobView"
+      },
+      "title": "Jobs",
+      "type": "array"
+    },
+    "search_version_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Search Version Id"
+    },
+    "versions": {
+      "$ref": "#/$defs/Page_ProcessingVersionEntry_"
+    }
+  },
+  "required": [
+    "document_id",
+    "current_version_id",
+    "search_version_id",
+    "versions",
+    "jobs"
+  ],
+  "title": "ProcessingView",
+  "type": "object"
+}

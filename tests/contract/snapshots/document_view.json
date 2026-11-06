@@ -1,0 +1,231 @@
+{
+  "$defs": {
+    "DocumentLifecycleStatus": {
+      "enum": [
+        "ACTIVE",
+        "ARCHIVED"
+      ],
+      "title": "DocumentLifecycleStatus",
+      "type": "string"
+    },
+    "DocumentVisibility": {
+      "enum": [
+        "PRIVATE",
+        "TENANT"
+      ],
+      "title": "DocumentVisibility",
+      "type": "string"
+    },
+    "JobStatus": {
+      "enum": [
+        "PENDING",
+        "LEASED",
+        "RETRY_WAIT",
+        "SUCCEEDED",
+        "DEAD"
+      ],
+      "title": "JobStatus",
+      "type": "string"
+    },
+    "JsonValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Language": {
+      "enum": [
+        "en",
+        "es",
+        "und"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "ProcessingSummaryView": {
+      "additionalProperties": false,
+      "properties": {
+        "active_job_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current_version_index_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionIndexStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "current_version_index_status",
+        "active_job_status"
+      ],
+      "title": "ProcessingSummaryView",
+      "type": "object"
+    },
+    "VersionIndexStatus": {
+      "description": "``document_versions.index_status`` (plan 5.3; baseline version states).",
+      "enum": [
+        "STORED",
+        "QUEUED",
+        "PROCESSING",
+        "READY",
+        "RETRY_WAIT",
+        "FAILED",
+        "SUPERSEDED"
+      ],
+      "title": "VersionIndexStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "current_version_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Current Version Id"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Description"
+    },
+    "doc_type": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Doc Type"
+    },
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "language": {
+      "$ref": "#/$defs/Language"
+    },
+    "lifecycle_status": {
+      "$ref": "#/$defs/DocumentLifecycleStatus"
+    },
+    "metadata": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "owner_user_id": {
+      "title": "Owner User Id",
+      "type": "string"
+    },
+    "processing": {
+      "$ref": "#/$defs/ProcessingSummaryView"
+    },
+    "row_revision": {
+      "minimum": 1,
+      "title": "Row Revision",
+      "type": "integer"
+    },
+    "search_version_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Search Version Id"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    },
+    "visibility": {
+      "$ref": "#/$defs/DocumentVisibility"
+    }
+  },
+  "required": [
+    "id",
+    "owner_user_id",
+    "title",
+    "description",
+    "doc_type",
+    "language",
+    "metadata",
+    "visibility",
+    "lifecycle_status",
+    "current_version_id",
+    "search_version_id",
+    "row_revision",
+    "created_at",
+    "updated_at",
+    "processing"
+  ],
+  "title": "DocumentView",
+  "type": "object"
+}

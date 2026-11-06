@@ -1,0 +1,115 @@
+{
+  "$defs": {
+    "ErrorCode": {
+      "description": "Stable machine-readable error codes (plan sections 7.1-7.3).",
+      "enum": [
+        "IDEMPOTENCY_KEY_REUSED",
+        "UPLOAD_IN_PROGRESS",
+        "COLLECTION_NOT_FOUND",
+        "DOCUMENT_NOT_FOUND",
+        "VERSION_CONFLICT",
+        "COLLECTION_ARCHIVED",
+        "PRECONDITION_REQUIRED",
+        "PRECONDITION_FAILED",
+        "UNSUPPORTED_FILE_TYPE",
+        "UPLOAD_LIMIT_EXCEEDED",
+        "INVALID_DOCUMENT",
+        "INDEX_NOT_READY",
+        "REINDEX_ALREADY_RUNNING",
+        "EMBEDDING_UNAVAILABLE",
+        "VALIDATION_ERROR",
+        "UNAUTHENTICATED",
+        "NOT_FOUND",
+        "HTTP_ERROR",
+        "INTERNAL_ERROR"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+    },
+    "FieldError": {
+      "description": "One validation failure: where it happened and a safe message (no input values).",
+      "properties": {
+        "loc": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "title": "Loc",
+          "type": "array"
+        },
+        "msg": {
+          "title": "Msg",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "loc",
+        "msg",
+        "type"
+      ],
+      "title": "FieldError",
+      "type": "object"
+    }
+  },
+  "description": "Body of an ``application/problem+json`` response.",
+  "properties": {
+    "code": {
+      "$ref": "#/$defs/ErrorCode"
+    },
+    "detail": {
+      "title": "Detail",
+      "type": "string"
+    },
+    "errors": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/FieldError"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Errors"
+    },
+    "request_id": {
+      "title": "Request Id",
+      "type": "string"
+    },
+    "status": {
+      "title": "Status",
+      "type": "integer"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "type": {
+      "default": "about:blank",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "status",
+    "detail",
+    "code",
+    "request_id"
+  ],
+  "title": "ProblemDetails",
+  "type": "object"
+}

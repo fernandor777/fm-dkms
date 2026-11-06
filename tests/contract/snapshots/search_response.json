@@ -1,0 +1,219 @@
+{
+  "$defs": {
+    "JsonValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ScoreType": {
+      "enum": [
+        "keyword_rank",
+        "cosine_similarity",
+        "rrf"
+      ],
+      "title": "ScoreType",
+      "type": "string"
+    },
+    "SearchMode": {
+      "enum": [
+        "keyword",
+        "semantic",
+        "hybrid"
+      ],
+      "title": "SearchMode",
+      "type": "string"
+    },
+    "SearchResult": {
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "format": "uuid",
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "document_id": {
+          "format": "uuid",
+          "title": "Document Id",
+          "type": "string"
+        },
+        "extraction_id": {
+          "format": "uuid",
+          "title": "Extraction Id",
+          "type": "string"
+        },
+        "page_end": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page End"
+        },
+        "page_start": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Start"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "score_type": {
+          "$ref": "#/$defs/ScoreType"
+        },
+        "section_path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Section Path",
+          "type": "array"
+        },
+        "snippet": {
+          "maxLength": 600,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SearchSource"
+        },
+        "source_locator": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Source Locator",
+          "type": "object"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "version_id": {
+          "format": "uuid",
+          "title": "Version Id",
+          "type": "string"
+        },
+        "version_number": {
+          "minimum": 1,
+          "title": "Version Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "document_id",
+        "version_id",
+        "version_number",
+        "extraction_id",
+        "chunk_id",
+        "title",
+        "snippet",
+        "section_path",
+        "source_locator",
+        "score",
+        "score_type",
+        "source"
+      ],
+      "title": "SearchResult",
+      "type": "object"
+    },
+    "SearchSource": {
+      "additionalProperties": false,
+      "properties": {
+        "document_url": {
+          "title": "Document Url",
+          "type": "string"
+        },
+        "version_content_url": {
+          "title": "Version Content Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_url",
+        "version_content_url"
+      ],
+      "title": "SearchSource",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "index_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Index Note"
+    },
+    "mode": {
+      "$ref": "#/$defs/SearchMode"
+    },
+    "next_cursor": {
+      "const": null,
+      "default": null,
+      "title": "Next Cursor",
+      "type": "null"
+    },
+    "query": {
+      "title": "Query",
+      "type": "string"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/SearchResult"
+      },
+      "title": "Results",
+      "type": "array"
+    }
+  },
+  "required": [
+    "query",
+    "mode",
+    "results"
+  ],
+  "title": "SearchResponse",
+  "type": "object"
+}

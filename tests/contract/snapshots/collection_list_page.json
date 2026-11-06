@@ -1,0 +1,145 @@
+{
+  "$defs": {
+    "CollectionStatus": {
+      "enum": [
+        "ACTIVE",
+        "ARCHIVED"
+      ],
+      "title": "CollectionStatus",
+      "type": "string"
+    },
+    "CollectionView": {
+      "additionalProperties": false,
+      "properties": {
+        "context_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Context Id"
+        },
+        "context_system": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Context System"
+        },
+        "context_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Context Type"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Description"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "owner_user_id": {
+          "title": "Owner User Id",
+          "type": "string"
+        },
+        "row_revision": {
+          "minimum": 1,
+          "title": "Row Revision",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/CollectionStatus"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "title": "Updated At",
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "#/$defs/CollectionVisibility"
+        }
+      },
+      "required": [
+        "id",
+        "owner_user_id",
+        "name",
+        "description",
+        "visibility",
+        "context_type",
+        "context_id",
+        "context_system",
+        "status",
+        "row_revision",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "CollectionView",
+      "type": "object"
+    },
+    "CollectionVisibility": {
+      "enum": [
+        "PRIVATE"
+      ],
+      "title": "CollectionVisibility",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/CollectionView"
+      },
+      "title": "Items",
+      "type": "array"
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Next Cursor"
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "title": "Page[CollectionView]",
+  "type": "object"
+}

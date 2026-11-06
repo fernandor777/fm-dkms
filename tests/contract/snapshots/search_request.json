@@ -1,0 +1,122 @@
+{
+  "$defs": {
+    "SearchFiltersRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "collection_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collection Ids"
+        },
+        "document_types": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Document Types",
+          "type": "array"
+        },
+        "reference_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Id"
+        },
+        "reference_type": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Type"
+        },
+        "version_ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Version Ids",
+          "type": "array"
+        }
+      },
+      "title": "SearchFiltersRequest",
+      "type": "object"
+    },
+    "SearchMode": {
+      "enum": [
+        "keyword",
+        "semantic",
+        "hybrid"
+      ],
+      "title": "SearchMode",
+      "type": "string"
+    },
+    "VersionScope": {
+      "enum": [
+        "published",
+        "explicit"
+      ],
+      "title": "VersionScope",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /v1/knowledge/search`` body.",
+  "properties": {
+    "filters": {
+      "$ref": "#/$defs/SearchFiltersRequest"
+    },
+    "limit": {
+      "default": 10,
+      "maximum": 50,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "mode": {
+      "$ref": "#/$defs/SearchMode",
+      "default": "hybrid"
+    },
+    "query": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+    },
+    "version_scope": {
+      "$ref": "#/$defs/VersionScope",
+      "default": "published"
+    }
+  },
+  "required": [
+    "query"
+  ],
+  "title": "SearchRequest",
+  "type": "object"
+}

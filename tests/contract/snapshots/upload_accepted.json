@@ -1,0 +1,65 @@
+{
+  "$defs": {
+    "UploadLinks": {
+      "additionalProperties": false,
+      "properties": {
+        "document": {
+          "title": "Document",
+          "type": "string"
+        },
+        "processing": {
+          "title": "Processing",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document",
+        "processing"
+      ],
+      "title": "UploadLinks",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "202 body for accepted uploads (plan 7.3).",
+  "properties": {
+    "document_id": {
+      "format": "uuid",
+      "title": "Document Id",
+      "type": "string"
+    },
+    "index_status": {
+      "const": "QUEUED",
+      "default": "QUEUED",
+      "title": "Index Status",
+      "type": "string"
+    },
+    "job_id": {
+      "format": "uuid",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "links": {
+      "$ref": "#/$defs/UploadLinks"
+    },
+    "version_id": {
+      "format": "uuid",
+      "title": "Version Id",
+      "type": "string"
+    },
+    "version_number": {
+      "minimum": 1,
+      "title": "Version Number",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "document_id",
+    "version_id",
+    "version_number",
+    "job_id",
+    "links"
+  ],
+  "title": "UploadAccepted",
+  "type": "object"
+}

@@ -12,6 +12,9 @@ import os
 
 import pytest
 
+import factories
+from dkms.domain.identity import IdentityContext
+
 
 @pytest.fixture(autouse=True)
 def _clean_dkms_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -20,3 +23,27 @@ def _clean_dkms_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     for name in list(os.environ):
         if name.startswith("DKMS_"):
             monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def tenant_a_alice() -> IdentityContext:
+    """tenantA / Alice: owner of tenantA documents and collections."""
+    return factories.tenant_a_alice()
+
+
+@pytest.fixture
+def tenant_a_bob() -> IdentityContext:
+    """tenantA / Bob: same tenant as Alice, not an owner or admin."""
+    return factories.tenant_a_bob()
+
+
+@pytest.fixture
+def tenant_b_alice() -> IdentityContext:
+    """tenantB / Alice: same user ID as tenantA Alice, different tenant."""
+    return factories.tenant_b_alice()
+
+
+@pytest.fixture
+def tenant_a_admin() -> IdentityContext:
+    """tenantA admin: trusted DKMS_ADMIN role within tenantA."""
+    return factories.tenant_a_admin()
