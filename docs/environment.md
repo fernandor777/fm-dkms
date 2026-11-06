@@ -175,3 +175,24 @@ Ordering and credentials (MVP-006 review round 2):
   running `make migrate` leaves the api (`DKMS_DATABASE_URL`) and the role out of sync.
 - Concurrent `alembic upgrade` runs against one database serialize on a PostgreSQL advisory lock,
   so starting two migrations is safe; the second finds the database at head.
+
+## Indexing state and profile seeding (MVP-008)
+
+- **pgvector bootstrap.** Migration 0003 runs `CREATE EXTENSION IF NOT EXISTS vector` as the
+  migrator. The `pgvector/pgvector` image provides the extension (0.8.7 pinned in
+  `infra/images.lock.json`). If the migrator lacks the privilege on another server, a privileged
+  role must run `CREATE EXTENSION vector` in the `dkms` database first. The migration refuses an
+  installed version below 0.8.0.
+- **Seed a tenant's embedding profile.** Run it after the tenant exists in your environment, with the
+  migrator DSN:
+
+  ```
+  DKMS_MIGRATION_DATABASE_URL=postgresql+psycopg://dkms:<password>@<host>:5432/dkms \
+    python -m dkms.cli seed-profile --tenant-id <tenant> [--model-revision <revision>]
+  make seed-profiles TENANT=<tenant> [MODEL_REVISION=<revision>]
+  ```
+
+  Output is `inserted` or `unchanged`. Exit codes: 0 success or no-op, 1 conflict or database error,
+  2 usage or configuration error. The default revision is `DKMS_EMBEDDING_MODEL_REVISION` from
+  Settings. The command makes no network or model calls. `make seed-profiles` uses the dev DSN when
+  `DKMS_MIGRATION_DATABASE_URL` is not exported.

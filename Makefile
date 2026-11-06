@@ -8,7 +8,7 @@ UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
-        test-e2e models-fetch test-ml build build-ml test-ml-smoke demo verify
+        test-e2e models-fetch test-ml build build-ml test-ml-smoke demo verify seed-profiles
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -62,6 +62,14 @@ migrate: ## One-shot Alembic upgrade to head with the migrator role (MVP-006)
 	$(DEV_COMPOSE) up -d --wait postgres
 	$(DEV_COMPOSE) exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dkms -d dkms -f /docker-entrypoint-initdb.d/01-roles.sql
 	$(DEV_COMPOSE) run --rm --build migrate
+
+# Seed the initial BGE-M3 embedding profile for one tenant (MVP-008). Uses the migrator DSN:
+# DKMS_MIGRATION_DATABASE_URL if exported, otherwise the persistent dev database. Idempotent.
+# Usage: make seed-profiles TENANT=<tenant-id> [MODEL_REVISION=<revision>]
+seed-profiles: ## Insert the initial embedding profile for TENANT (idempotent, MVP-008)
+	@test -n "$(TENANT)" || { echo "error: set TENANT=<tenant-id>"; exit 1; }
+	DKMS_MIGRATION_DATABASE_URL="$${DKMS_MIGRATION_DATABASE_URL:-postgresql+psycopg://dkms:$(DEV_PG_PASSWORD)@127.0.0.1:$(DEV_PG_HOST_PORT)/dkms}" \
+	$(UV_RUN) python -m dkms.cli seed-profile --tenant-id "$(TENANT)" $(if $(MODEL_REVISION),--model-revision "$(MODEL_REVISION)",)
 
 test-integration: ## Disposable Compose integration tests (MVP-004)
 	scripts/ci.sh

@@ -78,3 +78,12 @@ Files: migrations/{sql,versions}/0002_collections.*, checksums.json, models/coll
 Validation: driver re-ran `make check` 0, `make test-integration` 0 (147 passed). Worker: 0001->0002 on populated DB, dev `make migrate`, 2 integration runs.
 Decisions: archived collections still accept memberships at DB level (API issue 015 returns COLLECTION_ARCHIVED 409); no TRUNCATE guard on memberships (PG refuses via FK; runtime lacks privilege).
 Next: MVP-008
+
+Issue: MVP-008
+Status: ACCEPTED (direct driver SQL review: all 881 lines of 0003 read)
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: migrations/{sql,versions}/0003_index_pipeline.*, checksums.json, models/{indexing,jobs}.py, src/dkms/cli/*, tests/integration/test_migration_0003.py, tests/unit/test_cli_profiles.py, Makefile (seed-profiles), ADR 003 section
+Driver decisions: four 0001 tests rewritten to publish a READY generation first (new 5.2 rules); extra embedding-profile==generation-profile insert trigger accepted; PREPROCESSING_SPEC (NFC, CLS pooling, L2 norm, max_length 512) accepted; extraction BUILDING->READY allowed while generation READY (publication order independent).
+Validation: driver re-ran make check 0 and make test-integration 0 (202 passed); worker ran twice, plus populated 0002->0003, dev make migrate.
+App-level (not DB) checks left to MVP-022: chunk_count vs actual rows, embedding hash vs chunk hash, claim_generation vs job fence.
+Next: MVP-009

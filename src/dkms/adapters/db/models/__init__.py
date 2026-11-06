@@ -8,15 +8,29 @@ from dkms.adapters.db.models.documents import (
     DocumentRow,
     DocumentVersionRow,
 )
+from dkms.adapters.db.models.indexing import (
+    ChunkEmbeddingRow,
+    ChunkRow,
+    EmbeddingProfileRow,
+    ExtractionRow,
+    IndexGenerationRow,
+)
+from dkms.adapters.db.models.jobs import ProcessingJobRow
 from dkms.adapters.db.models.uploads import UploadOperationRow
 
 __all__ = [
     "AuditEventRow",
     "Base",
+    "ChunkEmbeddingRow",
+    "ChunkRow",
     "CollectionDocumentRow",
     "CollectionRow",
     "DocumentReferenceRow",
     "DocumentRow",
     "DocumentVersionRow",
+    "EmbeddingProfileRow",
+    "ExtractionRow",
+    "IndexGenerationRow",
+    "ProcessingJobRow",
     "UploadOperationRow",
 ]

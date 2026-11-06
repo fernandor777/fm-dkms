@@ -1,0 +1,72 @@
+"""Command line entry point: `python -m dkms.cli` (MVP-008 profile seeding only).
+
+Commands:
+  seed-profile --tenant-id T [--model-revision R]
+      Requires DKMS_MIGRATION_DATABASE_URL (migrator DSN, postgresql+psycopg://). The runtime DSN
+      is never read. Without --model-revision the revision is Settings.embedding_model_revision.
+Exit codes: 0 success or no-op, 1 conflict or database error, 2 usage or configuration error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Sequence
+
+from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.pool import NullPool
+
+from dkms.cli.models import ProfileConflictError, seed_profile
+from dkms.config import Settings
+from dkms.domain import ValidationError
+
+MIGRATION_URL_ENV = "DKMS_MIGRATION_DATABASE_URL"
+REQUIRED_DRIVER_PREFIX = "postgresql+psycopg://"
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m dkms.cli")
+    commands = parser.add_subparsers(dest="command", required=True)
+    seed = commands.add_parser(
+        "seed-profile", help="insert the initial embedding profile for one tenant (idempotent)"
+    )
+    seed.add_argument("--tenant-id", required=True, help="opaque tenant identifier")
+    seed.add_argument(
+        "--model-revision",
+        default=None,
+        help="model revision (default: DKMS_EMBEDDING_MODEL_REVISION from Settings)",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    url = os.environ.get(MIGRATION_URL_ENV, "").strip()
+    if not url.startswith(REQUIRED_DRIVER_PREFIX):
+        print(
+            f"error: {MIGRATION_URL_ENV} must be set to the migrator DSN with the "
+            f"{REQUIRED_DRIVER_PREFIX} driver prefix",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        revision = args.model_revision or Settings().embedding_model_revision
+    except ValueError as exc:
+        print(f"error: invalid configuration: {exc}", file=sys.stderr)
+        return 2
+
+    engine = create_engine(url, poolclass=NullPool)
+    try:
+        action, profile_id = seed_profile(engine, args.tenant_id, revision)
+    except (ValidationError, ProfileConflictError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1 if isinstance(exc, ProfileConflictError) else 2
+    except SQLAlchemyError as exc:
+        print(f"error: database operation failed: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+    print(f"seed-profile: {action.value} tenant={args.tenant_id} profile_id={profile_id}")
+    return 0

@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0002_collections"
+HEAD_REVISION = "0003_index_pipeline"
 VALID_SHA = "0123456789abcdef" * 4  # 64 lowercase hex characters
 MIGRATION_SQL = (
     Path(__file__).resolve().parents[2] / "migrations" / "sql" / "0001_documents_uploads_audit.sql"
@@ -147,6 +147,69 @@ def seeded_version(target: DatabaseTarget, tenant_id: str) -> tuple[uuid.UUID, u
         ver_id = insert_version(conn, tenant_id=tenant_id, document_id=doc_id)
         conn.commit()
     return doc_id, ver_id
+
+
+# Migration 0003 makes a non-NULL active generation READY and makes a search pointer require a
+# READY active generation (plan 5.2). These statements create one READY generation with zero
+# chunks through statements that dkms_runtime may run, so the helper works on both roles.
+_PUBLISH_PROFILE_SQL = (
+    "INSERT INTO embedding_profiles (id, tenant_id, model_id, model_revision, dimensions, "
+    "normalized, distance_metric, preprocessing_hash, active) "
+    "VALUES (%(profile_id)s, %(tenant_id)s, 'BAAI/bge-m3', 'rev-0001', 1024, true, 'cosine', "
+    "%(hash)s, true)"
+)
+_PUBLISH_JOB_SQL = (
+    "INSERT INTO processing_jobs (id, tenant_id, document_id, document_version_id, kind, "
+    "pipeline_fingerprint, run_key, status) VALUES (%(job_id)s, %(tenant_id)s, %(document_id)s, "
+    "%(version_id)s, 'INDEX_VERSION', %(hash)s, %(run_key)s, 'SUCCEEDED')"
+)
+_PUBLISH_GENERATION_SQL = (
+    "INSERT INTO index_generations (id, tenant_id, document_id, document_version_id, job_id, "
+    "claim_generation, pipeline_fingerprint, embedding_profile_id, status) "
+    "VALUES (%(gen_id)s, %(tenant_id)s, %(document_id)s, %(version_id)s, %(job_id)s, 1, "
+    "%(hash)s, %(profile_id)s, 'BUILDING')"
+)
+_PUBLISH_READY_SQL = (
+    "UPDATE index_generations SET status = 'READY', chunk_count = 0, ready_at = now() "
+    "WHERE id = %(gen_id)s"
+)
+_PUBLISH_ACTIVATE_SQL = (
+    "UPDATE document_versions SET active_index_generation_id = %(gen_id)s "
+    "WHERE tenant_id = %(tenant_id)s AND id = %(version_id)s"
+)
+
+
+def publish_ready_generation(
+    execute: Callable[[str, dict[str, Any]], object],
+    *,
+    tenant_id: str,
+    document_id: uuid.UUID,
+    version_id: uuid.UUID,
+    activate: bool = True,
+) -> uuid.UUID:
+    """Create a READY generation (zero chunks) for the version; return its ID.
+
+    `execute` runs one statement with named parameters. With activate=True the version's active
+    pointer names the generation as well. The profile and job rows are created as needed.
+    """
+    params: dict[str, Any] = {
+        "tenant_id": tenant_id,
+        "document_id": document_id,
+        "version_id": version_id,
+        "profile_id": uuid.uuid4(),
+        "job_id": uuid.uuid4(),
+        "run_key": uuid.uuid4(),
+        "gen_id": uuid.uuid4(),
+        "hash": VALID_SHA,
+    }
+    execute(_PUBLISH_PROFILE_SQL, params)
+    execute(_PUBLISH_JOB_SQL, params)
+    execute(_PUBLISH_GENERATION_SQL, params)
+    execute(_PUBLISH_READY_SQL, params)
+    if activate:
+        execute(_PUBLISH_ACTIVATE_SQL, params)
+    gen_id: uuid.UUID = params["gen_id"]
+    return gen_id
 
 
 def count(conn: psycopg.Connection[Any], query: str, params: tuple[Any, ...] = ()) -> int:
@@ -278,6 +341,12 @@ def test_same_document_pointer_succeeds(migrated_db: DatabaseTarget) -> None:
     t = tenant()
     doc, ver = seeded_version(migrated_db, t)
     with connect(migrated_db.migrator_dsn) as conn:
+        publish_ready_generation(
+            lambda sql_text, p: conn.execute(sql_text, p),
+            tenant_id=t,
+            document_id=doc,
+            version_id=ver,
+        )
         conn.execute(
             "UPDATE documents SET current_version_id = %s, search_version_id = %s "
             "WHERE tenant_id = %s AND id = %s",
@@ -309,6 +378,12 @@ def test_document_version_and_pointers_in_one_transaction(migrated_db: DatabaseT
             search_version_id=ver_id,
         )
         insert_version(conn, tenant_id=t, document_id=doc_id, version_id=ver_id)
+        publish_ready_generation(
+            lambda sql_text, p: conn.execute(sql_text, p),
+            tenant_id=t,
+            document_id=doc_id,
+            version_id=ver_id,
+        )
         conn.commit()
     with connect(migrated_db.migrator_dsn) as conn:
         row = conn.execute(
@@ -389,8 +464,14 @@ def test_operational_fields_remain_writable(migrated_db: DatabaseTarget) -> None
     with connect(migrated_db.migrator_dsn) as conn:
         doc = insert_document(conn, tenant_id=t)
         ver = insert_version(conn, tenant_id=t, document_id=doc, index_status="QUEUED")
+        generation = publish_ready_generation(
+            lambda sql_text, p: conn.execute(sql_text, p),
+            tenant_id=t,
+            document_id=doc,
+            version_id=ver,
+            activate=False,
+        )
         conn.commit()
-    generation = uuid.uuid4()
     with connect(migrated_db.migrator_dsn) as conn:
         conn.execute(
             "UPDATE document_versions SET index_status = 'FAILED', "
@@ -946,6 +1027,14 @@ def test_orm_round_trip_as_runtime_role(migrated_db: DatabaseTarget) -> None:
                     index_status="QUEUED",
                     created_by="alice",
                 )
+            )
+            session.flush()
+            # The runtime role publishes a READY generation for the version before the pointers.
+            publish_ready_generation(
+                lambda sql_text, p: session.connection().exec_driver_sql(sql_text, p),
+                tenant_id=t,
+                document_id=doc_id,
+                version_id=ver_id,
             )
             session.add(
                 AuditEventRow(

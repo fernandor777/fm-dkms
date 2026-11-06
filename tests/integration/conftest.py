@@ -28,7 +28,7 @@ from sqlalchemy.engine import make_url
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = REPO_ROOT / "alembic.ini"
 REQUIRED_ENV = ("DKMS_TEST_DATABASE_URL", "DKMS_TEST_RUNTIME_DATABASE_URL")
-HEAD_REVISION = "0002_collections"
+HEAD_REVISION = "0003_index_pipeline"
 
 
 @dataclass(frozen=True)

@@ -101,3 +101,63 @@ and follows the 0001 conventions: explicit SQL in `migrations/sql/0002_collectio
 - **No TRUNCATE trigger on `collection_documents`.** Memberships are not originals, and
   `dkms_runtime` has no TRUNCATE privilege. PostgreSQL refuses TRUNCATE of `collections` because
   it is referenced by a foreign key.
+
+## Revision 0003: index pipeline (MVP-008)
+
+`0003_index_pipeline` adds the durable indexing state (plan 5.1, 5.2, 5.3, 8.2, 8.3):
+`embedding_profiles`, `processing_jobs`, `index_generations`, `extractions`, `chunks` and
+`chunk_embeddings`. It is forward-only and follows the 0001/0002 conventions.
+
+- **pgvector.** `CREATE EXTENSION IF NOT EXISTS vector` runs inside the migration. The migrator must
+  be allowed to create it. If it is not, the migration fails and says that the extension must be
+  pre-created by a privileged bootstrap (`CREATE EXTENSION vector` as a superuser). The installed
+  `extversion` must be 0.8.0 or newer, or the migration raises. The migration never ALTERs or
+  UPDATEs the extension. Stage 1 vectors are `vector(1024)` with no HNSW or IVFFlat index: retrieval
+  is exact (plan 8.4).
+- **Lineage.** Composite foreign keys carry document and version IDs, so a row cannot point at
+  another tenant, document, version or generation. Generation, extraction and chunk relations
+  include `(tenant_id, document_id, document_version_id, ...)`. A chunk's extraction must belong to
+  its generation. A chunk embedding's profile must equal its generation's profile.
+- **One active job per version.** A partial unique index covers `PENDING`, `LEASED` and
+  `RETRY_WAIT`. A new job for the same version is allowed once the previous one is `SUCCEEDED` or
+  `DEAD`. A job's lineage columns are immutable and jobs are never deleted.
+- **Fenced generations.** `(job_id, claim_generation)` is unique. READY and FAILED generations are
+  terminal. A generation's lineage is immutable. `ready_at` is set exactly when the status is READY,
+  and `chunk_count` is set when it is READY.
+- **Staging immutability.** Chunks and extractions are inserted only into a BUILDING generation.
+  Chunks and chunk embeddings are never updated. They are deleted only while their generation is not
+  READY, which is how cleanup of BUILDING and FAILED generations works (MVP-029). A READY generation
+  is never deleted. A READY extraction is immutable, except that a status change from BUILDING to
+  READY or FAILED is accepted while the generation is READY (the literal rule of 0003 plan 5.3).
+- **Deferred publication constraints.** All are `DEFERRABLE INITIALLY DEFERRED`, so one transaction
+  may set the generation READY, the active pointer and the search pointer in any order:
+  - `fk_document_versions_active_generation` ties the active generation to its own document and
+    version. A NULL pointer is skipped (MATCH SIMPLE).
+  - `trg_document_versions_active_generation_ready` requires a non-NULL active generation to be READY.
+  - `trg_documents_search_version_ready` requires a search pointer to name a version whose active
+    generation is READY. A pointer to a missing version is left to the composite FK.
+  - `trg_document_versions_searched_stays_published` refuses to unpublish (NULL or non-READY active
+    generation) a version that is the search version of its document.
+  - A historical READY generation of a SUPERSEDED version stays valid. Superseding never mutates or
+    deletes a READY generation.
+- **Runtime grants (explicit, column-level).** `embedding_profiles`: SELECT, INSERT, UPDATE(active).
+  `processing_jobs`: SELECT, INSERT, UPDATE of the lease, status, retry and error columns.
+  `index_generations`: SELECT, INSERT, UPDATE(status, chunk_count, ready_at). `extractions`: SELECT,
+  INSERT, UPDATE of status and result columns. `chunks` and `chunk_embeddings`: SELECT, INSERT,
+  DELETE. No DELETE on jobs, generations, extractions or profiles. No UPDATE on chunks or chunk
+  embeddings. No TRUNCATE.
+- **Profile seeding is not a migration.** `python -m dkms.cli seed-profile --tenant-id T` (or
+  `make seed-profiles TENANT=T`) inserts the initial BGE-M3 profile with the migrator DSN. It uses
+  the Settings default revision, the fixed identity in `dkms.cli.models`, and the SHA-256 of the
+  documented `PREPROCESSING_SPEC`. It never downloads a model or contacts the network. It is
+  idempotent. An active profile with a different identity is refused (exit 1).
+- **Known limits, by design.** The database does not verify the chunk count against the number of
+  chunks, the embedding content hash against the chunk hash, or the extraction status before a
+  generation is marked READY. The publication service verifies these inside its locked transaction
+  (plan 5.3).
+
+### Consequence for migration 0001 tests
+
+Migration 0001 tests written before 0003 set a search pointer to a version with no generation, and
+set `active_index_generation_id` to an unknown generation. 0003 makes both invalid (plan 5.2). Those
+tests must publish a READY generation first. They are not changed by this revision.

@@ -1,6 +1,8 @@
 {
   "sql/0001_documents_uploads_audit.sql": "25204e7793e7e7e4f3a2420586c2f2c1f280b7a67b68828a46d1df27dc7f8a9b",
   "sql/0002_collections.sql": "030241197ceecddc3394511c4dc1c87d0f0fbffe1115212c8c3640667138dd70",
+  "sql/0003_index_pipeline.sql": "6a16879b8f9f28ca64542b88a6b30417df7be437229a40aa88116535c20bf7be",
   "versions/0001_documents_uploads_audit.py": "795c9fb12206f7c177d78c94471046706d969f90b2bf3dd88691858e869aea75",
-  "versions/0002_collections.py": "6c6c06a9b630da6591d49a1736dea8a0013c18e4e3b04df43ae869b5b6bf284b"
+  "versions/0002_collections.py": "6c6c06a9b630da6591d49a1736dea8a0013c18e4e3b04df43ae869b5b6bf284b",
+  "versions/0003_index_pipeline.py": "ec5072b4fdd905cc9214638df59e670c08644f855ea81311bdcab771d1aaf7c2"
 }
