@@ -94,6 +94,10 @@ def _upload_app(settings: Settings, calls: list[dict[str, Any]]) -> FastAPI:
         except UploadClientDisconnected:
             return JSONResponse({"error": "disconnected"}, status_code=400)
 
+    # The real POST /v1/documents route (MVP-012b) is registered earlier by create_app and shares
+    # this path. Move the test route to the front so these tests exercise the receiver.
+    app.router.routes.insert(0, app.router.routes.pop())
+
     @app.post("/v1/documents/{document_id}/versions")
     async def new_version(document_id: str, request: Request) -> JSONResponse:
         async with receive_upload(

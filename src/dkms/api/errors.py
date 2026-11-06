@@ -248,8 +248,45 @@ async def handle_unexpected_exception(request: Request, exc: Exception) -> Probl
     )
 
 
+async def handle_upload_error(request: Request, exc: Exception) -> ProblemJSONResponse:
+    """Map the application-level ``UploadError`` to the same problem+json shape.
+
+    ``UploadError.code`` must equal an ``ErrorCode`` value; anything else is an internal error
+    so that an unknown code can never leak to clients. A status outside 400..599 is replaced by
+    the code's default status.
+    """
+    # Imported at call time: the upload package imports this module, and it must not load the
+    # application/DB layer on import (tests/unit/test_upload_receiver.py checks this).
+    from dkms.application.document_service import UploadError
+
+    internal = _problem_response(
+        request,
+        code=ErrorCode.INTERNAL_ERROR,
+        status=500,
+        detail=_GENERIC_DETAIL[ErrorCode.INTERNAL_ERROR],
+    )
+    if not isinstance(exc, UploadError):
+        logger.error("unexpected exception routed to upload handler type=%s", type(exc).__name__)
+        return internal
+    try:
+        code = ErrorCode(exc.code)
+    except ValueError:
+        return internal
+    status = exc.status if 400 <= exc.status <= 599 else DEFAULT_STATUS[code]
+    return _problem_response(
+        request,
+        code=code,
+        status=status,
+        detail=exc.detail,
+        headers=exc.headers,
+    )
+
+
 def install_problem_handlers(app: FastAPI) -> None:
+    from dkms.application.document_service import UploadError
+
     app.add_exception_handler(ProblemError, handle_problem_error)
+    app.add_exception_handler(UploadError, handle_upload_error)
     app.add_exception_handler(RequestValidationError, handle_request_validation_error)
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
     app.add_exception_handler(Exception, handle_unexpected_exception)

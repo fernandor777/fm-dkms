@@ -386,3 +386,41 @@ Protocol and rationale: `docs/adr/004-upload-acceptance.md`. No HTTP route yet (
 - **Document shape:** version 1 `QUEUED`; `row_revision` 2 after the current pointer is set;
   `search_version_id` NULL; job `PENDING` with `run_key` = the upload operation ID.
 - **Operation result body:** `result_status` 202 and `result_body` exactly as plan 7.3.
+
+## POST /v1/documents (MVP-012b)
+
+HTTP route for the initial upload (`src/dkms/api/v1/documents.py`). Request and error shapes follow
+plan 7.1-7.3 and the 012a service contract above. Endpoint documentation: `docs/api.md`.
+
+- **Request:** `multipart/form-data` with exactly the `file` and `metadata` parts described in the
+  Upload section. `Idempotency-Key` header is required (1..128 printable ASCII, no spaces). Missing
+  key is 422 `VALIDATION_ERROR`; an invalid key is 422 `VALIDATION_ERROR` before the body is read.
+- **Identity:** trusted `X-User-Id` and `X-Tenant-Id` headers (`get_identity`). Missing or invalid is
+  401 `UNAUTHENTICATED` before the body is read.
+- **Flow:** `receive_upload` streams the body; `validate_received_upload` and
+  `DocumentService.accept_initial_upload` run through `run_in_threadpool`, and the receive block stays
+  open across the service call so the temp file exists. `parse_metadata_json` validates
+  `CreateDocumentMetadata`, so `tenant_id`, `owner_user_id`, version pointers, `parent_id` and
+  `object_key` are 422. `visibility` defaults to `PRIVATE`.
+- **202 Accepted:** body is exactly `UploadAccepted` (plan 7.3): `document_id`, `version_id`,
+  `version_number` (1), `job_id`, `index_status` (`QUEUED`), `links.document`, `links.processing`.
+  Header `Location: /v1/documents/{document_id}`. A replay (same tenant, actor, key and request)
+  returns the same body and IDs with header `Idempotent-Replayed: true`. The first accepted response
+  has no such header.
+- **Errors:** `application/problem+json` (`type, title, status, detail, code, request_id`). Service
+  errors map from `UploadError` to the same `code` and `status`, with its `headers` (for example
+  `Retry-After` on `UPLOAD_IN_PROGRESS`). An `UploadError.code` that is not an `ErrorCode` value
+  becomes `INTERNAL_ERROR` 500. Notable cases: `IDEMPOTENCY_KEY_REUSED` 409, `UPLOAD_IN_PROGRESS`
+  409 with `Retry-After`, `COLLECTION_NOT_FOUND` 404 (same body for missing and not-manageable
+  collections), `COLLECTION_ARCHIVED` 409, `STORAGE_UNAVAILABLE` 503 (retry with the same key),
+  `UNSUPPORTED_FILE_TYPE` 415, `UPLOAD_LIMIT_EXCEEDED` 413, `INVALID_DOCUMENT` 422.
+- **Client disconnect:** the handler returns an empty 499 (no body). Temp files are removed by the
+  `receive_upload` block on every path.
+- **Application wiring:** `create_app(settings, *, services=None)` stores a `ServiceContainer`
+  (`dkms.api.services`) on `app.state.services`. It builds the lazy SQLAlchemy engine (from
+  `DKMS_DATABASE_URL`, the runtime role DSN), the `S3ObjectStore` and the `DocumentService` on first
+  use only. Missing database or S3 configuration gives a sanitized 500 `INTERNAL_ERROR`. Tests inject
+  a ready `DocumentService` through `ServiceContainer(settings, document_service=...)`.
+- **OpenAPI:** the route documents 202 (with the `Location` and `Idempotent-Replayed` headers) and
+  the 401, 404, 409, 413, 415, 422, 500 and 503 problem responses. Error responses list
+  `application/problem+json` and also `application/json` (FastAPI adds the model's default media type).

@@ -17,6 +17,7 @@ from dkms.adapters.identity.trusted_headers import (
     parse_trusted_headers,
 )
 from dkms.api.errors import ErrorCode, ProblemError, get_request_id
+from dkms.api.services import ServiceContainer
 from dkms.config import Settings
 from dkms.domain.identity import IdentityContext
 
@@ -33,6 +34,14 @@ def get_settings(request: Request) -> Settings:
     if not isinstance(settings, Settings):
         raise RuntimeError("application settings are not configured")
     return settings
+
+
+def get_services(request: Request) -> ServiceContainer:
+    """Return the lazy service container stored by ``create_app`` (MVP-012b)."""
+    services = getattr(request.app.state, "services", None)
+    if not isinstance(services, ServiceContainer):
+        raise ProblemError(ErrorCode.INTERNAL_ERROR)
+    return services
 
 
 def get_identity(request: Request) -> IdentityContext:

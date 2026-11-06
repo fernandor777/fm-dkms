@@ -11,14 +11,23 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from dkms.api.errors import install_problem_handlers, install_request_id_middleware
+from dkms.api.services import ServiceContainer
 from dkms.api.upload.limits import BodyLimitMiddleware, upload_max_body_bytes
 from dkms.api.v1 import health as health_api
 from dkms.api.v1 import router as v1_router
 from dkms.config import Settings
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build the FastAPI application. Pass ``settings`` explicitly in tests."""
+def create_app(
+    settings: Settings | None = None,
+    *,
+    services: ServiceContainer | None = None,
+) -> FastAPI:
+    """Build the FastAPI application. Pass ``settings`` explicitly in tests.
+
+    ``services`` injects a prepared :class:`ServiceContainer` (tests). Without it, a container
+    is created that builds the database engine and object store only on first use.
+    """
     resolved = settings if settings is not None else Settings()
 
     # Interactive docs and OpenAPI are disabled in production.
@@ -33,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         debug=False,
     )
     app.state.settings = resolved
+    app.state.services = services if services is not None else ServiceContainer(resolved)
 
     # Added before the request-ID middleware so that the ID is set in scope first (outermost).
     app.add_middleware(

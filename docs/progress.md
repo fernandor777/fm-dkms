@@ -122,3 +122,11 @@ Protocol: precheck collections (no rows on failure) -> reserve (ON CONFLICT DO N
 Deviations accepted: service raises UploadError (mapped to ProblemError in 012b); row_revision is 2 after creation; committed replay skips collection pre-check.
 Validation: driver re-ran make check 0, make test-integration 0.
 Next: MVP-012b
+
+Issue: MVP-012 (012a + 012b)
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files (012b): api/v1/documents.py, api/services.py (lazy container), api/errors.py (UploadError handler), main.py (create_app(settings, *, services)), docs/api.md, tests
+Validation: driver re-ran make check 0, test-unit 643, test-integration 0 (316 passed incl. 28 route tests: replay, 409 key reuse, concurrent same-key, storage 503 then retry, lost response, mid-upload disconnect, tenant isolation, temp cleanup).
+Notes: unconfigured services -> 500 INTERNAL_ERROR (no generic 503 code); client disconnect -> 499.
+Next: MVP-013
