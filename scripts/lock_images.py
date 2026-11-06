@@ -120,7 +120,10 @@ def observe_worker(image: str, snapshot: str) -> dict[str, Any]:
         raise ObservationError(f"worker image lacks tesseract languages: {missing}")
     hash_out = in_container_ro(
         image,
-        ["sha256sum", *(f"/usr/share/tesseract-ocr/5/tessdata/{lang}.traineddata" for lang in OCR_LANGS)],
+        [
+            "sha256sum",
+            *(f"/usr/share/tesseract-ocr/5/tessdata/{lang}.traineddata" for lang in OCR_LANGS),
+        ],
     )
     traineddata = {}
     for line in hash_out.splitlines():
@@ -146,11 +149,16 @@ def observe_worker(image: str, snapshot: str) -> dict[str, Any]:
         raise ObservationError(f"offline import smoke failed: {imports!r}")
     ocr_en = in_container_ro(
         image,
-        ["sh", "-c", "python -c \"$0\" && tesseract /tmp/en.png - -l eng 2>/dev/null", OCR_PROBE],
+        ["sh", "-c", 'python -c "$0" && tesseract /tmp/en.png - -l eng 2>/dev/null', OCR_PROBE],
     )
     ocr_es = in_container_ro(
         image,
-        ["sh", "-c", "python -c \"$0\" && tesseract /tmp/es.png - -l eng+spa 2>/dev/null", OCR_PROBE],
+        [
+            "sh",
+            "-c",
+            'python -c "$0" && tesseract /tmp/es.png - -l eng+spa 2>/dev/null',
+            OCR_PROBE,
+        ],
     )
     if "permit" not in ocr_en.lower():
         raise ObservationError(f"English OCR smoke did not recognise the text: {ocr_en!r}")

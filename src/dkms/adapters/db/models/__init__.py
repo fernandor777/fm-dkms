@@ -2,6 +2,7 @@
 
 from dkms.adapters.db.models.audit import AuditEventRow
 from dkms.adapters.db.models.base import Base
+from dkms.adapters.db.models.collections import CollectionDocumentRow, CollectionRow
 from dkms.adapters.db.models.documents import (
     DocumentReferenceRow,
     DocumentRow,
@@ -12,6 +13,8 @@ from dkms.adapters.db.models.uploads import UploadOperationRow
 __all__ = [
     "AuditEventRow",
     "Base",
+    "CollectionDocumentRow",
+    "CollectionRow",
     "DocumentReferenceRow",
     "DocumentRow",
     "DocumentVersionRow",

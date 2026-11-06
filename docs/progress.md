@@ -70,3 +70,11 @@ Driver review fixes: DB metadata backstop 32 KiB (app enforces 16 KiB); upload_o
 Validation: driver re-ran `make check` 0 and `make test-integration` 0 (84 passed, no leftover containers).
 Not run / blockers: missing-role case verified manually only (.ci-logs, not committed); `alembic check` not run; 0003 owns active-generation FK/trigger. Revision is forward-only.
 Next: MVP-007
+
+Issue: MVP-007
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Files: migrations/{sql,versions}/0002_collections.*, checksums.json, models/collections.py, tests/integration/test_migration_0002.py, ADR 003 section
+Validation: driver re-ran `make check` 0, `make test-integration` 0 (147 passed). Worker: 0001->0002 on populated DB, dev `make migrate`, 2 integration runs.
+Decisions: archived collections still accept memberships at DB level (API issue 015 returns COLLECTION_ARCHIVED 409); no TRUNCATE guard on memberships (PG refuses via FK; runtime lacks privilege).
+Next: MVP-008

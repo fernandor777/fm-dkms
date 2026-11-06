@@ -77,3 +77,27 @@ make migrate
 ```
 
 Never run `down -v` on `dkms-dev`. After 0001 is released, changes go in new revisions only.
+
+## Revision 0002: collections (MVP-007)
+
+`0002_collections` adds `collections` and `collection_documents` (plan 5.1). It is forward-only
+and follows the 0001 conventions: explicit SQL in `migrations/sql/0002_collections.sql`, named
+`pk_`/`uq_`/`fk_`/`ck_`/`ix_`/`trg_` constraints, and a hard failure when `dkms_runtime` is missing.
+
+- **Flat only.** `parent_id` must be NULL, `visibility` must be `PRIVATE`, and names are not unique.
+  There is no hierarchy and no unique-name constraint.
+- **Context.** `context_type` and `context_id` are both NULL or both present. `context_system`
+  requires the pair. Lengths are 1..64, 1..256 and 1..64, and values must contain a non-space
+  character.
+- **Memberships are tenant-safe.** Composite foreign keys `(tenant_id, collection_id)` and
+  `(tenant_id, document_id)` use `ON DELETE RESTRICT`. A linked collection or document cannot be
+  deleted, and archiving a collection keeps its memberships.
+- **Membership rows are insert/delete only.** A trigger refuses any UPDATE, and `dkms_runtime`
+  has no UPDATE grant on `collection_documents`.
+- **Runtime grants.** `dkms_runtime` may SELECT and INSERT `collections` and UPDATE only
+  `name, description, context_*, lifecycle_status, row_revision, updated_at`. It has no DELETE on
+  `collections`. It may SELECT, INSERT and DELETE `collection_documents`. Identity, ownership and
+  visibility are guarded by a trigger as a second line of defence.
+- **No TRUNCATE trigger on `collection_documents`.** Memberships are not originals, and
+  `dkms_runtime` has no TRUNCATE privilege. PostgreSQL refuses TRUNCATE of `collections` because
+  it is referenced by a foreign key.
