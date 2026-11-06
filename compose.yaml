@@ -96,6 +96,27 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  # ML worker (MVP-004b). Profile `ml`: not started by `make infra-up`. Build and run with
+  # `make build-ml` and `docker compose -p dkms-dev -f compose.yaml --profile ml up worker`.
+  # Placeholder entrypoint: the real worker arrives in MVP-016/021. Models are read-only from
+  # ./models-cache (gitignored, populated only by `make models-fetch`, MVP-020).
+  worker:
+    build:
+      context: .
+      target: worker
+    image: dkms/worker:dev
+    profiles: ["ml"]
+    environment:
+      DKMS_ENVIRONMENT: development
+    read_only: true
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 536870912
+      - ./models-cache:/models:ro
+    restart: "no"
+
 volumes:
   pgdata:
     name: dkms-dev-pgdata

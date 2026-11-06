@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Record observed image identities and runtime versions into infra/images.lock.json.
 
-Stdlib only. Run after `make build` and with the persistent dev stack up (`make infra-up`),
+Stdlib only. Run after `make build` and `make build-ml` and with the persistent dev stack up
+(`make infra-up`),
 because the PostgreSQL and pgvector versions are read from the running container with psql.
 Pinned references are read from the Dockerfile and compose.yaml, so the file cannot drift
 from what was built. Exits non-zero on any failed observation; nothing is written then.
@@ -21,7 +22,29 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "infra" / "images.lock.json"
 DEV_PROJECT = "dkms-dev"
-BUILT_TARGETS = ("base", "api", "test", "s3dev")
+BUILT_TARGETS = ("base", "api", "test", "s3dev", "worker", "test-ml")
+# Tesseract traineddata files that the worker image must provide (plan 3.3, MVP-004b).
+OCR_LANGS = ("eng", "spa", "osd")
+OCR_PACKAGES = (
+    "tesseract-ocr",
+    "libtesseract5",
+    "tesseract-ocr-eng",
+    "tesseract-ocr-spa",
+    "tesseract-ocr-osd",
+    "libmagic1",
+    "libglib2.0-0",
+)
+# Runs inside the worker container (read-only root, tmpfs /tmp, no network). Writes two PNGs
+# with Pillow, then OCRs them with the tesseract CLI. Stdout is the OCR text.
+OCR_PROBE = (
+    "from PIL import Image, ImageDraw, ImageFont\n"
+    "f = ImageFont.load_default(size=48)\n"
+    "for p, t in [('/tmp/en.png', 'Building permit application'),"
+    " ('/tmp/es.png', 'Solicitud de permiso de construcción, ñ á é')]:\n"
+    "    im = Image.new('RGB', (1400, 120), 'white')\n"
+    "    ImageDraw.Draw(im).text((20, 20), t, fill='black', font=f)\n"
+    "    im.save(p)\n"
+)
 
 
 class ObservationError(RuntimeError):
@@ -60,6 +83,93 @@ def in_container(image: str, args: list[str]) -> str:
     return run(
         ["docker", "run", "--rm", "--network", "none", "--entrypoint", args[0], image, *args[1:]]
     ).strip()
+
+
+def in_container_ro(image: str, args: list[str]) -> str:
+    """Run like the worker runs: read-only root, bounded tmpfs /tmp, no network."""
+    return run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:size=512m",
+            "--entrypoint",
+            args[0],
+            image,
+            *args[1:],
+        ]
+    ).strip()
+
+
+def debian_snapshot(dockerfile: str) -> str:
+    return pinned_ref(dockerfile, r"ARG DEBIAN_SNAPSHOT=(\S+)", "debian snapshot")
+
+
+def observe_worker(image: str, snapshot: str) -> dict[str, Any]:
+    """Observe the worker image: OCR packages, traineddata hashes, CPU torch, offline imports."""
+    tess_version = in_container_ro(image, ["sh", "-c", "tesseract --version 2>&1 | head -1"])
+    langs_raw = in_container_ro(image, ["sh", "-c", "tesseract --list-langs 2>&1"])
+    # tesseract prints a header line, then one `tessdata/<lang>` entry per language.
+    langs = [Path(line.strip()).name for line in langs_raw.splitlines()[1:] if line.strip()]
+    missing = [lang for lang in OCR_LANGS if lang not in langs]
+    if missing:
+        raise ObservationError(f"worker image lacks tesseract languages: {missing}")
+    hash_out = in_container_ro(
+        image,
+        ["sha256sum", *(f"/usr/share/tesseract-ocr/5/tessdata/{lang}.traineddata" for lang in OCR_LANGS)],
+    )
+    traineddata = {}
+    for line in hash_out.splitlines():
+        digest, _, path = line.partition("  ")
+        traineddata[Path(path).stem] = {"sha256": digest, "path": path}
+    if set(traineddata) != set(OCR_LANGS):
+        raise ObservationError(f"traineddata hash set incomplete: {sorted(traineddata)}")
+    dpkg = in_container_ro(
+        image,
+        ["dpkg-query", "-W", "-f=${Package}=${Version}\n", *OCR_PACKAGES],
+    ).splitlines()
+    torch_line = in_container_ro(
+        image,
+        ["python", "-c", "import torch; print(torch.__version__, torch.cuda.is_available())"],
+    )
+    if torch_line != f"{torch_line.split()[0]} False" or "+cpu" not in torch_line:
+        raise ObservationError(f"expected CPU-only torch without CUDA, observed {torch_line!r}")
+    imports = in_container_ro(
+        image,
+        ["python", "-c", "import docling, sentence_transformers, torch; print('imports ok')"],
+    )
+    if imports != "imports ok":
+        raise ObservationError(f"offline import smoke failed: {imports!r}")
+    ocr_en = in_container_ro(
+        image,
+        ["sh", "-c", "python -c \"$0\" && tesseract /tmp/en.png - -l eng 2>/dev/null", OCR_PROBE],
+    )
+    ocr_es = in_container_ro(
+        image,
+        ["sh", "-c", "python -c \"$0\" && tesseract /tmp/es.png - -l eng+spa 2>/dev/null", OCR_PROBE],
+    )
+    if "permit" not in ocr_en.lower():
+        raise ObservationError(f"English OCR smoke did not recognise the text: {ocr_en!r}")
+    if "solicitud" not in ocr_es.lower() or "permiso" not in ocr_es.lower():
+        raise ObservationError(f"Spanish OCR smoke did not recognise the text: {ocr_es!r}")
+    uid = in_container_ro(image, ["id", "-u"])
+    if uid != "10001":
+        raise ObservationError(f"worker must run as uid 10001, observed {uid}")
+    return {
+        "debian_snapshot": snapshot,
+        "tesseract_version": tess_version,
+        "tesseract_langs": langs,
+        "traineddata": traineddata,
+        "dpkg_packages": dpkg,
+        "torch": torch_line,
+        "imports": imports,
+        "ocr_smoke": {"eng_on_png": ocr_en, "eng_spa_on_png": ocr_es},
+        "runtime_uid": uid,
+    }
 
 
 def package_version(image: str, package: str) -> str:
@@ -143,6 +253,11 @@ def main() -> int:
             "dkms/s3dev:dev": {p: package_version("dkms/s3dev:dev", p) for p in ("moto",)},
         }
         os_info = os_release("dkms/base:dev")
+        worker_observed = observe_worker("dkms/worker:dev", debian_snapshot(dockerfile))
+        packages["dkms/worker:dev"] = {
+            p: package_version("dkms/worker:dev", p)
+            for p in ("docling", "sentence-transformers", "transformers", "torch")
+        }
     except ObservationError as exc:
         print(f"lock_images: {exc}", file=sys.stderr)
         return 1
@@ -177,6 +292,7 @@ def main() -> int:
             "pgvector_default_version": default_vector,
             "os_release_base_image": os_info,
             "python_packages": packages,
+            "worker_image": worker_observed,
         },
         "policy": {
             "postgres_patch_baseline": "16.15 (current PostgreSQL 16 minor on 2026-11-05)",

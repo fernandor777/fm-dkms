@@ -8,6 +8,9 @@
 
 ARG PYTHON_IMAGE=python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e
 ARG UV_VERSION=0.13.7
+# Dated Debian snapshot for OCR OS packages (bookworm main + bookworm-security). Verified to
+# exist on snapshot.debian.org; the same timestamp as the python base image's apt sources.
+ARG DEBIAN_SNAPSHOT=20260918T000000Z
 
 # uv installed from PyPI into a private venv; copied into later stages.
 FROM ${PYTHON_IMAGE} AS uv-tool
@@ -67,3 +70,68 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 ENV PYTEST_ADDOPTS="-p no:cacheprovider"
 USER dkms
 CMD ["pytest", "-m", "integration", "-v"]
+
+# OCR OS packages (worker and test-ml only). Debian bookworm is read from a dated snapshot
+# (ARG DEBIAN_SNAPSHOT), not from the mutable mirror, and every package is pinned to the exact
+# version recorded in infra/images.lock.json. Transitive dependencies resolve from the same
+# snapshot. Keyring verification stays on; only the Valid-Until check is relaxed because
+# snapshot release files expire.
+FROM base AS ocr
+ARG DEBIAN_SNAPSHOT
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/sources.list.d/debian.sources \
+ && printf '%s\n' \
+      'Types: deb' \
+      "URIs: https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}/" \
+      'Suites: bookworm' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      '' \
+      'Types: deb' \
+      "URIs: https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}/" \
+      'Suites: bookworm-security' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      > /etc/apt/sources.list.d/debian-snapshot.sources \
+ && printf '%s\n' 'Acquire::Check-Valid-Until "false";' 'Acquire::Retries "10";' \
+      'Acquire::https::Timeout "60";' 'Acquire::http::Timeout "60";' \
+      > /etc/apt/apt.conf.d/99snapshot \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      tesseract-ocr=5.3.0-2 \
+      tesseract-ocr-eng=1:4.1.0-2 \
+      tesseract-ocr-spa=1:4.1.0-2 \
+      tesseract-ocr-osd=1:4.1.0-2 \
+      libmagic1=1:5.44-3 \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/partial
+
+# Worker: locked `ml` extra (CPU-only torch, see docs/adr/002-cpu-torch.md) on top of OCR packages.
+# Runtime is offline and read-only: model weights come only from the read-only /models mount
+# (no download is ever triggered from this image), and /tmp is the only writable location.
+# The worker entrypoint arrives in MVP-016/021; this CMD is a placeholder that fails on purpose.
+FROM ocr AS worker
+COPY src ./src
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-editable --extra ml
+ENV HOME=/tmp \
+    HF_HOME=/models/huggingface \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    DOCLING_ARTIFACTS_PATH=/models/docling \
+    TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata \
+    MPLCONFIGDIR=/tmp/matplotlib
+USER dkms
+CMD ["python", "-c", "raise SystemExit('worker entrypoint arrives in MVP-016/021')"]
+
+# ML test runner: worker image + dev group + tests. Only `pytest -m ml`; real ML tests arrive
+# in MVP-020/031. Built on the worker stage so the ML wheels are installed once.
+FROM worker AS test-ml
+USER root
+COPY tests ./tests
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-editable --no-default-groups --extra ml --group dev
+ENV PYTEST_ADDOPTS="-p no:cacheprovider"
+USER dkms
+CMD ["pytest", "-m", "ml", "-v"]

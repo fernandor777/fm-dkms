@@ -113,3 +113,28 @@ All credentials in the Compose files are dev-only placeholders (`CHANGE_ME`, or
 `.env.example`. They belong in the shell, not in `.env`, because the application rejects
 non-`DKMS_` keys in `.env`. The S3 emulator is a local/test convenience. It does not validate
 production IAM, encryption, object locking or durability.
+
+## ML worker image (MVP-004b)
+
+`make build-ml` builds `dkms/worker:dev` and `dkms/test-ml:dev`. `make build` still builds only
+the non-ML targets. The worker is `ocr` (base plus pinned Debian packages) plus the locked `ml`
+extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
+
+- OCR packages come from the Debian snapshot in `ARG DEBIAN_SNAPSHOT=20260918T000000Z`
+  (bookworm main and bookworm-security). Pinned: `tesseract-ocr=5.3.0-2`,
+  `libtesseract5` 5.3.0-2 (transitive), `tesseract-ocr-eng/spa/osd=1:4.1.0-2`, `libmagic1=1:5.44-3`.
+  Traineddata SHA-256 (from the `.deb` files, verified against the snapshot index):
+  `eng` `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`,
+  `spa` `6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464`,
+  `osd` `9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff`.
+- Snapshot.debian.org returns 503/504 intermittently. The `ocr` stage mounts apt caches so a
+  failed fetch resumes instead of starting over. Rerun `make build-ml` after a snapshot outage.
+- Runtime: nonroot uid 10001, `HOME=/tmp`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`,
+  `TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata`, read-only root filesystem with a bounded
+  512 MiB tmpfs at `/tmp`, and `./models-cache` mounted read-only at `/models` (gitignored).
+  No model weights are downloaded by the image.
+- The `worker` service is in Compose profile `ml`, so `make infra-up` does not start it.
+  `test-ml` is in profile `ml` in `compose.test.yaml`, so `make test-integration` does not run it.
+- `make test-ml-smoke` runs the container smoke (Tesseract languages, CPU torch, offline imports,
+  OCR of an English and a Spanish PNG). It is not the ML gate. Real ML tests arrive in MVP-020/031.
+  `pytest -m ml` currently collects zero tests and exits 5.

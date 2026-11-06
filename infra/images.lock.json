@@ -3,7 +3,7 @@
     "built": {
       "api": {
         "created": "2026-11-05T18:23:45.438849387-05:00",
-        "image_id": "sha256:c299ad109e6fae2a5bf52b304256d4316c5ea9e6d0f990824b642ed6893d0f79",
+        "image_id": "sha256:a4ebddb606fff3b3e599c74e9b29b3536b232bb3915044e37254e9f19f5f973e",
         "platform": "linux/amd64",
         "repo_digests": [],
         "size_bytes": 269510726,
@@ -19,19 +19,35 @@
       },
       "s3dev": {
         "created": "2026-11-05T18:23:55.216904141-05:00",
-        "image_id": "sha256:38ac2ca5473dbaf8d3b7580515fae9ffe96cde3423ed37dc07c4ad438283f73b",
+        "image_id": "sha256:77e8fbc1a31eee99965ee19cea3d2d4a27baad528494762e7ae88f83e603953e",
         "platform": "linux/amd64",
         "repo_digests": [],
         "size_bytes": 470316221,
         "tag": "dkms/s3dev:dev"
       },
       "test": {
-        "created": "2026-11-05T18:25:51.119093709-05:00",
-        "image_id": "sha256:22156ab7f458c5fcdb0637ba2cd8a62c504b2f4374d38f6144564fe993ba6812",
+        "created": "2026-11-05T18:29:22.469915933-05:00",
+        "image_id": "sha256:5b6f388e95b59cf69a1fb74ed5798ba0d810a8a32d3e4c9579818403537d55be",
         "platform": "linux/amd64",
         "repo_digests": [],
-        "size_bytes": 373939202,
+        "size_bytes": 373939298,
         "tag": "dkms/test:dev"
+      },
+      "test-ml": {
+        "created": "2026-11-05T19:16:08.684354826-05:00",
+        "image_id": "sha256:5a2c5f225880b3ca8b7445136a29cc52d99253fb485e93642a2b75730a8318b9",
+        "platform": "linux/amd64",
+        "repo_digests": [],
+        "size_bytes": 2321743043,
+        "tag": "dkms/test-ml:dev"
+      },
+      "worker": {
+        "created": "2026-11-05T19:11:37.392942115-05:00",
+        "image_id": "sha256:070c147b83e97c3d3c0d7c84ac3df109ddbd5ce8b83c8a606bc03bf61ce9d26b",
+        "platform": "linux/amd64",
+        "repo_digests": [],
+        "size_bytes": 2143146212,
+        "tag": "dkms/worker:dev"
       }
     },
     "postgres": {
@@ -52,7 +68,7 @@
       ]
     }
   },
-  "inspected_at": "2026-11-05",
+  "inspected_at": "2026-11-06",
   "observed": {
     "os_release_base_image": {
       "ID": "debian",
@@ -81,16 +97,61 @@
         "mypy": "2.4.1",
         "pytest": "9.2.0",
         "ruff": "0.17.4"
+      },
+      "dkms/worker:dev": {
+        "docling": "2.147.0",
+        "sentence-transformers": "6.2.0",
+        "torch": "2.15.0+cpu",
+        "transformers": "5.22.1"
       }
     },
     "python_version_in_api_image": "3.12.14",
-    "uv_in_base_image": "uv 0.13.7 (x86_64-unknown-linux-gnu)"
+    "uv_in_base_image": "uv 0.13.7 (x86_64-unknown-linux-gnu)",
+    "worker_image": {
+      "debian_snapshot": "20260918T000000Z",
+      "dpkg_packages": [
+        "libglib2.0-0=2.74.6-2+deb12u9",
+        "libmagic1=1:5.44-3",
+        "libtesseract5=5.3.0-2",
+        "tesseract-ocr=5.3.0-2",
+        "tesseract-ocr-eng=1:4.1.0-2",
+        "tesseract-ocr-osd=1:4.1.0-2",
+        "tesseract-ocr-spa=1:4.1.0-2"
+      ],
+      "imports": "imports ok",
+      "ocr_smoke": {
+        "eng_on_png": "Building permit application",
+        "eng_spa_on_png": "Solicitud de permiso de construcciXn, XXX"
+      },
+      "runtime_uid": "10001",
+      "tesseract_langs": [
+        "eng",
+        "osd",
+        "spa"
+      ],
+      "tesseract_version": "tesseract 5.3.0",
+      "torch": "2.15.0+cpu False",
+      "traineddata": {
+        "eng": {
+          "path": "/usr/share/tesseract-ocr/5/tessdata/eng.traineddata",
+          "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+        },
+        "osd": {
+          "path": "/usr/share/tesseract-ocr/5/tessdata/osd.traineddata",
+          "sha256": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
+        },
+        "spa": {
+          "path": "/usr/share/tesseract-ocr/5/tessdata/spa.traineddata",
+          "sha256": "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
+        }
+      }
+    }
   },
   "policy": {
     "postgres_patch_baseline": "16.15 (current PostgreSQL 16 minor on 2026-11-05)",
     "s3dev_durable": false
   },
   "schema": 1,
-  "uv_lock_sha256": "ec59573829718d369db2e912d8dbeaa476f09484a47c8aa732982cf89ea17b02",
+  "uv_lock_sha256": "db3c630ff17b0aa7949b3cb7de73002fec0a6db912f0cd5592c081436bc8b9be",
   "uv_version": "0.13.7"
 }

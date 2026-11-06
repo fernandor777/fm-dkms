@@ -13,6 +13,7 @@ build
 docs
 infra/images.lock.json
 models
+models-cache
 **/__pycache__
 **/*.pyc
 **/*.egg-info

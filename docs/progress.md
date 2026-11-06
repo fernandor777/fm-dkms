@@ -44,3 +44,12 @@ Files: Dockerfile, .dockerignore, compose.yaml, compose.test.yaml, scripts/{ci.s
 Validation: driver re-ran `make test-integration` exit 0 (6 passed, teardown 0), `git diff --exit-code uv.lock` 0. Worker: all four targets build; PG 16.15 (latest 16.x per postgresql.org 2026-11-05), pgvector 0.8.7; two concurrent test projects isolated; dev volume survives.
 Not run / blockers: worker/test-ml targets, Tesseract eng+spa, OCR apt snapshot pins, CPU-vs-CUDA torch decision (004b). S3 emulator non-durable.
 Next: MVP-004b
+
+Issue: MVP-004 (parent) via 004a + 004b
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: alias `haiku` (Haiku 5.5), effort medium; CLI 2.1.318
+Contracts changed: ADR 002 - CPU-only torch 2.15.0+cpu and torchvision 0.29.2+cpu from the PyTorch CPU index (explicit index, linux marker); lock 189 -> 172 packages, no nvidia/triton.
+Files (004b): Dockerfile (ocr/worker/test-ml targets), compose*.yaml (ml profile), Makefile (build-ml, test-ml-smoke), pyproject.toml, uv.lock, infra/images.lock.json, docs/adr/002-cpu-torch.md, docs/environment.md
+Validation: driver re-ran `uv lock --check`, `make test-ml-smoke` (offline imports, tesseract eng/spa/osd, CPU torch, OCR keywords), `make check`, `make test-unit`. Worker: build-ml, test-integration exit 0.
+Not run / blockers: real model weights (MVP-020); OCR accent fidelity (n-tilde, a-acute misread with a test font) to be measured on a real corpus in MVP-018/031. Docling layout/table artifacts still unpinned (MVP-020).
+Next: MVP-005

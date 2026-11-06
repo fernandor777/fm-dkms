@@ -8,7 +8,7 @@ UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
-        test-e2e models-fetch test-ml build demo verify
+        test-e2e models-fetch test-ml build build-ml test-ml-smoke demo verify
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -79,6 +79,42 @@ build: ## Frozen Docker images (base api test s3dev) + wheel/sdist (MVP-004)
 	$(UV) build --out-dir dist
 	git diff --exit-code -- uv.lock
 	@echo "build: uv.lock unchanged"
+
+build-ml: ## Opt-in ML images: worker + test-ml (CPU torch, OCR packages; MVP-004b)
+	@before=$$(sha256sum uv.lock | cut -d' ' -f1); \
+	for t in worker test-ml; do \
+	  docker build --target $$t -t dkms/$$t:dev . || exit 1; \
+	  echo "image dkms/$$t:dev $$(docker image inspect -f '{{.Id}}' dkms/$$t:dev)"; \
+	done; \
+	after=$$(sha256sum uv.lock | cut -d' ' -f1); \
+	test "$$before" = "$$after" || { echo "error: uv.lock changed during image build"; exit 1; }
+	@echo "build-ml: uv.lock unchanged by the build"
+
+# In-container smoke for dkms/worker:dev. Not the ML gate (real ML tests: MVP-020/031).
+define ML_SMOKE_SCRIPT
+set -eu
+test ! -S /var/run/docker.sock
+echo "uid=$$(id -u)"
+tesseract --version 2>&1 | head -1
+langs=$$(tesseract --list-langs 2>&1)
+for l in eng spa osd; do echo "$$langs" | sed 's#.*/##' | grep -qx "$$l" || { echo "FAIL: tesseract language $$l missing"; exit 1; }; done
+python -c "import torch, sys; print(torch.__version__, torch.cuda.is_available()); sys.exit(0 if '+cpu' in torch.__version__ and not torch.cuda.is_available() else 1)"
+python -c "import docling, sentence_transformers, torch; print('imports ok')"
+python -c "from PIL import Image, ImageDraw, ImageFont; f = ImageFont.load_default(size=48); [ (lambda im, p, t: (ImageDraw.Draw(im).text((20, 20), t, fill='black', font=f), im.save(p)))(Image.new('RGB', (1400, 120), 'white'), p, t) for p, t in [('/tmp/en.png', 'Building permit application'), ('/tmp/es.png', 'Solicitud de permiso de construcción, ñ á é')] ]"
+en=$$(tesseract /tmp/en.png - -l eng 2>/dev/null)
+es=$$(tesseract /tmp/es.png - -l eng+spa 2>/dev/null)
+echo "ocr eng: $$en"
+echo "ocr spa: $$es"
+echo "$$en" | grep -qi 'permit' || { echo "FAIL: English OCR"; exit 1; }
+echo "$$es" | grep -qi 'solicitud' || { echo "FAIL: Spanish OCR"; exit 1; }
+echo "$$es" | grep -qi 'permiso' || { echo "FAIL: Spanish OCR"; exit 1; }
+echo "ml smoke: ok"
+endef
+export ML_SMOKE_SCRIPT
+
+test-ml-smoke: ## Worker image smoke: Tesseract langs, CPU torch, offline imports, OCR (MVP-004b; not the ML gate)
+	@docker image inspect dkms/worker:dev >/dev/null 2>&1 || { echo "error: run make build-ml first"; exit 1; }
+	docker run --rm --network none --read-only --tmpfs /tmp:size=512m --entrypoint sh dkms/worker:dev -c "$$ML_SMOKE_SCRIPT"
 
 demo: ## Idempotent demo workflow (MVP-033)
 	@echo "demo: not implemented until MVP-033"; exit 1

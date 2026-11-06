@@ -50,6 +50,8 @@ PyTorch CPU index (`https://download.pytorch.org/whl/cpu/torch/`, queried 2026-1
 sha256 `0955c7e3446326293f48af18fad67872fa31dee5a36a87690eb9e5be8b465be3`. The index
 also has `+cpu` builds for cp311, cp313, cp314, cp315 and other platforms.
 
+> Update (MVP-004b): on Linux, torch now resolves to the CPU-only `2.15.0+cpu` from the explicit `pytorch-cpu` index; torchvision is pinned to its CPU build as well. See `docs/adr/002-cpu-torch.md`.
+
 Decision: **keep the PyPI baseline** for MVP-002. Switching is a proposed contract
 change, not made here, because it needs a `[[tool.uv.index]]` with `explicit = true`,
 `[tool.uv.sources]` limited to torch, and a regenerated lock. It also needs a CPU-only
