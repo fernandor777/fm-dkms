@@ -130,6 +130,19 @@ def test_heartbeat_must_be_shorter_than_lease(monkeypatch: pytest.MonkeyPatch) -
         Settings(_env_file=None)
 
 
+def test_worker_queue_defaults_match_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = Settings(_env_file=None)
+    assert s.worker_lease_seconds == 300
+    assert s.worker_heartbeat_seconds == 30
+    assert s.worker_max_attempts == 5
+    assert s.worker_heartbeat_seconds < s.worker_lease_seconds
+    # The validator still rejects heartbeat >= lease, including equality.
+    monkeypatch.setenv("DKMS_WORKER_LEASE_SECONDS", "45")
+    monkeypatch.setenv("DKMS_WORKER_HEARTBEAT_SECONDS", "45")
+    with pytest.raises(ValidationError, match="HEARTBEAT"):
+        Settings(_env_file=None)
+
+
 def test_worker_concurrency_is_pinned_to_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DKMS_WORKER_CONCURRENCY", "2")
     with pytest.raises(ValidationError):

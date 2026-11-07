@@ -598,7 +598,7 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   (including `--once` with no job, and a shutdown that abandons a job at the deadline), `1` runtime
   failure (logged with a stack trace), `2` configuration error (no DSN, wrong driver, invalid
   settings; the message names fields only, never values).
-- **Defaults** (from `Settings` unless noted): lease `DKMS_WORKER_LEASE_SECONDS`=120; heartbeat
+- **Defaults** (from `Settings` unless noted): lease `DKMS_WORKER_LEASE_SECONDS`=300; max attempts `DKMS_WORKER_MAX_ATTEMPTS`=5 (the `processing_jobs` column default is also 5); heartbeat
   `DKMS_WORKER_HEARTBEAT_SECONDS`=30 (the parent process heartbeats on its own thread, independent of
   the handler); idle poll 1 s (constant `IDLE_POLL_SECONDS`, `Event.wait` so shutdown is prompt);
   shutdown deadline 30 s (constant `SHUTDOWN_DEADLINE_SECONDS`, not a setting); reap limit 10 per

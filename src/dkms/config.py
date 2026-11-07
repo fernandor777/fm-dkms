@@ -67,9 +67,9 @@ class Settings(BaseSettings):
     search_max_limit: int = Field(default=50, gt=0)
 
     # Worker limits -------------------------------------------------------
-    worker_lease_seconds: int = Field(default=120, gt=0)
+    worker_lease_seconds: int = Field(default=300, gt=0)
     worker_heartbeat_seconds: int = Field(default=30, gt=0)
-    worker_max_attempts: int = Field(default=3, gt=0)
+    worker_max_attempts: int = Field(default=5, gt=0)
     worker_concurrency: int = Field(default=1, ge=1, le=1)
 
     # Isolated parsing child (MVP-018c): wall-clock timeout and address-space cap.
