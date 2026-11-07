@@ -101,8 +101,8 @@ only time source for lease decisions.
 ### Pipeline fingerprint
 
 SHA-256 of canonical JSON (`sort_keys`, compact separators, `ensure_ascii=False`) over:
-`schema 1`, `parser_backend`, the six parser and extraction limits, chunking 512/64, and the
-embedding block (`model_id`, `revision`, `dimensions 1024`, `preprocessing_hash` of
+`schema 2`, `parser_backend`, the `parsers` block (text and Docling identity, see ADR 010), the six
+parser and extraction limits, chunking 512/64, and the embedding block (`model_id`, `revision`, `dimensions 1024`, `preprocessing_hash` of
 `PREPROCESSING_SPEC`). It changes whenever one of these changes. The spec and its hash live in
 `dkms/domain/embedding_spec.py` (standard library only, import-isolated). The current digest is
 `905f26d4d2c43c4a915ad8a52f03eb68938e9c32944f722752084b60beb1bbd9`, pinned by a test.

@@ -1,8 +1,10 @@
 """Pipeline identity fingerprint for processing jobs (plan 5.1, 8.3).
 
-``processing_jobs.pipeline_fingerprint`` binds a job to the parser, limits, chunker, embedding
-model revision and preprocessing that produced its output. The value is a SHA-256 over canonical
-JSON of exactly these inputs, so it changes whenever any of them changes and never otherwise.
+``processing_jobs.pipeline_fingerprint`` binds a job to the parsers (text and Docling, including
+the Docling release, OCR pins and manifest digest), limits, chunker, embedding model revision and
+preprocessing that produced its output. The value is a SHA-256 over canonical JSON of exactly these
+inputs, so it changes whenever any of them changes and never otherwise. Every input is a static pin
+or a settings value: the fingerprint is computed in the API, which has no Docling or Tesseract.
 """
 
 from __future__ import annotations
@@ -11,12 +13,16 @@ import hashlib
 import json
 from typing import Any, Final
 
+from dkms.adapters.parsing import text as text_parser
+from dkms.adapters.parsing.docling import docling_parser_identity
 from dkms.config import Settings
 from dkms.domain.embedding_spec import preprocessing_hash
 from dkms.domain.indexing import CHUNK_SPECIAL_TOKEN_OVERHEAD, CHUNKER_ALGORITHM_VERSION
 from dkms.model_artifacts.manifest import find_manifest_file, load_manifest
 
-PIPELINE_SCHEMA_VERSION: Final = 1
+# Version 2 added the ``parsers`` block (text and Docling identity). Every job fingerprint changes
+# with it; there is no deployed data to migrate (pre-release).
+PIPELINE_SCHEMA_VERSION: Final = 2
 CHUNK_MAX_TOKENS: Final = 512
 CHUNK_OVERLAP_TOKENS: Final = 64
 CHUNK_TOKENIZER_FILE: Final = "tokenizer.json"
@@ -26,23 +32,38 @@ EMBEDDING_DIMENSIONS: Final = 1024
 def pipeline_identity(settings: Settings) -> dict[str, Any]:
     """The exact structure hashed by :func:`compute_pipeline_fingerprint` (for inspection).
 
-    The tokenizer digest is read from the configured manifest. A manifest that cannot be read or
-    does not list ``tokenizer.json`` raises ``ManifestError``; there is no default digest.
+    The tokenizer digest and the Docling identity are read from the configured manifest, which is
+    loaded once. A manifest that cannot be read or does not list ``tokenizer.json`` raises
+    ``ManifestError``; there is no default digest.
     """
-    tokenizer = find_manifest_file(
-        load_manifest(settings.embedding_manifest_path), CHUNK_TOKENIZER_FILE
-    )
+    manifest = load_manifest(settings.embedding_manifest_path)
+    tokenizer = find_manifest_file(manifest, CHUNK_TOKENIZER_FILE)
+    limits = {
+        "max_pdf_pages": settings.max_pdf_pages,
+        "max_docx_uncompressed": settings.max_docx_uncompressed_bytes,
+        "max_docx_entries": settings.max_docx_entries,
+        "max_compression_ratio": settings.max_compression_ratio,
+        "max_extracted_chars": settings.max_extracted_chars,
+        "max_chunks": settings.max_chunks,
+    }
     return {
         "schema": PIPELINE_SCHEMA_VERSION,
         "parser_backend": settings.parser_backend,
-        "limits": {
-            "max_pdf_pages": settings.max_pdf_pages,
-            "max_docx_uncompressed": settings.max_docx_uncompressed_bytes,
-            "max_docx_entries": settings.max_docx_entries,
-            "max_compression_ratio": settings.max_compression_ratio,
-            "max_extracted_chars": settings.max_extracted_chars,
-            "max_chunks": settings.max_chunks,
+        "parsers": {
+            "text": {
+                "id": text_parser.PARSER_ID,
+                "version": text_parser.PARSER_VERSION,
+            },
+            "docling": docling_parser_identity(
+                manifest,
+                max_pdf_pages=settings.max_pdf_pages,
+                max_extracted_chars=settings.max_extracted_chars,
+                max_docx_uncompressed_bytes=settings.max_docx_uncompressed_bytes,
+                max_docx_entries=settings.max_docx_entries,
+                max_compression_ratio=settings.max_compression_ratio,
+            ),
         },
+        "limits": limits,
         "chunking": {
             "algorithm_version": CHUNKER_ALGORITHM_VERSION,
             "max_tokens": CHUNK_MAX_TOKENS,

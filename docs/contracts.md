@@ -371,8 +371,10 @@ Protocol and rationale: `docs/adr/004-upload-acceptance.md`. No HTTP route yet (
   `ensure_ascii=False`). Covers the body fields, sorted unique references and collection IDs, and the
   file `{sha256, size_bytes, mime_type, filename}`. Identity is not hashed.
 - **Pipeline fingerprint:** `dkms.application.pipeline.compute_pipeline_fingerprint(settings)`
-  (64 lowercase hex). Covers the parser backend, six limits, chunking 512/64, embedding model ID,
-  revision, dimension 1024 and `preprocessing_hash`. Model ID comes from `settings.embedding_model_id`.
+  (64 lowercase hex, `schema` 2). Covers the parser backend, the `parsers` block (text
+  `id`/`version`; Docling `id`/`version`/`options_hash`), six limits, chunking 512/64, embedding
+  model ID, revision, dimension 1024 and `preprocessing_hash`. Parser identity comes from static pins
+  only (ADR 010). Model ID comes from `settings.embedding_model_id`.
 - **Repositories** (`dkms.adapters.db.repositories`): `UploadOperationRepository`,
   `DocumentRepository`, `CollectionRepository`, `JobRepository`, `AuditRepository`. They take an
   injected `Session`, never commit, and use no f-string SQL. `database_now(session)` reads
@@ -1068,6 +1070,9 @@ Implemented in `adapters/indexing/chunker.py` (`TokenAwareChunker`, pure, depend
   overhead is 2, and detects whether `Encoding.offsets` are character or UTF-8 byte offsets with a
   probe containing multi-byte characters. Byte offsets are converted to character indices. The
   adapter never downloads. `load_tokenizer_from_settings(settings)` is the production entry point.
+- **Pipeline fingerprint parsers.** `pipeline_identity()["parsers"]` holds `text` (`dkms-text`,
+  `PARSER_VERSION`) and `docling` (`docling`, `DOCLING_VERSION`, `options_hash` from
+  `docling_parser_identity(manifest, ...)`). See ADR 010.
 - **Pipeline fingerprint.** `pipeline_identity()["chunking"]` is
   `{"algorithm_version": 1, "max_tokens": 512, "overlap_tokens": 64, "special_token_overhead": 2,
   "tokenizer": {"file": "tokenizer.json", "sha256": <manifest digest>}}`. `max_chunks` stays under

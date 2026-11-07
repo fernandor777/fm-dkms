@@ -63,17 +63,22 @@ _READ_CHUNK_BYTES: Final = 1024 * 1024
 
 def ocr_options_payload(
     *,
-    languages: tuple[str, ...] = OCR_LANGUAGES,
-    version_line: str = TESSERACT_VERSION_LINE,
-    traineddata_sha256: Mapping[str, str] = TRAINEDDATA_SHA256,
-    scale: float = OCR_SCALE,
+    languages: tuple[str, ...] | None = None,
+    version_line: str | None = None,
+    traineddata_sha256: Mapping[str, str] | None = None,
+    scale: float | None = None,
 ) -> dict[str, JsonValue]:
     """The OCR part of the adapter's options payload (canonical JSON values only). Pure.
 
     Built from the pins, not from files read at construction, so the pipeline fingerprint is
-    stable and computable without touching the disk. A parse verifies the installed files match
-    these pins before any OCR, so a successful parse always matches the recorded fingerprint.
+    stable and computable without touching the disk. The pins are read at call time (not bound as
+    defaults at import), so a changed pin is always reflected. A parse verifies the installed
+    files match these pins before any OCR, so a successful parse matches the recorded fingerprint.
     """
+    languages = OCR_LANGUAGES if languages is None else languages
+    version_line = TESSERACT_VERSION_LINE if version_line is None else version_line
+    traineddata_sha256 = TRAINEDDATA_SHA256 if traineddata_sha256 is None else traineddata_sha256
+    scale = OCR_SCALE if scale is None else scale
     return {
         "engine": OCR_ENGINE,
         "languages": list(languages),

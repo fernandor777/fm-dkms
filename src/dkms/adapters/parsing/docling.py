@@ -74,12 +74,14 @@ from dkms.model_artifacts.manifest import (
 __all__ = [
     "MIME_DOCX",
     "MIME_PDF",
+    "DOCLING_VERSION",
     "PARSER_ID",
     "DoclingDocumentParser",
     "SourceItem",
     "TableCellRecord",
     "build_parsed_document",
     "classify_conversion_failure",
+    "docling_parser_identity",
     "linearize_table",
     "scan_docx_package",
 ]
@@ -90,6 +92,11 @@ _log = logging.getLogger(__name__)
 _TESSERACT_CLI_LOGGER: Final = "docling.models.stages.ocr.tesseract_ocr_cli_model"
 _TESSERACT_FAILURE_PREFIX: Final = "tesseract OCR failed"
 PARSER_ID: Final = "docling"
+# The Docling release this adapter is written and pinned against (pyproject.toml `docling==`). It is
+# the static identity recorded in the pipeline fingerprint, so the fingerprint never needs Docling
+# installed. A unit test compares it with pyproject.toml and the constructor compares it with the
+# installed package.
+DOCLING_VERSION: Final = "2.147.0"
 MIME_PDF: Final = "application/pdf"
 MIME_DOCX: Final = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 TABLE_CELL_SEPARATOR: Final = " | "
@@ -330,6 +337,38 @@ def options_hash_for(payload: dict[str, JsonValue]) -> str:
     ).hexdigest()
 
 
+def docling_parser_identity(
+    manifest: ModelManifest,
+    *,
+    max_pdf_pages: int,
+    max_extracted_chars: int,
+    max_docx_uncompressed_bytes: int,
+    max_docx_entries: int,
+    max_compression_ratio: int,
+) -> dict[str, JsonValue]:
+    """The Docling parser identity from static pins only. Pure: imports no Docling code.
+
+    ``options_hash`` is the same value ``DoclingDocumentParser`` records for a document parsed with
+    ``DOCLING_VERSION``. It covers the manifest digest (which lists the pinned Docling artifacts),
+    the caps, and the OCR options (Tesseract version line, traineddata pins, scale).
+    """
+    return {
+        "id": PARSER_ID,
+        "version": DOCLING_VERSION,
+        "options_hash": options_hash_for(
+            _options_payload(
+                manifest=manifest,
+                docling_version=DOCLING_VERSION,
+                max_pdf_pages=max_pdf_pages,
+                max_extracted_chars=max_extracted_chars,
+                max_docx_uncompressed_bytes=max_docx_uncompressed_bytes,
+                max_docx_entries=max_docx_entries,
+                max_compression_ratio=max_compression_ratio,
+            )
+        ),
+    }
+
+
 @contextmanager
 def _offline_scope(artifacts_dir: Path) -> Iterator[None]:
     """Force offline Hugging Face and Docling behavior for one conversion call."""
@@ -382,7 +421,16 @@ class DoclingDocumentParser:
         self._max_docx_uncompressed_bytes = max_docx_uncompressed_bytes
         self._max_docx_entries = max_docx_entries
         self._max_compression_ratio = max_compression_ratio
-        self._parser_version = docling_version or _docling_version()
+        if not docling_version:
+            installed = _docling_version()
+            if installed != DOCLING_VERSION:
+                # A deploy problem, not a document problem: the recorded pipeline fingerprint
+                # names DOCLING_VERSION, so the installed parser must be that same release.
+                raise ModelArtifactError(
+                    f"installed Docling {installed} does not match the pinned {DOCLING_VERSION}"
+                )
+            docling_version = installed
+        self._parser_version = docling_version
         self._options_hash = options_hash_for(
             _options_payload(
                 manifest=manifest,

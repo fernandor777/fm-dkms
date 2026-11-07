@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
+import dkms.adapters.parsing.docling as docling_module
+import dkms.adapters.parsing.tesseract as tesseract_module
+import dkms.adapters.parsing.text as text_module
+from dkms.adapters.parsing.docling import DOCLING_VERSION, DoclingDocumentParser
 from dkms.application.pipeline import (
     CHUNK_MAX_TOKENS,
     CHUNK_OVERLAP_TOKENS,
@@ -16,7 +21,7 @@ from dkms.application.pipeline import (
 )
 from dkms.cli.models import preprocessing_hash
 from dkms.config import Settings
-from dkms.model_artifacts.manifest import ManifestError
+from dkms.model_artifacts.manifest import ManifestError, ModelArtifactError, load_manifest
 
 
 def _settings(**overrides: object) -> Settings:
@@ -33,7 +38,11 @@ def test_fingerprint_is_64_lowercase_hex_and_deterministic() -> None:
 
 def test_identity_has_the_planned_shape_and_pins() -> None:
     identity = pipeline_identity(_settings())
-    assert identity["schema"] == 1
+    assert identity["schema"] == 2
+    assert identity["parsers"]["text"] == {"id": "dkms-text", "version": "1"}
+    assert identity["parsers"]["docling"]["id"] == "docling"
+    assert identity["parsers"]["docling"]["version"] == DOCLING_VERSION
+    assert len(identity["parsers"]["docling"]["options_hash"]) == 64
     assert identity["chunking"] == {
         "algorithm_version": 1,
         "max_tokens": 512,
@@ -144,6 +153,73 @@ def test_chunker_constants_are_part_of_the_fingerprint(
     baseline = compute_pipeline_fingerprint(_settings())
     monkeypatch.setattr(pipeline, chunker_constant, value)
     assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_text_parser_version_is_part_of_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(text_module, "PARSER_VERSION", "2")
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_docling_version_is_part_of_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(docling_module, "DOCLING_VERSION", "2.148.0")
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_tesseract_version_line_is_part_of_the_fingerprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(tesseract_module, "TESSERACT_VERSION_LINE", "tesseract 5.4.0")
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_traineddata_pin_is_part_of_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    pins = dict(tesseract_module.TRAINEDDATA_SHA256)
+    pins["spa"] = "0" * 64
+    monkeypatch.setattr(tesseract_module, "TRAINEDDATA_SHA256", pins)
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_docling_manifest_digest_is_part_of_the_fingerprint(tmp_path: Path) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    manifest = json.loads(Path("models/manifest.json").read_text(encoding="utf-8"))
+    manifest["docling"][0]["sha256"] = "e" * 64
+    path = tmp_path / "docling-manifest.json"
+    path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+    assert compute_pipeline_fingerprint(_settings(embedding_manifest_path=path)) != baseline
+
+
+def test_docling_version_constant_matches_the_pyproject_pin() -> None:
+    pyproject = Path("pyproject.toml").read_text(encoding="utf-8")
+    pins = re.findall(r'"docling==([^"]+)"', pyproject)
+    assert pins == [DOCLING_VERSION]
+
+
+def test_docling_constructor_refuses_a_different_installed_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = load_manifest(Path("models/manifest.json"))
+
+    def make() -> DoclingDocumentParser:
+        return DoclingDocumentParser(
+            manifest=manifest,
+            artifacts_dir=tmp_path,
+            max_pdf_pages=200,
+            max_extracted_chars=1_000_000,
+            max_docx_uncompressed_bytes=100 * 1024 * 1024,
+            max_docx_entries=1000,
+            max_compression_ratio=100,
+        )
+
+    monkeypatch.setattr(docling_module, "_docling_version", lambda: "9.9.9")
+    with pytest.raises(ModelArtifactError):
+        make()
+    monkeypatch.setattr(docling_module, "_docling_version", lambda: DOCLING_VERSION)
+    parser = make()
+    assert parser.parser_version == DOCLING_VERSION
 
 
 def test_unreadable_or_incomplete_manifest_fails_loudly(tmp_path: Path) -> None:

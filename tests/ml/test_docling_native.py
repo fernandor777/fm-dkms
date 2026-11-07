@@ -21,7 +21,12 @@ import pytest
 
 from dkms.adapters.parsing import ParseError, ParseErrorCode, build_artifact, load_artifact
 from dkms.adapters.parsing.artifact import serialize_artifact
-from dkms.adapters.parsing.docling import MIME_DOCX, MIME_PDF, DoclingDocumentParser
+from dkms.adapters.parsing.docling import (
+    DOCLING_VERSION,
+    MIME_DOCX,
+    MIME_PDF,
+    DoclingDocumentParser,
+)
 from dkms.config import Settings
 from dkms.domain.indexing import ParsedDocument
 from dkms.model_artifacts.manifest import (
@@ -55,7 +60,6 @@ IDS: dict[str, UUID] = {
     "generation_id": UUID("00000000-0000-4000-8000-0000000000a2"),
     "extraction_id": UUID("00000000-0000-4000-8000-0000000000a3"),
 }
-DOCLING_VERSION = "2.147.0"
 
 
 def _peak_rss_mib() -> float:
@@ -286,3 +290,10 @@ def test_missing_artifacts_fail_closed_without_any_download(
     with pytest.raises(ModelArtifactError):
         empty.parse(pdf_path, MIME_PDF, language_hint="en", timeout_seconds=300)
     assert not (tmp_path / "no-artifacts-here").exists()
+
+
+def test_installed_docling_matches_the_fingerprint_version() -> None:
+    """The fingerprint records DOCLING_VERSION; the installed package must be that release."""
+    import importlib.metadata
+
+    assert importlib.metadata.version("docling") == DOCLING_VERSION
