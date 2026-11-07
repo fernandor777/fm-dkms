@@ -47,6 +47,9 @@ FROM base AS api
 COPY src ./src
 COPY alembic.ini ./
 COPY migrations ./migrations
+# The pipeline fingerprint reads the pinned tokenizer digest from the manifest (MVP-019). Only the
+# manifest is copied; weights and caches stay out of the image.
+COPY models/manifest.json ./models/manifest.json
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 USER dkms
@@ -70,6 +73,7 @@ FROM base AS test
 COPY src ./src
 COPY alembic.ini ./
 COPY migrations ./migrations
+COPY models/manifest.json ./models/manifest.json
 COPY tests ./tests
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable --no-default-groups --group dev

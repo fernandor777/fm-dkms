@@ -990,3 +990,76 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
   parser's output, scanned Spanish PDF OCR through the child, bad inputs mapped to their codes, a
   1-second timeout on a real parse and a cancel on a real parse with no leftover `parse_child` or
   `tesseract`, and a 3 GiB cap giving `PARSE_RESOURCE_LIMIT`.
+
+## Chunking (MVP-019)
+
+Implemented in `adapters/indexing/chunker.py` (`TokenAwareChunker`, pure, depends only on
+`ports/tokenizer.py` `TokenizerPort`), `adapters/indexing/hf_tokenizer.py` (the BGE-M3
+`tokenizer.json` adapter) and the fingerprint in `application/pipeline.py`. Decisions: ADR 010.
+
+- **Interface.** `TokenAwareChunker(tokenizer, *, max_chunks=DEFAULT_MAX_CHUNKS)` (5000) satisfies
+  the `Chunker` port: `chunk(document, *, extraction_id, max_tokens=512, overlap_tokens=64)`.
+  `TokenizerPort`: `encode(text) -> TokenizedText` (content tokens only, `offsets` are half-open
+  Python character indices into `text`), `special_token_overhead` (2) and `identity`. Budget =
+  `max_tokens - special_token_overhead`. `ValueError` when `overlap_tokens < 0`, `max_tokens` does
+  not exceed the overhead, or `overlap_tokens >= budget`.
+- **Blocks.** Blocks are read in document order. Blocks whose text is whitespace-only are skipped.
+  Each block's `source_locator` must carry integer `char_start`/`char_end` with
+  `previous_end <= start < end <= len(canonical_text)` and `canonical_text[start:end] == text`,
+  otherwise `OFFSET_MISMATCH`.
+- **Packing.** A block whose real count (`content tokens + overhead`) is `<= max_tokens` joins the open
+  pack when the pack and the block have the same `section_path` and the real count of
+  `canonical_text[pack.start:block.end]` is still `<= max_tokens`. The separators between packed
+  blocks are inside the chunk. Section path is metadata only; it is never prepended to the content.
+- **Windows.** A block whose own count exceeds `max_tokens` closes the open pack and is split.
+  Window `k` starts at content token `first`, takes up to `budget` tokens and ends at `last`; the
+  next window starts at `last - overlap_tokens`. Offsets come from the block's token offsets, so no
+  token is split. A window whose re-tokenized real count exceeds `max_tokens` loses one token at a
+  time. A window that cannot make progress raises `NO_PROGRESS`; a single token that cannot fit raises
+  `TOKEN_LIMIT_EXCEEDED`.
+- **Output.** Ordinals are contiguous from 0. `id = uuid5(extraction_id, str(ordinal))` (decimal,
+  0-based). `content_hash` is SHA-256 hex of the UTF-8 content. `content == canonical_text[char_start:
+  char_end]`. `token_count` is the real embedding input size of the content, including the special
+  tokens, and is `<= max_tokens`.
+- **Pages and bboxes.** `page_start` is the minimum of the packed blocks' `page_start` values (null
+  values ignored) and `page_end` the maximum of their `page_end` values; both are null when no
+  packed block has pages (TXT, Markdown, DOCX). Windows of one block carry that block's page range.
+- **`source_locator` schema (JSON-safe, only these keys):**
+  - `block_ordinals` (always): list of ints, the 0-based indices into `ParsedDocument.blocks` of the
+    packed blocks, in order. These equal the artifact block ordinals.
+  - `bboxes` (only if at least one packed block has a `bbox`): list of
+    `{"block_ordinal": int, "page": int, "bbox": [l, t, r, b], "origin": str}` with one entry per
+    packed block that has a bbox, in block order. `page` and `origin` are present when the block
+    carries them.
+  - `ocr` (only if a packed block is OCR'd): `true`. It is never written as `false`.
+  - `window` (only for a token window of a split block): `{"index": n, "count": m}`, 1-based `n` of
+    `m` windows of that block.
+- **Errors.** `ChunkingError(code)` with `ChunkingErrorCode`: `NO_EXTRACTABLE_TEXT` (no
+  non-whitespace block text; compatible with the parser's terminal code), `TOO_MANY_CHUNKS` (more than
+  `max_chunks`; no truncation), `TOKEN_LIMIT_EXCEEDED`, `NO_PROGRESS`, `COVERAGE_VIOLATION` (a
+  non-whitespace character of `canonical_text` is inside no chunk, checked after packing) and
+  `OFFSET_MISMATCH`. Messages are fixed strings. Mapping to job failures belongs to MVP-021.
+- **Coverage and overlap.** Every non-whitespace character is inside at least one chunk. Consecutive
+  windows of one block share exactly `overlap_tokens` content tokens (by construction; a re-count
+  shrink can only reduce the window end).
+- **Tokenizer adapter.** `load_bge_m3_tokenizer(manifest, model_dir)` checks `tokenizer.json` with
+  `check_file` (presence, size, SHA-256; only this file is hashed) before importing `tokenizers`
+  (lazy, ml extra only). It then loads with `Tokenizer.from_file`, checks that the special-token
+  overhead is 2, and detects whether `Encoding.offsets` are character or UTF-8 byte offsets with a
+  probe containing multi-byte characters. Byte offsets are converted to character indices. The
+  adapter never downloads. `load_tokenizer_from_settings(settings)` is the production entry point.
+- **Pipeline fingerprint.** `pipeline_identity()["chunking"]` is
+  `{"algorithm_version": 1, "max_tokens": 512, "overlap_tokens": 64, "special_token_overhead": 2,
+  "tokenizer": {"file": "tokenizer.json", "sha256": <manifest digest>}}`. `max_chunks` stays under
+  `limits`. The digest comes from `load_manifest(settings.embedding_manifest_path)`; an unreadable
+  manifest or a missing entry raises `ManifestError` (fail loudly, no default).
+- **Images.** The `api` and `test` stages copy `models/manifest.json` to `/app/models/manifest.json`
+  (`.dockerignore`: `models/*` with `!models/manifest.json`), so the API service can compute the
+  fingerprint. Weights and caches are not copied.
+- **Testing.** Host (`tests/unit/test_chunker.py`, `tests/unit/test_hf_tokenizer_adapter.py`,
+  `tests/unit/test_pipeline_fingerprint.py`) use `tests/fixtures/tokenizers.py`, a deterministic
+  word tokenizer with exact offsets, and never import `tokenizers`. ML (`tests/ml/test_chunker_real_tokenizer.py`,
+  marker `ml`) uses the pinned `tokenizer.json` from `DKMS_MODELS_DIR` with the network disabled:
+  real token counts with specials, no chunk above 512, emoji, combining-mark, CJK and accent offsets,
+  a 10k-token Spanish text with 64-token overlap, MVP-017 golden chunks, a Docling native PDF with
+  pages, and the tokenizer SHA against the manifest.

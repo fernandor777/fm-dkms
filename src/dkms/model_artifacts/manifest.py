@@ -213,6 +213,14 @@ def dump_manifest(manifest: ModelManifest) -> str:
     return json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
 
 
+def find_manifest_file(manifest: ModelManifest, path: str) -> ManifestFile:
+    """The `files` entry with exactly this relative path. Raises ManifestError when absent."""
+    for entry in manifest.files:
+        if entry.path == path:
+            return entry
+    raise ManifestError(f"manifest lists no required file {path!r}")
+
+
 def sha256_file(path: Path) -> str:
     """Streaming SHA-256 of a file, lowercase hex."""
     digest = hashlib.sha256()

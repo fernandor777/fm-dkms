@@ -27,6 +27,7 @@ DOMAIN_AND_PORT_MODULES = [
     "dkms.ports.chunker",
     "dkms.ports.embeddings",
     "dkms.ports.repositories",
+    "dkms.ports.tokenizer",
 ]
 
 FORBIDDEN_ROOTS = (

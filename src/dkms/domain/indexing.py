@@ -9,6 +9,11 @@ from uuid import UUID
 from dkms.domain import JsonValue, ValidationError, is_sha256_hex
 
 PARSER_ARTIFACT_SCHEMA_VERSION: Final = 1
+# Chunker identity (plan 8.3, ADR 010). Bump CHUNKER_ALGORITHM_VERSION on any change to the
+# packing, windowing or locator rules; it is part of the pipeline fingerprint.
+CHUNKER_ALGORITHM_VERSION: Final = 1
+# Special tokens the embedding tokenizer adds around one sequence (BGE-M3: <s> ... </s>).
+CHUNK_SPECIAL_TOKEN_OVERHEAD: Final = 2
 _LANGUAGES: Final = frozenset({"en", "es", "und"})
 
 

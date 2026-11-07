@@ -13,15 +13,25 @@ from typing import Any, Final
 
 from dkms.config import Settings
 from dkms.domain.embedding_spec import preprocessing_hash
+from dkms.domain.indexing import CHUNK_SPECIAL_TOKEN_OVERHEAD, CHUNKER_ALGORITHM_VERSION
+from dkms.model_artifacts.manifest import find_manifest_file, load_manifest
 
 PIPELINE_SCHEMA_VERSION: Final = 1
 CHUNK_MAX_TOKENS: Final = 512
 CHUNK_OVERLAP_TOKENS: Final = 64
+CHUNK_TOKENIZER_FILE: Final = "tokenizer.json"
 EMBEDDING_DIMENSIONS: Final = 1024
 
 
 def pipeline_identity(settings: Settings) -> dict[str, Any]:
-    """The exact structure hashed by :func:`compute_pipeline_fingerprint` (for inspection)."""
+    """The exact structure hashed by :func:`compute_pipeline_fingerprint` (for inspection).
+
+    The tokenizer digest is read from the configured manifest. A manifest that cannot be read or
+    does not list ``tokenizer.json`` raises ``ManifestError``; there is no default digest.
+    """
+    tokenizer = find_manifest_file(
+        load_manifest(settings.embedding_manifest_path), CHUNK_TOKENIZER_FILE
+    )
     return {
         "schema": PIPELINE_SCHEMA_VERSION,
         "parser_backend": settings.parser_backend,
@@ -33,7 +43,13 @@ def pipeline_identity(settings: Settings) -> dict[str, Any]:
             "max_extracted_chars": settings.max_extracted_chars,
             "max_chunks": settings.max_chunks,
         },
-        "chunking": {"max_tokens": CHUNK_MAX_TOKENS, "overlap_tokens": CHUNK_OVERLAP_TOKENS},
+        "chunking": {
+            "algorithm_version": CHUNKER_ALGORITHM_VERSION,
+            "max_tokens": CHUNK_MAX_TOKENS,
+            "overlap_tokens": CHUNK_OVERLAP_TOKENS,
+            "special_token_overhead": CHUNK_SPECIAL_TOKEN_OVERHEAD,
+            "tokenizer": {"file": CHUNK_TOKENIZER_FILE, "sha256": tokenizer.sha256},
+        },
         "embedding": {
             "model_id": settings.embedding_model_id,
             "revision": settings.embedding_model_revision,

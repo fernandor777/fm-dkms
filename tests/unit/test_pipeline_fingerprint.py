@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from dkms.application.pipeline import (
@@ -13,6 +16,7 @@ from dkms.application.pipeline import (
 )
 from dkms.cli.models import preprocessing_hash
 from dkms.config import Settings
+from dkms.model_artifacts.manifest import ManifestError
 
 
 def _settings(**overrides: object) -> Settings:
@@ -30,7 +34,16 @@ def test_fingerprint_is_64_lowercase_hex_and_deterministic() -> None:
 def test_identity_has_the_planned_shape_and_pins() -> None:
     identity = pipeline_identity(_settings())
     assert identity["schema"] == 1
-    assert identity["chunking"] == {"max_tokens": 512, "overlap_tokens": 64}
+    assert identity["chunking"] == {
+        "algorithm_version": 1,
+        "max_tokens": 512,
+        "overlap_tokens": 64,
+        "special_token_overhead": 2,
+        "tokenizer": {
+            "file": "tokenizer.json",
+            "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08",
+        },
+    }
     assert identity["embedding"]["model_id"] == "BAAI/bge-m3"
     assert identity["embedding"]["dimensions"] == 1024
     assert identity["embedding"]["preprocessing_hash"] == preprocessing_hash()
@@ -96,3 +109,49 @@ def test_preprocessing_hash_pinned_and_shared_with_cli() -> None:
 
     assert cli_models.preprocessing_hash is embedding_spec.preprocessing_hash
     assert cli_models.PREPROCESSING_SPEC is embedding_spec.PREPROCESSING_SPEC
+
+
+def _manifest_with_tokenizer_sha(tmp_path: Path, sha: str) -> Path:
+    manifest = json.loads(Path("models/manifest.json").read_text(encoding="utf-8"))
+    for entry in manifest["files"]:
+        if entry["path"] == "tokenizer.json":
+            entry["sha256"] = sha
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+    return path
+
+
+def test_tokenizer_digest_comes_from_the_manifest(tmp_path: Path) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    other = _manifest_with_tokenizer_sha(tmp_path, "d" * 64)
+    assert compute_pipeline_fingerprint(_settings(embedding_manifest_path=other)) != baseline
+
+
+@pytest.mark.parametrize(
+    "chunker_constant, value",
+    [
+        ("CHUNK_MAX_TOKENS", 480),
+        ("CHUNK_OVERLAP_TOKENS", 32),
+        ("CHUNK_SPECIAL_TOKEN_OVERHEAD", 1),
+        ("CHUNKER_ALGORITHM_VERSION", 2),
+    ],
+)
+def test_chunker_constants_are_part_of_the_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, chunker_constant: str, value: int
+) -> None:
+    import dkms.application.pipeline as pipeline
+
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(pipeline, chunker_constant, value)
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_unreadable_or_incomplete_manifest_fails_loudly(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError):
+        compute_pipeline_fingerprint(_settings(embedding_manifest_path=tmp_path / "missing.json"))
+    manifest = json.loads(Path("models/manifest.json").read_text(encoding="utf-8"))
+    manifest["files"] = [e for e in manifest["files"] if e["path"] != "tokenizer.json"]
+    path = tmp_path / "no-tokenizer.json"
+    path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+    with pytest.raises(ManifestError):
+        compute_pipeline_fingerprint(_settings(embedding_manifest_path=path))
