@@ -295,3 +295,15 @@ Validation: driver re-ran make check (0), make test-unit (1379 passed), make tes
 Acceptance: rollback before commit exposes nothing; repeated publish returns the committed result with one audit row; v2-before-v1 never regresses; pending/failed v2 leaves v1 searchable; reindex of the searchable version swaps its generation without moving the pointer; historical reindex never promotes; wrong worker, expired lease, stale claim, wrong count/profile/fingerprint/hash and another document's generation all denied with unchanged state; two concurrent publications serialize with no deadlock.
 Not run / blockers: INTEGRITY denial is unit-tested only (no integration scenario produces a deferred trigger violation); a real deadlock/serialization error would surface as OperationalError and retry via the queue; no ML run with the real model through publication.
 Next: MVP-023
+
+Issue: MVP-023a Processing status and active evidence reads
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md)
+Commit: feat(MVP-023a) (see git log)
+Dependencies: MVP-014, MVP-022
+Files: src/dkms/api/v1/processing.py, adapters/db/repositories/processing.py, application/read_service.py (processing/extraction/chunks), api/schemas/{processing,common}.py, tests (12 integration, 20 unit wiring, 2 snapshots), tests/integration/helpers_indexing.py, docs/api.md, docs/contracts.md
+Contracts changed: additive DTOs ExtractionView/ExtractionBlockView/ChunkView; generation-bound ordinal cursors (stale generation -> 422); denied processing/extraction/chunks reads audited as ACCESS_DENIED; last_error_detail always null.
+Validation: driver re-ran make check (0), make test-unit (1401 passed), make test-integration (545 passed, exit 0).
+Acceptance: evidence only from the version's active READY generation/extraction; staging/FAILED rows and ids never in responses; Bob 404 identical to absent; same-tenant admin ok; TENANT-visible readable; SUPERSEDED version evidence readable; 409 INDEX_NOT_READY; no object keys in bodies; pagination stable.
+Not run / blockers: 503/500 storage mapping only unit-tested; no 64 MiB artifact cap test; extraction reloads the whole artifact per page; v1/processing.py imports private helpers from reads.py (same open item as collections).
+Next: MVP-023b (reindex)

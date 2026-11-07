@@ -29,9 +29,13 @@ __all__ = [
     "ProblemDetails",
     "StrictModel",
     "UtcDateTime",
+    "decode_block_cursor",
+    "decode_chunk_cursor",
     "decode_created_cursor",
     "decode_version_cursor",
     "domain_validation",
+    "encode_block_cursor",
+    "encode_chunk_cursor",
     "encode_created_cursor",
     "encode_version_cursor",
 ]
@@ -173,3 +177,54 @@ def decode_version_cursor(token: str) -> tuple[int, UUID]:
     if encode_version_cursor(number, row_id) != token:
         raise _invalid_cursor()
     return number, row_id
+
+
+# --- generation-bound ordinal cursors (MVP-023a) ---------------------------------------
+#
+# Evidence lists (extraction blocks, chunks) are keyset-paged by ``ordinal`` ASC. The token also
+# binds the active generation it was issued for, so a page can never mix two generations. A
+# token from the other evidence kind (different tag) is rejected.
+
+_TAG_BLOCK: Final = "b"
+_TAG_CHUNK: Final = "h"
+MAX_CURSOR_ORDINAL: Final = 2_147_483_647
+
+
+def _encode_ordinal(tag: str, generation_id: UUID, ordinal: int) -> str:
+    if not 0 <= ordinal <= MAX_CURSOR_ORDINAL:
+        raise ValidationError("ordinal is out of range", field="cursor")
+    return _encode([tag, str(generation_id), ordinal])
+
+
+def _decode_ordinal(token: str, tag: str) -> tuple[UUID, int]:
+    payload = _decode_payload(token, tag)
+    raw_id, ordinal = payload[1], payload[2]
+    if isinstance(ordinal, bool) or not isinstance(ordinal, int) or not isinstance(raw_id, str):
+        raise _invalid_cursor()
+    try:
+        generation_id = UUID(raw_id)
+    except ValueError as exc:
+        raise _invalid_cursor() from exc
+    if not 0 <= ordinal <= MAX_CURSOR_ORDINAL:
+        raise _invalid_cursor()
+    if _encode_ordinal(tag, generation_id, ordinal) != token:
+        raise _invalid_cursor()
+    return generation_id, ordinal
+
+
+def encode_block_cursor(generation_id: UUID, ordinal: int) -> str:
+    """Cursor after block ``ordinal`` of the given active generation."""
+    return _encode_ordinal(_TAG_BLOCK, generation_id, ordinal)
+
+
+def decode_block_cursor(token: str) -> tuple[UUID, int]:
+    return _decode_ordinal(token, _TAG_BLOCK)
+
+
+def encode_chunk_cursor(generation_id: UUID, ordinal: int) -> str:
+    """Cursor after chunk ``ordinal`` of the given active generation."""
+    return _encode_ordinal(_TAG_CHUNK, generation_id, ordinal)
+
+
+def decode_chunk_cursor(token: str) -> tuple[UUID, int]:
+    return _decode_ordinal(token, _TAG_CHUNK)

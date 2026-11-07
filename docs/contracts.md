@@ -1317,3 +1317,38 @@ is unchanged. Migrations are unchanged.
   `OperationalError`, not as a denial; none was observed in the concurrency tests (3 rounds of two
   publishers behind a barrier).
 
+## Processing and evidence reads (MVP-023a)
+
+Three read-only routes (`src/dkms/api/v1/processing.py`, `ReadService.processing|extraction|chunks`,
+`adapters/db/repositories/processing.py`). Reindex is MVP-023b and is not part of this contract.
+
+- **Authorization.** Document read predicate (same tenant AND (owner OR TENANT OR admin)). Missing,
+  other-tenant, unreadable and foreign-version requests all return the identical
+  `404 DOCUMENT_NOT_FOUND` and write one `ACCESS_DENIED` audit row (`metadata.action` is `processing`,
+  `extraction` or `chunks`, requested IDs only).
+- **Evidence source.** Only `document_versions.active_index_generation_id` joined to a `READY`
+  generation and a `READY` extraction of that generation. No other generation is reachable, so
+  BUILDING and FAILED rows never match. No version without an active generation is served:
+  `409 INDEX_NOT_READY`. Historical SUPERSEDED versions with an active generation are served.
+- **Processing DTO.** `ProcessingView` is unchanged. `JobView.last_error_detail` is always `null`: the
+  queue never writes a detail string, and the service never copies it. `last_error_code` is the typed
+  code. Jobs are the document's 20 newest (no cursor). Job rows are read only after authorization.
+- **Extraction DTO.** `ExtractionView` (new) carries no key, bucket, parser internals or artifact
+  `identity`. The artifact is read from the object store with `ObjectStore.open_stream`, outside any
+  transaction, and parsed with `load_artifact`. Its `version_id`, `generation_id` and `extraction_id`
+  must equal the rows, or the response is `500 INTERNAL_ERROR`. Object failures are `503
+  STORAGE_UNAVAILABLE` (unavailable) or `500 INTERNAL_ERROR` (anything else), with no key in the
+  message or log. Blocks are paged by ordinal with `limit` 1..200 (default 50).
+- **Chunk DTO.** `ChunkView` (new) carries `generation_id` on each item, so the list stays `Page[T]`.
+  The SQL joins `document_versions.active_index_generation_id = chunks.index_generation_id` and a READY
+  generation, all with tenant, document and version equality. Keyset on `ordinal` ASC, `limit` 1..100
+  (default 20).
+- **Cursors.** Opaque base64url JSON triples `[tag, generation_id, ordinal]`: tag `b` for blocks, `h`
+  for chunks, validated by the strict codec in `dkms.api.schemas.common`. The generation must equal the
+  current active generation, else `422 VALIDATION_ERROR` (`cursor is invalid`). A cursor of another
+  kind is `422`.
+- **Errors.** `404 DOCUMENT_NOT_FOUND`, `409 INDEX_NOT_READY`, `422 VALIDATION_ERROR`,
+  `503 STORAGE_UNAVAILABLE`, `500 INTERNAL_ERROR`. Bodies are sanitized.
+- **Known limit.** The whole artifact is loaded for each extraction page request (bounded by the
+  MVP-018/019 limits, 1,000,000 extracted characters). No caching is in place.
+

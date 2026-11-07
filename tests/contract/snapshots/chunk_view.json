@@ -1,0 +1,108 @@
+{
+  "additionalProperties": false,
+  "description": "One chunk of the active READY generation. Embeddings are never returned.",
+  "properties": {
+    "char_end": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Char End"
+    },
+    "char_start": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Char Start"
+    },
+    "content": {
+      "title": "Content",
+      "type": "string"
+    },
+    "content_hash": {
+      "maxLength": 64,
+      "minLength": 64,
+      "title": "Content Hash",
+      "type": "string"
+    },
+    "generation_id": {
+      "format": "uuid",
+      "title": "Generation Id",
+      "type": "string"
+    },
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "ordinal": {
+      "minimum": 0,
+      "title": "Ordinal",
+      "type": "integer"
+    },
+    "page_end": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Page End"
+    },
+    "page_start": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Page Start"
+    },
+    "section_path": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Section Path",
+      "type": "array"
+    },
+    "source_locator": {
+      "additionalProperties": true,
+      "title": "Source Locator",
+      "type": "object"
+    },
+    "token_count": {
+      "minimum": 1,
+      "title": "Token Count",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "generation_id",
+    "ordinal",
+    "content",
+    "content_hash",
+    "page_start",
+    "page_end",
+    "section_path",
+    "char_start",
+    "char_end",
+    "token_count",
+    "source_locator"
+  ],
+  "title": "ChunkView",
+  "type": "object"
+}

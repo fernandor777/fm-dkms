@@ -185,3 +185,44 @@ Patch precedence: collection 404, then `If-Match` (412), then ARCHIVED (409), th
 
 Archived collections refuse new uploads with `collection_ids` (409) and filtering with
 `GET /v1/documents?collection_id=` (409). Their membership rows are kept.
+
+## GET /v1/documents/{document_id}/processing (MVP-023a)
+
+Processing status. Response: `ProcessingView`:
+
+- `current_version_id` (upload pointer) and `search_version_id` (searchable pointer), both nullable.
+- `versions`: a cursor page of `{version_id, version_number, index_status, active_index_generation_id}`,
+  newest version first. Same `limit` (1..100, default 20) and cursor rules as the version history.
+- `jobs`: the document's 20 newest jobs, newest first, with `id`, `document_version_id`, `kind`
+  (`INDEX_VERSION` or `REINDEX_VERSION`), `status`, `step`, `attempts`, `max_attempts`,
+  `last_error_code`, `last_error_detail` (always `null`), `next_attempt_at` and `updated_at`.
+
+A reindex in flight shows its `LEASED` job next to the `READY` version and its active generation.
+A version's `active_index_generation_id` is set only while its generation is READY. Staging and failed
+generation IDs never appear. Authorization: the document read predicate. Missing, other-tenant or
+unreadable documents return `404 DOCUMENT_NOT_FOUND`, and the denial is audited (`ACCESS_DENIED`).
+
+## GET /v1/documents/{document_id}/versions/{version_id}/extraction (MVP-023a)
+
+The active READY generation's extraction of one version. Response: `ExtractionView` with
+`version_id`, `generation_id`, `extraction_id`, `parser_id`, `parser_version`, `page_count`,
+`language_detected`, `created_at` and `blocks`, a cursor page of
+`{ordinal, text, section_path, page_start, page_end, source_locator}` in artifact order.
+
+- `limit` is 1..200 (default 50). The cursor is bound to the generation it was issued for. A cursor
+  from another generation or from another list is `422 VALIDATION_ERROR`.
+- Historical (SUPERSEDED) versions with an active generation are readable.
+- `409 INDEX_NOT_READY`: the version has no READY active generation.
+- `404 DOCUMENT_NOT_FOUND`: the version is missing, belongs to another document, or is not readable
+  (audited as `ACCESS_DENIED`).
+- `503 STORAGE_UNAVAILABLE` or `500 INTERNAL_ERROR` when the stored evidence cannot be read. Bodies
+  carry no key, bucket or path.
+
+## GET /v1/documents/{document_id}/versions/{version_id}/chunks (MVP-023a)
+
+Cursor page of the active READY generation's chunks, ordered by `ordinal` ascending. `limit` is 1..100
+(default 20). Items: `id`, `generation_id`, `ordinal`, `content`, `content_hash`, `page_start`,
+`page_end`, `section_path`, `char_start`, `char_end`, `token_count` and `source_locator`. Embeddings
+are never returned. The cursor is bound to the generation (see extraction). Errors as for extraction
+(`409 INDEX_NOT_READY`, `404 DOCUMENT_NOT_FOUND`, `422 VALIDATION_ERROR`).
+

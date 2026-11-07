@@ -35,14 +35,17 @@ from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import BinaryIO, Final
+from typing import Any, BinaryIO, Final
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
+from dkms.adapters.db.models import ChunkRow, ProcessingJobRow
 from dkms.adapters.db.repositories import AuditRepository
+from dkms.adapters.db.repositories.processing import ActiveEvidence, ProcessingRepository
 from dkms.adapters.db.repositories.reads import DocumentPageRow, ReadRepository, VersionPageRow
+from dkms.adapters.parsing.artifact import ArtifactError, CanonicalArtifact, load_artifact
 from dkms.config import Settings
 from dkms.domain.collections import CollectionStatus
 from dkms.domain.documents import (
@@ -55,7 +58,7 @@ from dkms.domain.documents import (
 )
 from dkms.domain.identity import IdentityContext
 from dkms.domain.indexing import VersionIndexStatus
-from dkms.domain.jobs import JobStatus
+from dkms.domain.jobs import JobKind, JobStatus
 from dkms.ports.object_store import (
     ObjectStore,
     StorageError,
@@ -67,11 +70,16 @@ __all__ = [
     "ACCESS_DENIED_ACTION",
     "DOWNLOAD_FAILED_ACTION",
     "VERSION_DOWNLOADED_ACTION",
+    "ChunkRecord",
     "DocumentFilters",
     "DocumentRecord",
     "DownloadTarget",
+    "ExtractionBlockRecord",
+    "ExtractionRecord",
+    "JobRecord",
     "OriginalMismatchError",
     "PageResult",
+    "ProcessingRecord",
     "ReadError",
     "ReadService",
     "VersionRecord",
@@ -94,6 +102,15 @@ REASON_STREAM_ERROR: Final = "stream_error"
 
 _COLLECTION_NOT_FOUND_DETAIL: Final = "One or more collections were not found."
 _COLLECTION_ARCHIVED_DETAIL: Final = "A requested collection is archived."
+_DOCUMENT_NOT_FOUND_DETAIL: Final = "Document not found."
+_INDEX_NOT_READY_DETAIL: Final = "The version has no ready index."
+_CURSOR_INVALID_DETAIL: Final = "cursor is invalid"
+_EVIDENCE_STORAGE_DETAIL: Final = "Index storage is temporarily unavailable. Retry later."
+_EVIDENCE_INTERNAL_DETAIL: Final = "The index evidence could not be read."
+JOB_LIST_LIMIT: Final = 20
+ARTIFACT_READ_CHUNK_BYTES: Final = 64 * 1024
+# Canonical artifacts are bounded by the 1,000,000-character extraction cap; this is a safety net.
+MAX_ARTIFACT_BYTES: Final = 64 * 1024 * 1024
 
 
 class ReadError(Exception):
@@ -162,6 +179,70 @@ class DownloadTarget:
 class PageResult[T]:
     items: tuple[T, ...]
     has_more: bool
+
+
+@dataclass(frozen=True)
+class JobRecord:
+    """Processing job fields. ``last_error_detail`` is deliberately absent (never exposed)."""
+
+    id: UUID
+    document_version_id: UUID
+    kind: JobKind
+    status: JobStatus
+    step: str | None
+    attempts: int
+    max_attempts: int
+    last_error_code: str | None
+    next_attempt_at: datetime | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class ProcessingRecord:
+    document_id: UUID
+    current_version_id: UUID | None
+    search_version_id: UUID | None
+    versions: PageResult[VersionRecord]
+    jobs: tuple[JobRecord, ...]
+
+
+@dataclass(frozen=True)
+class ExtractionBlockRecord:
+    ordinal: int
+    text: str
+    section_path: list[str]
+    page_start: int | None
+    page_end: int | None
+    source_locator: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ExtractionRecord:
+    version_id: UUID
+    generation_id: UUID
+    extraction_id: UUID
+    parser_id: str
+    parser_version: str
+    page_count: int | None
+    language_detected: str
+    created_at: datetime
+    blocks: PageResult[ExtractionBlockRecord]
+
+
+@dataclass(frozen=True)
+class ChunkRecord:
+    id: UUID
+    generation_id: UUID
+    ordinal: int
+    content: str
+    content_hash: str
+    page_start: int | None
+    page_end: int | None
+    section_path: list[str]
+    char_start: int | None
+    char_end: int | None
+    token_count: int
+    source_locator: dict[str, Any]
 
 
 class ReadService:
@@ -320,6 +401,203 @@ class ReadService:
         items = tuple(_version_record(row) for row in rows[:limit])
         return PageResult(items=items, has_more=has_more)
 
+    # ----------------------------------------------------- processing and evidence
+
+    def processing(
+        self,
+        identity: IdentityContext,
+        document_id: UUID,
+        *,
+        after: tuple[int, UUID] | None,
+        limit: int,
+    ) -> ProcessingRecord | None:
+        """Pointers, version page and the newest jobs. None when missing or not readable.
+
+        One READ ONLY transaction. Job rows are fetched only after the document is authorized.
+        """
+        with self._read_transaction() as session:
+            repo = ReadRepository(session)
+            row = repo.document_detail(identity, document_id)
+            if row is None:
+                readable = False
+                record = None
+            else:
+                readable = True
+                version_rows = repo.version_page(
+                    identity, document_id, after=after, limit=limit + 1
+                )
+                jobs = ProcessingRepository(session).recent_jobs(
+                    tenant_id=identity.tenant_id, document_id=document_id, limit=JOB_LIST_LIMIT
+                )
+                has_more = len(version_rows) > limit
+                record = ProcessingRecord(
+                    document_id=document_id,
+                    current_version_id=row.document.current_version_id,
+                    search_version_id=row.document.search_version_id,
+                    versions=PageResult(
+                        items=tuple(_version_record(v) for v in version_rows[:limit]),
+                        has_more=has_more,
+                    ),
+                    jobs=tuple(_job_record(job) for job in jobs),
+                )
+        if not readable:
+            self._record_denied(identity, document_id, None, action="processing")
+        return record
+
+    def extraction(
+        self,
+        identity: IdentityContext,
+        document_id: UUID,
+        version_id: UUID,
+        *,
+        after: tuple[UUID, int] | None,
+        limit: int,
+    ) -> ExtractionRecord:
+        """Active READY extraction of a version with one page of blocks.
+
+        ``DOCUMENT_NOT_FOUND`` (a ``ReadError``, denial audited) when the version is missing,
+        belongs to another document, or is not readable. ``INDEX_NOT_READY`` when the version has
+        no READY active generation. The artifact is read from the object store OUTSIDE any
+        transaction. The object key never leaves this method.
+        """
+        evidence = self._active_evidence(identity, document_id, version_id, action="extraction")
+        self._check_cursor_generation(after, evidence.generation_id)
+        artifact = self._load_artifact(evidence)
+        start = 0 if after is None else after[1] + 1
+        selected = artifact.document.blocks[start : start + limit + 1]
+        blocks = tuple(
+            ExtractionBlockRecord(
+                ordinal=start + index,
+                text=block.text,
+                section_path=list(block.section_path),
+                page_start=block.page_start,
+                page_end=block.page_end,
+                source_locator=dict(block.source_locator),
+            )
+            for index, block in enumerate(selected[:limit])
+        )
+        return ExtractionRecord(
+            version_id=evidence.version_id,
+            generation_id=evidence.generation_id,
+            extraction_id=evidence.extraction_id,
+            parser_id=evidence.parser_id,
+            parser_version=evidence.parser_version,
+            page_count=evidence.page_count,
+            language_detected=evidence.language_detected,
+            created_at=evidence.created_at,
+            blocks=PageResult(items=blocks, has_more=len(selected) > limit),
+        )
+
+    def chunks(
+        self,
+        identity: IdentityContext,
+        document_id: UUID,
+        version_id: UUID,
+        *,
+        after: tuple[UUID, int] | None,
+        limit: int,
+    ) -> PageResult[ChunkRecord] | None:
+        """One ordinal-ordered page of the active READY generation's chunks (no embeddings).
+
+        None when not readable (denial audited). ``INDEX_NOT_READY`` without a READY active
+        generation. The generation and the page are read in the same READ ONLY transaction.
+        """
+        with self._read_transaction() as session:
+            repo = ReadRepository(session)
+            readable = repo.readable_version(identity, document_id, version_id) is not None
+            evidence = None
+            rows: list[Any] = []
+            if readable:
+                evidence = ProcessingRepository(session).active_evidence(
+                    tenant_id=identity.tenant_id, document_id=document_id, version_id=version_id
+                )
+                if evidence is not None:
+                    self._check_cursor_generation(after, evidence.generation_id)
+                    rows = ProcessingRepository(session).chunk_page(
+                        tenant_id=identity.tenant_id,
+                        document_id=document_id,
+                        version_id=version_id,
+                        after=None if after is None else after[1],
+                        limit=limit + 1,
+                    )
+        if not readable:
+            self._record_denied(identity, document_id, version_id, action="chunks")
+            return None
+        if evidence is None:
+            raise ReadError("INDEX_NOT_READY", 409, _INDEX_NOT_READY_DETAIL)
+        has_more = len(rows) > limit
+        items = tuple(_chunk_record(row) for row in rows[:limit])
+        return PageResult(items=items, has_more=has_more)
+
+    def _active_evidence(
+        self,
+        identity: IdentityContext,
+        document_id: UUID,
+        version_id: UUID,
+        *,
+        action: str,
+    ) -> ActiveEvidence:
+        """Authorize, then return the READY extraction of the active READY generation.
+
+        Raises the uniform denial (via ``ReadError``) for missing or unreadable versions and 409
+        ``INDEX_NOT_READY`` when there is no READY evidence.
+        """
+        with self._read_transaction() as session:
+            readable = (
+                ReadRepository(session).readable_version(identity, document_id, version_id)
+                is not None
+            )
+            evidence = None
+            if readable:
+                evidence = ProcessingRepository(session).active_evidence(
+                    tenant_id=identity.tenant_id, document_id=document_id, version_id=version_id
+                )
+        if not readable:
+            self._record_denied(identity, document_id, version_id, action=action)
+            raise ReadError("DOCUMENT_NOT_FOUND", 404, _DOCUMENT_NOT_FOUND_DETAIL)
+        if evidence is None:
+            raise ReadError("INDEX_NOT_READY", 409, _INDEX_NOT_READY_DETAIL)
+        return evidence
+
+    @staticmethod
+    def _check_cursor_generation(after: tuple[UUID, int] | None, generation_id: UUID) -> None:
+        """A cursor is bound to the generation it was issued for; a stale one is invalid."""
+        if after is not None and after[0] != generation_id:
+            raise ReadError("VALIDATION_ERROR", 422, _CURSOR_INVALID_DETAIL)
+
+    def _load_artifact(self, evidence: ActiveEvidence) -> CanonicalArtifact:
+        """Read and validate the canonical artifact. Keys and parser text never reach a message."""
+        try:
+            with self._store.open_stream(evidence.structured_json_object_key) as stream:
+                data = _read_bounded(stream)
+        except _ArtifactTooLargeError:
+            logger.error(
+                "evidence artifact exceeds the read limit version_id=%s", evidence.version_id
+            )
+            raise ReadError("INTERNAL_ERROR", 500, _EVIDENCE_INTERNAL_DETAIL) from None
+        except Exception as exc:
+            reason = self.classify_storage_error(exc)
+            logger.error(
+                "evidence read failed version_id=%s reason=%s",
+                evidence.version_id,
+                reason,
+            )
+            if reason == REASON_STORAGE_UNAVAILABLE:
+                raise ReadError("STORAGE_UNAVAILABLE", 503, _EVIDENCE_STORAGE_DETAIL) from None
+            raise ReadError("INTERNAL_ERROR", 500, _EVIDENCE_INTERNAL_DETAIL) from None
+        try:
+            artifact = load_artifact(data)
+        except ArtifactError as exc:
+            logger.error(
+                "evidence artifact rejected version_id=%s code=%s", evidence.version_id, exc.code
+            )
+            raise ReadError("INTERNAL_ERROR", 500, _EVIDENCE_INTERNAL_DETAIL) from None
+        identity_pair = (artifact.version_id, artifact.generation_id, artifact.extraction_id)
+        if identity_pair != (evidence.version_id, evidence.generation_id, evidence.extraction_id):
+            logger.error("evidence artifact identity mismatch version_id=%s", evidence.version_id)
+            raise ReadError("INTERNAL_ERROR", 500, _EVIDENCE_INTERNAL_DETAIL)
+        return artifact
+
     # --------------------------------------------------------------- downloads
 
     def resolve_download(
@@ -347,9 +625,14 @@ class ReadService:
         return target
 
     def _record_denied(
-        self, identity: IdentityContext, document_id: UUID, version_id: UUID
+        self,
+        identity: IdentityContext,
+        document_id: UUID,
+        version_id: UUID | None,
+        *,
+        action: str = "download",
     ) -> None:
-        """Audit a denied download. An audit failure is logged and never changes the 404."""
+        """Audit a denied read (requested IDs only). An audit failure never changes the 404."""
         try:
             with self._write_transaction() as session:
                 self._audit(
@@ -359,7 +642,7 @@ class ReadService:
                     outcome=OUTCOME_DENIED,
                     document_id=document_id,
                     version_id=version_id,
-                    metadata={"action": "download"},
+                    metadata={"action": action},
                 )
         except Exception as exc:
             logger.error(
@@ -457,4 +740,54 @@ def _version_record(row: VersionPageRow) -> VersionRecord:
         created_at=v.created_at,
         is_current=row.is_current,
         is_search=row.is_search,
+    )
+
+
+class _ArtifactTooLargeError(Exception):
+    """The stored artifact is larger than ``MAX_ARTIFACT_BYTES``. Never a message to a client."""
+
+
+def _read_bounded(stream: BinaryIO) -> bytes:
+    """Read the whole artifact in bounded pieces (the stream refuses unbounded reads)."""
+    parts: list[bytes] = []
+    total = 0
+    while True:
+        piece = stream.read(ARTIFACT_READ_CHUNK_BYTES)
+        if not piece:
+            return b"".join(parts)
+        total += len(piece)
+        if total > MAX_ARTIFACT_BYTES:
+            raise _ArtifactTooLargeError
+        parts.append(piece)
+
+
+def _job_record(row: ProcessingJobRow) -> JobRecord:
+    return JobRecord(
+        id=row.id,
+        document_version_id=row.document_version_id,
+        kind=JobKind(row.kind),
+        status=JobStatus(row.status),
+        step=row.step,
+        attempts=row.attempts,
+        max_attempts=row.max_attempts,
+        last_error_code=row.last_error_code,
+        next_attempt_at=row.next_attempt_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _chunk_record(row: ChunkRow) -> ChunkRecord:
+    return ChunkRecord(
+        id=row.id,
+        generation_id=row.index_generation_id,
+        ordinal=row.ordinal,
+        content=row.content,
+        content_hash=row.content_hash,
+        page_start=row.page_start,
+        page_end=row.page_end,
+        section_path=list(row.section_path),
+        char_start=row.char_start,
+        char_end=row.char_end,
+        token_count=row.token_count,
+        source_locator=dict(row.source_locator),
     )

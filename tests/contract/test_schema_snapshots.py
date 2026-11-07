@@ -20,7 +20,7 @@ from dkms.api.errors import ProblemDetails
 from dkms.api.schemas.collections import CollectionCreate, CollectionPatch, CollectionView
 from dkms.api.schemas.common import Page
 from dkms.api.schemas.documents import CreateDocumentMetadata, DocumentView, UploadAccepted
-from dkms.api.schemas.processing import ProcessingView
+from dkms.api.schemas.processing import ChunkView, ExtractionView, ProcessingView
 from dkms.api.schemas.search import SearchRequest, SearchResponse
 
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots"
@@ -36,6 +36,8 @@ SNAPSHOT_MODELS: dict[str, type[BaseModel]] = {
     "search_request": SearchRequest,
     "search_response": SearchResponse,
     "processing_view": ProcessingView,
+    "extraction_view": ExtractionView,
+    "chunk_view": ChunkView,
     "problem_details": ProblemDetails,
 }
 

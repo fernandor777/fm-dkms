@@ -1,0 +1,163 @@
+{
+  "$defs": {
+    "ExtractionBlockView": {
+      "additionalProperties": false,
+      "description": "One canonical block of the active READY extraction, in artifact order.",
+      "properties": {
+        "ordinal": {
+          "minimum": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "page_end": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Page End"
+        },
+        "page_start": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Page Start"
+        },
+        "section_path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Section Path",
+          "type": "array"
+        },
+        "source_locator": {
+          "additionalProperties": true,
+          "title": "Source Locator",
+          "type": "object"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ordinal",
+        "text",
+        "section_path",
+        "page_start",
+        "page_end",
+        "source_locator"
+      ],
+      "title": "ExtractionBlockView",
+      "type": "object"
+    },
+    "Language": {
+      "enum": [
+        "en",
+        "es",
+        "und"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "Page_ExtractionBlockView_": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ExtractionBlockView"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Cursor"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "Page[ExtractionBlockView]",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET .../versions/{vid}/extraction``: the active generation's extraction, blocks paged.\n\nStorage keys, bucket names and artifact identity fields are never exposed.",
+  "properties": {
+    "blocks": {
+      "$ref": "#/$defs/Page_ExtractionBlockView_"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "extraction_id": {
+      "format": "uuid",
+      "title": "Extraction Id",
+      "type": "string"
+    },
+    "generation_id": {
+      "format": "uuid",
+      "title": "Generation Id",
+      "type": "string"
+    },
+    "language_detected": {
+      "$ref": "#/$defs/Language"
+    },
+    "page_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Page Count"
+    },
+    "parser_id": {
+      "title": "Parser Id",
+      "type": "string"
+    },
+    "parser_version": {
+      "title": "Parser Version",
+      "type": "string"
+    },
+    "version_id": {
+      "format": "uuid",
+      "title": "Version Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version_id",
+    "generation_id",
+    "extraction_id",
+    "parser_id",
+    "parser_version",
+    "page_count",
+    "language_detected",
+    "created_at",
+    "blocks"
+  ],
+  "title": "ExtractionView",
+  "type": "object"
+}
