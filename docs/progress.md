@@ -307,3 +307,15 @@ Validation: driver re-ran make check (0), make test-unit (1401 passed), make tes
 Acceptance: evidence only from the version's active READY generation/extraction; staging/FAILED rows and ids never in responses; Bob 404 identical to absent; same-tenant admin ok; TENANT-visible readable; SUPERSEDED version evidence readable; 409 INDEX_NOT_READY; no object keys in bodies; pagination stable.
 Not run / blockers: 503/500 storage mapping only unit-tested; no 64 MiB artifact cap test; extraction reloads the whole artifact per page; v1/processing.py imports private helpers from reads.py (same open item as collections).
 Next: MVP-023b (reindex)
+
+Issue: MVP-023b Reindex endpoint (MVP-023 complete: a, b)
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md)
+Commit: feat(MVP-023b) (see git log)
+Dependencies: MVP-023a, MVP-022
+Files: src/dkms/application/reindex_service.py, api/v1/reindex.py, repositories/jobs.py (insert_pending_reindex_job, is_active_job_conflict), repositories/documents.py, api/services.py, api/schemas/processing.py (ReindexAccepted), docs/api.md, docs/contracts.md, tests (21 integration, 10 unit, 1 snapshot)
+Contracts changed: additive POST .../reindex; 202 ReindexAccepted; uniform 404 for read-only/other-tenant/archived/wrong pairing; 409 REINDEX_ALREADY_RUNNING from the partial unique index; REINDEX_REQUESTED audit action; denials are not audited (write-path convention).
+Validation: driver re-ran make check (0), make test-unit (1412 passed), make test-integration (566 passed, exit 0).
+Acceptance: reindex of a READY version creates one PENDING job with no new version and no pointer/status change; barrier race gives one 202 and one 409; failed reindex leaves the version READY and searchable; historical reindex does not promote; Bob/read-only/other-tenant get 404.
+Not run / blockers: worker-run tests call IndexingService.stage + PublicationService.publish directly (no Scheduler run_once for a REINDEX job, no real BGE-M3).
+Next: MVP-024 (parent-reviewed security gate)

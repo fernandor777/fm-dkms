@@ -202,6 +202,17 @@ WHERE tenant_id = :tenant_id
 """
 
 
+# Partial unique index: at most one PENDING/LEASED/RETRY_WAIT job per document version (plan 5.3).
+ACTIVE_JOB_CONSTRAINT: Final = "uq_processing_jobs_one_active_per_version"
+
+
+def is_active_job_conflict(exc: BaseException) -> bool:
+    """True when an IntegrityError is the one-active-job-per-version violation."""
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None)
+    return getattr(diag, "constraint_name", None) == ACTIVE_JOB_CONSTRAINT
+
+
 def _rowcount(result: object) -> int:
     return int(cast(CursorResult[Any], result).rowcount)
 
@@ -335,13 +346,64 @@ class JobRepository:
         max_attempts: int,
     ) -> None:
         """Insert the initial PENDING job. ``run_key`` is the upload operation ID (plan 6)."""
+        self._insert_pending(
+            kind=JobKind.INDEX_VERSION,
+            job_id=job_id,
+            tenant_id=tenant_id,
+            document_id=document_id,
+            version_id=version_id,
+            pipeline_fingerprint=pipeline_fingerprint,
+            run_key=run_key,
+            max_attempts=max_attempts,
+        )
+
+    def insert_pending_reindex_job(
+        self,
+        *,
+        job_id: uuid.UUID,
+        tenant_id: str,
+        document_id: uuid.UUID,
+        version_id: uuid.UUID,
+        pipeline_fingerprint: str,
+        run_key: uuid.UUID,
+        max_attempts: int,
+    ) -> None:
+        """Insert a PENDING REINDEX_VERSION job (MVP-023b).
+
+        The caller holds the document row lock. A second active job for the same version violates
+        ``ACTIVE_JOB_CONSTRAINT`` at flush; the caller maps that to a 409 (see
+        :func:`is_active_job_conflict`). No existing job row is locked here.
+        """
+        self._insert_pending(
+            kind=JobKind.REINDEX_VERSION,
+            job_id=job_id,
+            tenant_id=tenant_id,
+            document_id=document_id,
+            version_id=version_id,
+            pipeline_fingerprint=pipeline_fingerprint,
+            run_key=run_key,
+            max_attempts=max_attempts,
+        )
+
+    def _insert_pending(
+        self,
+        *,
+        kind: JobKind,
+        job_id: uuid.UUID,
+        tenant_id: str,
+        document_id: uuid.UUID,
+        version_id: uuid.UUID,
+        pipeline_fingerprint: str,
+        run_key: uuid.UUID,
+        max_attempts: int,
+    ) -> None:
         self._session.add(
             ProcessingJobRow(
                 id=job_id,
                 tenant_id=tenant_id,
                 document_id=document_id,
                 document_version_id=version_id,
-                kind=JobKind.INDEX_VERSION.value,
+                kind=kind.value,
                 pipeline_fingerprint=pipeline_fingerprint,
                 run_key=run_key,
                 status=JobStatus.PENDING.value,

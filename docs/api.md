@@ -202,6 +202,25 @@ A version's `active_index_generation_id` is set only while its generation is REA
 generation IDs never appear. Authorization: the document read predicate. Missing, other-tenant or
 unreadable documents return `404 DOCUMENT_NOT_FOUND`, and the denial is audited (`ACCESS_DENIED`).
 
+## POST /v1/documents/{document_id}/versions/{version_id}/reindex (MVP-023b)
+
+Queues one reindex of an existing version with the current pipeline. No new version is created.
+Body: JSON `{}` only (any field is `422 VALIDATION_ERROR`). No `Idempotency-Key`. Response
+`202 Accepted`, `Location: /v1/documents/{document_id}/processing`, body `ReindexAccepted`:
+`{job_id, document_id, version_id, kind: "REINDEX_VERSION", status: "PENDING", links: {processing}}`.
+
+- Authorization: write predicate (owner, or same-tenant `DKMS_ADMIN`). Read-only users (for example a
+  `TENANT`-visible document you do not own), other tenants, missing or archived documents, and a
+  version that does not belong to the document all return the uniform `404 DOCUMENT_NOT_FOUND`.
+- Only one active job (`PENDING`, `LEASED` or `RETRY_WAIT`) may exist per version. A request while one
+  is active returns `409 REINDEX_ALREADY_RUNNING`. After a `SUCCEEDED` or `DEAD` job a new request is
+  accepted. Two concurrent requests give one `202` and one `409`.
+- The version keeps its `index_status`, its active generation and the search pointer while the job
+  runs. A failed reindex leaves a READY version READY and searchable (the job is `DEAD` in
+  `processing`). A reindex of a historical version never moves the search pointer.
+- The response never contains object keys, generation IDs or run keys. Success is audited as
+  `REINDEX_REQUESTED`; denied requests are not audited.
+
 ## GET /v1/documents/{document_id}/versions/{version_id}/extraction (MVP-023a)
 
 The active READY generation's extraction of one version. Response: `ExtractionView` with

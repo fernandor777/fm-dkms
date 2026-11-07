@@ -37,11 +37,13 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
     from dkms.application.collection_service import CollectionService
+    from dkms.application.reindex_service import ReindexResult
     from dkms.ports.object_store import ObjectStore
 
 __all__ = [
     "DocumentAcceptor",
     "ServiceContainer",
+    "Reindexer",
     "ReadService",
     "ServicesNotConfiguredError",
     "VersionAppender",
@@ -81,6 +83,14 @@ class VersionAppender(Protocol):
         upload: ValidatedUpload,
         idempotency_key: str,
     ) -> AcceptedUpload: ...
+
+
+class Reindexer(Protocol):
+    """The part of ``ReindexService`` used by the reindex route (MVP-023b)."""
+
+    def request_reindex(
+        self, identity: IdentityContext, document_id: UUID, version_id: UUID
+    ) -> ReindexResult: ...
 
 
 _T = TypeVar("_T")
@@ -137,12 +147,14 @@ class ServiceContainer:
         version_service: VersionAppender | None = None,
         read_service: ReadService | None = None,
         collection_service: CollectionService | None = None,
+        reindex_service: Reindexer | None = None,
     ) -> None:
         self._settings = settings
         self._documents: DocumentAcceptor | None = document_service
         self._versions: VersionAppender | None = version_service
         self._reads: ReadService | None = read_service
         self._collections: CollectionService | None = collection_service
+        self._reindex: Reindexer | None = reindex_service
         self._backend: _UploadBackend | None = None
         self._built_services = 0
         self._lock = threading.RLock()
@@ -186,6 +198,15 @@ class ServiceContainer:
                         lambda: _build_collection_service(self._settings, self._get_backend)
                     )
         return self._collections
+
+    def reindex(self) -> Reindexer:
+        if self._reindex is None:
+            with self._lock:
+                if self._reindex is None:
+                    self._reindex = self._build(
+                        lambda: _build_reindex_service(self._settings, self._get_backend)
+                    )
+        return self._reindex
 
     def close(self) -> None:
         """Dispose the shared engine (application shutdown). Services built earlier stop working."""
@@ -240,6 +261,15 @@ def _build_read_service(
 ) -> ReadService:
     backend = get_backend()
     return ReadService(backend.session_factory, backend.store, settings)
+
+
+def _build_reindex_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> Reindexer:
+    from dkms.application.reindex_service import ReindexService
+
+    backend = get_backend()
+    return ReindexService(backend.session_factory, settings)
 
 
 def _build_collection_service(

@@ -1,0 +1,75 @@
+{
+  "$defs": {
+    "JobKind": {
+      "enum": [
+        "INDEX_VERSION",
+        "REINDEX_VERSION"
+      ],
+      "title": "JobKind",
+      "type": "string"
+    },
+    "JobStatus": {
+      "enum": [
+        "PENDING",
+        "LEASED",
+        "RETRY_WAIT",
+        "SUCCEEDED",
+        "DEAD"
+      ],
+      "title": "JobStatus",
+      "type": "string"
+    },
+    "ReindexLinks": {
+      "additionalProperties": false,
+      "properties": {
+        "processing": {
+          "title": "Processing",
+          "type": "string"
+        }
+      },
+      "required": [
+        "processing"
+      ],
+      "title": "ReindexLinks",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``202`` body of ``POST .../versions/{vid}/reindex`` (MVP-023b).\n\nCarries the job ID and the processing link only: no generation ID, storage key or run key.",
+  "properties": {
+    "document_id": {
+      "format": "uuid",
+      "title": "Document Id",
+      "type": "string"
+    },
+    "job_id": {
+      "format": "uuid",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/JobKind"
+    },
+    "links": {
+      "$ref": "#/$defs/ReindexLinks"
+    },
+    "status": {
+      "$ref": "#/$defs/JobStatus"
+    },
+    "version_id": {
+      "format": "uuid",
+      "title": "Version Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id",
+    "document_id",
+    "version_id",
+    "kind",
+    "status",
+    "links"
+  ],
+  "title": "ReindexAccepted",
+  "type": "object"
+}

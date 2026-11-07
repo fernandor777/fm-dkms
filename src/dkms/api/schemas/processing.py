@@ -23,6 +23,8 @@ __all__ = [
     "DEFAULT_BLOCK_LIMIT",
     "ProcessingVersionEntry",
     "ProcessingView",
+    "ReindexAccepted",
+    "ReindexLinks",
     "ReindexRequest",
 ]
 
@@ -64,6 +66,24 @@ class ProcessingView(StrictModel):
 
 class ReindexRequest(StrictModel):
     """``POST .../reindex`` body: exactly ``{}``; any field is rejected."""
+
+
+class ReindexLinks(StrictModel):
+    processing: str
+
+
+class ReindexAccepted(StrictModel):
+    """``202`` body of ``POST .../versions/{vid}/reindex`` (MVP-023b).
+
+    Carries the job ID and the processing link only: no generation ID, storage key or run key.
+    """
+
+    job_id: UUID
+    document_id: UUID
+    version_id: UUID
+    kind: JobKind
+    status: JobStatus
+    links: ReindexLinks
 
 
 class ExtractionBlockView(StrictModel):

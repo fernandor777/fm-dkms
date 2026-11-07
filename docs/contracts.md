@@ -1352,3 +1352,45 @@ Three read-only routes (`src/dkms/api/v1/processing.py`, `ReadService.processing
 - **Known limit.** The whole artifact is loaded for each extraction page request (bounded by the
   MVP-018/019 limits, 1,000,000 extracted characters). No caching is in place.
 
+
+## Reindex (MVP-023b)
+
+`POST /v1/documents/{document_id}/versions/{version_id}/reindex` (`src/dkms/api/v1/reindex.py`,
+`application/reindex_service.py` with `ReindexService(session_factory, settings)` and
+`request_reindex(identity, document_id, version_id) -> ReindexResult`, `ReindexError(code, status,
+detail)`). `JobRepository.insert_pending_reindex_job` and `is_active_job_conflict` in
+`adapters/db/repositories/jobs.py`. `DocumentRepository.version_belongs_to_document`. Schema
+`ReindexAccepted` and `ReindexLinks` in `api/schemas/processing.py` (snapshot `reindex_accepted.json`).
+No migration. No new error code: `REINDEX_ALREADY_RUNNING` (409) and `DOCUMENT_NOT_FOUND` (404) already exist.
+
+- **Request.** Body is exactly `{}` (`ReindexRequest`, `extra=forbid`); a missing or non-empty body is
+  `422 VALIDATION_ERROR` before any service call. No `Idempotency-Key`.
+- **Authorization.** Write predicate (`document_write_predicate`: same tenant AND (owner OR same-tenant
+  admin)) and ACTIVE. A TENANT-visible document grants read only, so a non-owner gets `404`. Archived
+  documents are `404 DOCUMENT_NOT_FOUND`, the same rule as attach (archived documents are not writable).
+  Other tenant, missing document and a version of another document are the same `404` body.
+- **Transaction (one, short, no IO).** (1) `documents` row `FOR UPDATE` through `lock_writable`; it is the
+  only lock taken. Publication takes the same document lock first, so the two serialize. (2) The version
+  is checked to belong to the document (no lock). (3) `INSERT` of one `PENDING` `REINDEX_VERSION` job:
+  `attempts 0`, `max_attempts = worker_max_attempts`, `claim_generation 0`, `next_attempt_at =
+  clock_timestamp()`, `pipeline_fingerprint = compute_pipeline_fingerprint(settings)` (the current
+  pipeline), `run_key = uuid4()`. No existing job row is locked. (4) Audit `REINDEX_REQUESTED`, outcome
+  `SUCCESS`, metadata `{job_id, version_id}`, document and version IDs.
+- **One active job.** The partial unique index `uq_processing_jobs_one_active_per_version`
+  (`PENDING`, `LEASED`, `RETRY_WAIT`) is the authority. Its violation at flush is
+  `409 REINDEX_ALREADY_RUNNING` with a fixed detail. There is no SELECT-then-insert guard. A `SUCCEEDED`
+  or `DEAD` job does not block a new request. Two concurrent requests on one document serialize on the
+  document lock: one `202`, one `409`, one job row. A denial writes no audit row (the write-denial
+  convention of the version and collection services).
+- **Response.** `202`, `Location: /v1/documents/{document_id}/processing`, body `ReindexAccepted`
+  `{job_id, document_id, version_id, kind: "REINDEX_VERSION", status: "PENDING", links: {processing}}`.
+  No object key, generation ID, run key or fingerprint is returned.
+- **What does not change.** No document version row, no `documents` pointer (`current_version_id`,
+  `search_version_id`) and no `row_revision`, no `document_versions.index_status`/`error_code`, no
+  active generation. The searchable generation keeps serving until a worker publishes. The worker side
+  is unchanged: claim marks `PROCESSING` and failure marks `FAILED`/`RETRY_WAIT` only while the version
+  has no active READY generation (MVP-016a). Publication (MVP-022) with `cand == cur` replaces the
+  active generation and keeps the pointer; a historical version (`cand < cur`) never promotes.
+- **Limits.** The job table allows only one active job per version, so a reindex cannot run beside an
+  upload's indexing job for the same version (409). Each request creates a new job, so a reindex of a
+  version whose active job is still running is refused, not queued.

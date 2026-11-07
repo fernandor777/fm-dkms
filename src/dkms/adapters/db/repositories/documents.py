@@ -163,6 +163,17 @@ class DocumentRepository:
         )
         return self._session.scalars(stmt).first()
 
+    def version_belongs_to_document(
+        self, *, tenant_id: str, document_id: uuid.UUID, version_id: uuid.UUID
+    ) -> bool:
+        """True when the version row exists under this tenant and document (no lock taken)."""
+        stmt = select(DocumentVersionRow.id).where(
+            DocumentVersionRow.tenant_id == tenant_id,
+            DocumentVersionRow.document_id == document_id,
+            DocumentVersionRow.id == version_id,
+        )
+        return self._session.scalars(stmt).first() is not None
+
     def next_version_number(self, *, tenant_id: str, document_id: uuid.UUID) -> int:
         """max(version_number) + 1. Call only while holding the document row lock."""
         stmt = select(func.coalesce(func.max(DocumentVersionRow.version_number), 0) + 1).where(
