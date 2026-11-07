@@ -14,8 +14,14 @@ Guarantees:
   :class:`ParseInterrupted`. ``should_stop()`` is polled every ``POLL_SECONDS`` and does the same.
 - No orphans: the group is SIGKILLed and reaped on every path, and the call waits briefly for
   the group to disappear, so a Tesseract grandchild cannot outlive the call.
+- Worker death: on Linux the child arms PR_SET_PDEATHSIG (SIGKILL) and exits at once if the parent
+  is already gone, so a SIGKILLed or OOM-killed worker does not leave a parse child running until
+  its RLIMIT_CPU. This is tied to the thread that spawned the child and does not cover
+  grandchildren.
 - Cleanup: the per-call directory (``mkdtemp``, mode 0700) is removed in a ``finally`` after the
-  group is dead. The input file is read only and never modified or deleted.
+  group is dead. A worker that dies mid-parse leaves its directory behind;
+  :func:`sweep_stale_parse_dirs` removes such directories older than an hour when the worker
+  starts. The input file is read only and never modified or deleted.
 - Limits (see :func:`compute_limits`): RLIMIT_CPU, RLIMIT_AS (the memory cap), RLIMIT_NOFILE,
   RLIMIT_FSIZE and RLIMIT_CORE=0 are applied by the child before any parsing.
 
@@ -68,8 +74,11 @@ __all__ = [
     "SubprocessDocumentParser",
     "child_environment",
     "compute_limits",
+    "sweep_stale_parse_dirs",
 ]
 
+PARSE_DIR_PREFIX: Final = "dkms-parse-"
+STALE_PARSE_DIR_SECONDS: Final = 3600.0
 POLL_SECONDS: Final = 0.2
 GRACE_POLL_SECONDS: Final = 0.02
 DEFAULT_GRACE_SECONDS: Final = 2.0
@@ -191,6 +200,41 @@ def _signal_group(pgid: int, sig: int) -> None:
         os.killpg(pgid, sig)
     except ProcessLookupError:
         pass
+
+
+def sweep_stale_parse_dirs(
+    base: Path | None = None,
+    *,
+    older_than_seconds: float = STALE_PARSE_DIR_SECONDS,
+    now: Callable[[], float] = time.time,
+) -> int:
+    """Remove ``dkms-parse-*`` directories under ``base`` whose mtime is older than the threshold.
+
+    Only real directories are removed: symlinks (never followed, never their targets), files and
+    names without the prefix are left alone, and nothing outside ``base`` is touched. Errors on
+    individual entries are ignored. Returns the number of directories removed. ``base`` defaults to
+    the system temporary directory.
+    """
+    root = Path(base) if base is not None else Path(tempfile.gettempdir())
+    cutoff = now() - older_than_seconds
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        if not entry.name.startswith(PARSE_DIR_PREFIX):
+            continue
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
+                continue
+            shutil.rmtree(entry.path)
+        except OSError:
+            continue
+        removed += 1
+    return removed
 
 
 class _BoundedCapture:
@@ -388,6 +432,8 @@ class SubprocessDocumentParser:
             "--max-ratio",
             str(self._caps.max_compression_ratio),
             *limits.as_argv(),
+            "--parent-pid",
+            str(os.getpid()),
         ]
         env = child_environment(
             home=home, models_dir=self._models_dir, manifest_path=self._manifest_path

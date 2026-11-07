@@ -940,11 +940,16 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
 - **Per-call directory.** `tempfile.mkdtemp(prefix="dkms-parse-", dir=temp_base_dir)` (mode 0700;
   `temp_base_dir` defaults to the system temp directory, a constructor argument). It holds `out/`
   (result files), `home/` and `home/tmp`. It is removed in a `finally` after the group is dead, on
-  success, typed failure, crash, timeout, cancel and `should_stop`.
+  success, typed failure, crash, timeout, cancel and `should_stop`. If the worker process is killed
+  mid-parse, the `finally` never runs; the worker's startup sweep (`sweep_stale_parse_dirs`) removes
+  `dkms-parse-*` real directories (never symlinks, never their targets) whose mtime is over 1 hour old
+  in the system temp directory. The sweep is not run from `parse()`; a sweep failure is logged and
+  startup continues.
 - **Child command contract.** Arguments: `--input`, `--mime`, `--language`, `--out-dir`,
   `--timeout-seconds`, `--max-chars`, `--max-pdf-pages`, `--max-docx-bytes`, `--max-docx-entries`,
-  `--max-ratio`, `--cpu-seconds`, `--memory-bytes`, `--nofile`, `--fsize-bytes`. The child applies the
-  resource limits first, then parses. Results:
+  `--max-ratio`, `--cpu-seconds`, `--memory-bytes`, `--nofile`, `--fsize-bytes`, `--parent-pid` (the
+  worker's pid; optional for direct runs). The child arms PDEATHSIG, applies the resource limits, then
+  parses. Results:
   - exit 0 and `out/artifact.json`: the MVP-017 canonical artifact (schema 1), with placeholder IDs
     (`version_id`, `generation_id`, `extraction_id` = the nil UUID) and the SHA-256 of the bytes it read.
     The parent ignores the IDs, checks `source_sha256` against its own hash of the input, and returns
@@ -965,6 +970,11 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
   `waitid(WNOWAIT)`, so the zombie keeps the process group id valid. After every outcome it SIGKILLs the
   group, reaps the leader and waits up to 1 s for the group to disappear. Grandchildren (Tesseract)
   are covered by the group kill. Tests check for live, non-zombie processes.
+- **Worker death.** On Linux the child calls `prctl(PR_SET_PDEATHSIG, SIGKILL)` first thing in `main`
+  (via ctypes; any failure is ignored) and exits with `EXIT_CRASH` if its parent is not the process
+  named by `--parent-pid`, which the parent always passes. A SIGKILLed or OOM-killed worker therefore
+  takes its parse child down, instead of leaving it running until `RLIMIT_CPU`. The signal follows the
+  parent thread that spawned the child (the parse handler thread), and grandchildren are not covered.
 - **Error codes added to `ParseErrorCode`** (fixed messages, no content):
 
   | Code | Source | Retryable |

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -28,12 +29,15 @@ from dkms.adapters.parsing.text import (
     TextDocumentParser,
 )
 from dkms.config import Settings
+from dkms.worker import parse_child
+from dkms.worker.parse_child import EXIT_CRASH
 from dkms.worker.subprocess_parser import (
     ParseCaps,
     ParseInterrupted,
     SubprocessDocumentParser,
     child_environment,
     compute_limits,
+    sweep_stale_parse_dirs,
 )
 
 BOUND = 15.0  # hang guard for waits only
@@ -579,3 +583,188 @@ def test_from_settings_uses_the_configured_limits(monkeypatch: pytest.MonkeyPatc
     assert step._timeout_seconds == 300
     monkeypatch.setenv("DKMS_PARSER_TIMEOUT_SECONDS", "42")
     assert ParsingStep.from_settings(Settings(_env_file=None))._timeout_seconds == 42
+
+
+# --- stale temporary directories ----------------------------------------------------------------
+
+NOW = 1_000_000.0
+HOUR = 3600.0
+
+
+def _aged_dir(path: Path, age_seconds: float) -> Path:
+    path.mkdir(parents=True)
+    os.utime(path, (NOW - age_seconds, NOW - age_seconds))
+    return path
+
+
+def test_sweep_removes_only_old_real_parse_directories(tmp_path: Path) -> None:
+    base = tmp_path / "tmp"
+    base.mkdir()
+    old = _aged_dir(base / "dkms-parse-old", 2 * HOUR)
+    (old / "out").mkdir()
+    (old / "out" / "artifact.json").write_text("{}")
+    os.utime(old, (NOW - 2 * HOUR, NOW - 2 * HOUR))  # writing inside a directory bumps its mtime
+    fresh = _aged_dir(base / "dkms-parse-fresh", 10)
+    other = _aged_dir(base / "unrelated-old", 2 * HOUR)
+    named_file = base / "dkms-parse-x"
+    named_file.write_text("not a directory")
+    os.utime(named_file, (NOW - 2 * HOUR, NOW - 2 * HOUR))
+
+    removed = sweep_stale_parse_dirs(base, now=lambda: NOW)
+
+    assert removed == 1
+    assert not old.exists()
+    assert fresh.is_dir()
+    assert other.is_dir()
+    assert named_file.is_file()
+
+
+def test_sweep_never_follows_or_removes_symlinks(tmp_path: Path) -> None:
+    base = tmp_path / "tmp"
+    base.mkdir()
+    target = _aged_dir(tmp_path / "target", 2 * HOUR)
+    (target / "keep.txt").write_text("keep")
+    outside = _aged_dir(tmp_path / "outside", 2 * HOUR)
+    (outside / "secret.txt").write_text("secret")
+    for name in ("dkms-parse-link-old", "dkms-parse-link-new"):
+        (base / name).symlink_to(
+            target if name.endswith("old") else outside, target_is_directory=True
+        )
+    os.utime(base / "dkms-parse-link-old", (NOW - 2 * HOUR, NOW - 2 * HOUR), follow_symlinks=False)
+
+    removed = sweep_stale_parse_dirs(base, now=lambda: NOW)
+
+    assert removed == 0
+    assert (base / "dkms-parse-link-old").is_symlink()
+    assert (base / "dkms-parse-link-new").is_symlink()
+    assert (target / "keep.txt").read_text() == "keep"
+    assert (outside / "secret.txt").read_text() == "secret"
+
+
+def test_sweep_threshold_is_configurable_and_missing_base_is_zero(tmp_path: Path) -> None:
+    base = tmp_path / "tmp"
+    base.mkdir()
+    _aged_dir(base / "dkms-parse-a", 120)
+    assert sweep_stale_parse_dirs(base, older_than_seconds=60, now=lambda: NOW) == 1
+    assert sweep_stale_parse_dirs(tmp_path / "missing", now=lambda: NOW) == 0
+
+
+def test_sweep_defaults_to_the_system_temp_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+    _aged_dir(tmp_path / "dkms-parse-default", 2 * HOUR)
+    assert sweep_stale_parse_dirs(now=lambda: NOW) == 1
+
+
+# --- worker death (PR_SET_PDEATHSIG) ------------------------------------------------------------
+
+
+def test_die_with_parent_arms_sigkill_through_prctl(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[int, ...]] = []
+
+    class FakeLibc:
+        def prctl(self, *args: int) -> int:
+            calls.append(args)
+            return 0
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(parse_child.ctypes, "CDLL", lambda *a, **k: FakeLibc())
+    parse_child._die_with_parent()
+    assert calls == [(parse_child.PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)]
+    assert parse_child.PR_SET_PDEATHSIG == 1
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [OSError("no libc"), AttributeError("no prctl"), ValueError("bad"), TypeError("bad")],
+)
+def test_die_with_parent_swallows_errors(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    class BrokenLibc:
+        def prctl(self, *args: int) -> int:
+            raise failure
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(parse_child.ctypes, "CDLL", lambda *a, **k: BrokenLibc())
+    parse_child._die_with_parent()
+    monkeypatch.setattr(parse_child.ctypes, "CDLL", _raise_oserror)
+    parse_child._die_with_parent()
+
+
+def _raise_oserror(*args: object, **kwargs: object) -> object:
+    raise OSError("cannot load libc")
+
+
+def test_die_with_parent_is_a_no_op_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    def must_not_load(*args: object, **kwargs: object) -> object:
+        raise AssertionError("libc must not be loaded off Linux")
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(parse_child.ctypes, "CDLL", must_not_load)
+    parse_child._die_with_parent()
+
+
+def test_child_exits_at_once_when_its_parent_is_already_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A --parent-pid that is not our parent means the parent died before PDEATHSIG was armed."""
+    monkeypatch.setattr(parse_child, "_die_with_parent", lambda: None)
+    out = tmp_path / "out"
+    out.mkdir()
+    argv = [
+        "--input", str(_input(tmp_path)),
+        "--mime", MIME_TEXT_PLAIN,
+        "--out-dir", str(out),
+        "--timeout-seconds", "30",
+        "--max-chars", "1000",
+        "--max-pdf-pages", "1",
+        "--max-docx-bytes", "1000",
+        "--max-docx-entries", "1",
+        "--max-ratio", "1",
+        "--cpu-seconds", "30",
+        "--memory-bytes", str(1 << 30),
+        "--nofile", "256",
+        "--fsize-bytes", str(1 << 20),
+        "--parent-pid", str(os.getppid() + 1),
+    ]  # fmt: skip
+    assert parse_child.main(argv) == EXIT_CRASH
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux-only")
+def test_child_is_killed_when_its_parent_is_sigkilled(tmp_path: Path) -> None:
+    """Real kernel behaviour: the child arms PDEATHSIG, its parent is SIGKILLed, the child dies.
+
+    The child is a small script that calls the real ``_die_with_parent`` (not the parse child's
+    full argv path, which needs a real input file and would race the kill). It prints a readiness
+    line only after arming, so the kill cannot land before the signal is armed.
+    """
+    child_src = (
+        "import os, time\n"
+        "from dkms.worker.parse_child import _die_with_parent\n"
+        "_die_with_parent()\n"
+        "print(os.getpid(), flush=True)\n"
+        "time.sleep(600)\n"
+    )
+    intermediary_src = (
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {child_src!r}])\n"
+        "time.sleep(600)\n"
+    )
+    intermediary = subprocess.Popen(
+        [sys.executable, "-c", intermediary_src], stdout=subprocess.PIPE, text=True
+    )
+    child_pid = -1
+    try:
+        assert intermediary.stdout is not None
+        child_pid = int(intermediary.stdout.readline())
+        assert _alive(child_pid)
+        intermediary.kill()
+        intermediary.wait(timeout=BOUND)
+        _wait_for(lambda: not _alive(child_pid))
+    finally:
+        intermediary.kill()
+        if child_pid > 0 and _alive(child_pid):
+            os.kill(child_pid, signal.SIGKILL)

@@ -20,10 +20,12 @@ The text path imports nothing from Docling or torch: Docling loads only in the P
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import os
 import resource
+import signal
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -65,6 +67,7 @@ ERROR_FILE: Final = "error.json"
 EXIT_OK: Final = 0
 EXIT_CRASH: Final = 1
 EXIT_TYPED_FAILURE: Final = 3
+PR_SET_PDEATHSIG: Final = 1
 # The child does not know the version, generation or extraction IDs. It writes these placeholders
 # and the parent ignores them (it returns a ParsedDocument only). See contracts.md (MVP-018c).
 PLACEHOLDER_UUID: Final = UUID(int=0)
@@ -78,6 +81,24 @@ _DOCLING_MIMES: Final = frozenset(
 _TEXT_MIMES: Final = frozenset({MIME_TEXT_PLAIN, MIME_TEXT_MARKDOWN})
 MODEL_ENV_MODELS_DIR: Final = "DKMS_MODELS_DIR"
 MODEL_ENV_MANIFEST: Final = "DKMS_EMBEDDING_MANIFEST_PATH"
+
+
+def _die_with_parent() -> None:
+    """Ask the kernel to SIGKILL this child when the parent dies (Linux PR_SET_PDEATHSIG).
+
+    The signal is tied to the parent *thread* that called ``Popen``, not to the parent process: the
+    parse handler thread lives for the whole parse, so this covers an abrupt worker death (SIGKILL,
+    OOM) during a parse. Grandchildren (for example Tesseract) are not covered; the parent's
+    process-group kill handles them on every normal path. Any failure (non-Linux, no ``prctl``,
+    a ctypes error) is ignored: the child then runs as before.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+    except (OSError, AttributeError, ValueError, TypeError):
+        return
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -96,6 +117,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--memory-bytes", type=int, required=True)
     parser.add_argument("--nofile", type=int, required=True)
     parser.add_argument("--fsize-bytes", type=int, required=True)
+    # Optional for compatibility: when given, the child exits at once if it is no longer a child of
+    # this process (the parent died before PR_SET_PDEATHSIG was armed).
+    parser.add_argument("--parent-pid", type=int, default=None)
     return parser
 
 
@@ -218,6 +242,10 @@ def run(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    _die_with_parent()
+    if args.parent_pid is not None and os.getppid() != args.parent_pid:
+        # The parent died between Popen and the prctl call above, so the signal will never come.
+        return EXIT_CRASH
     os.umask(0o077)
     try:
         apply_resource_limits(args)

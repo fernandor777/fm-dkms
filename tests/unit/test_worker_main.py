@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from dkms.config import Settings
 from dkms.domain import validate_opaque_id
+from dkms.worker import main as worker_main
 from dkms.worker.handlers import BlockingTestHandler, UnimplementedHandler
 from dkms.worker.main import (
     EXIT_CONFIG_ERROR,
+    EXIT_OK,
     TEST_HANDLER_ENV,
     TEST_SHUTDOWN_ENV,
     main,
@@ -80,3 +84,38 @@ def test_wrong_driver_exits_with_configuration_code_without_echoing_the_dsn(
     assert main(["--once"]) == EXIT_CONFIG_ERROR
     err = capsys.readouterr().err
     assert "hunter2" not in err
+
+
+def test_startup_survives_a_stale_parse_directory_sweep_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The sweep is best effort: a failure is logged and the worker still runs its claim cycle."""
+    calls: list[str] = []
+
+    def failing_sweep(*args: object, **kwargs: object) -> int:
+        raise OSError("temp directory unreadable")
+
+    class FakeEngine:
+        def dispose(self) -> None:
+            calls.append("dispose")
+
+    class FakeScheduler:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def run_once(self) -> None:
+            calls.append("run_once")
+
+    monkeypatch.setenv("DKMS_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/dkms")
+    monkeypatch.setattr(worker_main, "sweep_stale_parse_dirs", failing_sweep)
+    monkeypatch.setattr(worker_main, "_install_signal_handlers", lambda stop: None)
+    monkeypatch.setattr(worker_main, "build_engine", lambda settings: FakeEngine())
+    monkeypatch.setattr(worker_main, "build_sessionmaker", lambda engine: None)
+    monkeypatch.setattr(worker_main, "UnitOfWork", lambda sessionmaker: None)
+    monkeypatch.setattr(worker_main, "JobQueue", lambda uow: None)
+    monkeypatch.setattr(worker_main, "Scheduler", FakeScheduler)
+
+    with caplog.at_level(logging.WARNING, logger="dkms.worker"):
+        assert main(["--once"]) == EXIT_OK
+    assert calls == ["run_once", "dispose"]
+    assert "stale parse directory sweep failed" in caplog.text
