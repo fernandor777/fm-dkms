@@ -1589,6 +1589,25 @@ ranking). No route, DTO or hydration here (MVP-027). No ANN index, no reranker, 
   explicit version scope). These vectors prove ordering and authorization only, not semantic quality
   (MVP-031).
 
+### Profile change
+
+- Vectors are only ever compared with a query vector computed under the tenant's ACTIVE embedding
+  profile. Vectors built under another profile are never compared with it.
+- A READY generation built under another profile is excluded from the vector branch only. It remains
+  searchable by keyword, because the lexical branch does not depend on the profile.
+- Semantic results omit those generations, so semantic can return fewer hits than before.
+- Hybrid for such a generation is keyword-only and is still labelled `rrf`. Its rank comes from the
+  keyword branch alone (`1/(60 + keyword_rank)`).
+- No automatic fallback between profiles and no cross-profile comparison. A profile change never
+  turns into a 503 for the tenant.
+- Observability: for semantic and hybrid, `select_candidates` counts, in the same snapshot and
+  scope, the distinct in-scope READY generations built under another profile
+  (`count_other_profile_generations`, one aggregate query built on `eligible_chunks_stmt`). If the
+  count is greater than zero, one warning is logged with the integer count only (no tenant ID,
+  document ID or query text). The HTTP response and the OpenAPI snapshot are unchanged.
+- Remedy: reindex the affected versions under the active profile with the existing reindex endpoint
+  (see `docs/api.md`, reindex of a version).
+
 ## Search endpoint (MVP-027)
 
 Module and route: `src/dkms/api/v1/search.py` (`POST /v1/knowledge/search`), `SearchService.search_cited`

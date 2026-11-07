@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import Select, and_, select, true
+from sqlalchemy import Select, and_, func, select, true
 from sqlalchemy.orm import Session
 
 from dkms.adapters.db.models import (
@@ -31,7 +31,9 @@ from dkms.ports.embeddings import ProfileMismatchError, ProfileValues
 __all__ = [
     "VECTOR_CANDIDATE_LIMIT",
     "VectorCandidate",
+    "count_other_profile_generations",
     "load_active_profile",
+    "other_profile_generations_stmt",
     "vector_candidates",
     "vector_candidates_stmt",
 ]
@@ -112,6 +114,32 @@ def vector_candidates_stmt(
         .order_by(distance.asc(), ChunkRow.id.asc())
         .limit(limit)
     )
+
+
+def other_profile_generations_stmt(
+    scope: SearchScope, *, embedding_profile_id: UUID
+) -> Select[tuple[int]]:
+    """Distinct READY generations in ``scope`` built under a profile other than the active one.
+
+    Built on ``eligible_chunks_stmt(scope)``, so it counts only generations that are visible to the
+    scope and carry chunks. The active profile is a bound parameter. The result is one integer.
+    Observability only: these generations are excluded from the vector branch, never compared.
+    """
+    return (
+        eligible_chunks_stmt(scope)
+        .with_only_columns(func.count(IndexGenerationRow.id.distinct()))
+        .where(IndexGenerationRow.embedding_profile_id != embedding_profile_id)
+    )
+
+
+def count_other_profile_generations(
+    session: Session, scope: SearchScope, *, embedding_profile_id: UUID
+) -> int:
+    """Number of in-scope READY generations built under another profile (one aggregate query)."""
+    value: int = session.execute(
+        other_profile_generations_stmt(scope, embedding_profile_id=embedding_profile_id)
+    ).scalar_one()
+    return value
 
 
 def vector_candidates(

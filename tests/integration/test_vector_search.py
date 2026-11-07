@@ -9,6 +9,7 @@ retrieval quality (that is MVP-031 with the real BGE-M3 provider).
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -21,6 +22,10 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from dkms.adapters.db.postgres_search import keyword_candidates
+from dkms.adapters.db.postgres_vector import (
+    count_other_profile_generations,
+    load_active_profile,
+)
 from dkms.adapters.db.scope import ScopeNotFound, resolve_scope, search_read_transaction
 from dkms.adapters.db.session import build_sessionmaker
 from dkms.adapters.indexing.chunker import TokenAwareChunker
@@ -425,3 +430,255 @@ def test_hits_are_never_a_bare_score_and_always_name_their_type(world: World) ->
         hits = _run(world, world.admin, mode, query="procedure")
         assert hits, mode
         assert {h.score_type for h in hits} == {expected}
+
+
+# -- profile change (generations built under a non-active profile) -----------------------------
+
+SEARCH_LOGGER = "dkms.application.search"
+EXCLUDED_WARNING = (
+    "vector search excluded %d READY generation(s) built under a non-active embedding profile"
+)
+
+
+def _switch_active_profile(env: Env, tenant: str) -> UUID:
+    """Deactivate the tenant's active profile and activate a new row with the same identity.
+
+    The identity is copied on purpose: the only difference the test exercises is the profile ID
+    stored on the generations. Returns the previous (now inactive) profile ID.
+    """
+    new_profile = uuid4()
+    with env.engine.begin() as conn:
+        old = conn.execute(
+            text("SELECT id FROM embedding_profiles WHERE tenant_id = :t AND active"),
+            {"t": tenant},
+        ).scalar_one()
+        conn.execute(
+            text("UPDATE embedding_profiles SET active = false WHERE tenant_id = :t AND id = :o"),
+            {"t": tenant, "o": old},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO embedding_profiles (id, tenant_id, model_id, model_revision, "
+                "dimensions, normalized, distance_metric, preprocessing_hash, active) "
+                "VALUES (:p, :t, :m, :r, 1024, true, 'cosine', :fp, true)"
+            ),
+            {
+                "p": new_profile,
+                "t": tenant,
+                "m": EMBEDDING_MODEL_ID,
+                "r": EMBEDDING_MODEL_REVISION,
+                "fp": preprocessing_hash(),
+            },
+        )
+    return old
+
+
+@dataclass
+class ProfileChangeTenant:
+    tenant: str
+    identity: IdentityContext
+    old_profile: UUID
+    new_profile: UUID
+    old_doc: Doc
+    new_doc: Doc
+    collection: UUID
+
+
+def _profile_change_tenant(
+    env: Env, sessions: sessionmaker[Session], tag: str, *, extra_old_docs: int = 0
+) -> ProfileChangeTenant:
+    """One tenant: old-profile READY generations first, then the active profile changes.
+
+    The old document is published while profile P1 is active; P1 is then deactivated and P2 is
+    activated, and the new document is published under P2. Both are private to alice and attached
+    to one collection.
+    """
+    tenant = f"vec-pc-{tag}-{uuid4().hex[:8]}"
+    identity = _identity(tenant, "alice")
+    old_doc = _doc(env, tenant, "alice", title="Old profile procedure")
+    _publish(env, old_doc, "# Old\n\nbetamarker procedure text.")
+    for index in range(extra_old_docs):
+        extra = _doc(env, tenant, "alice", title=f"Extra old {index}")
+        _publish(env, extra, f"# Extra\n\nbetamarker extra {index} procedure text.")
+    old_profile = _switch_active_profile(env, tenant)
+    new_doc = _doc(env, tenant, "alice", title="New profile procedure")
+    _publish(env, new_doc, "# New\n\nalphamarker procedure text.")
+    new_profile = _active_profile_id(env, tenant)
+    collection = (
+        CollectionService(sessions)
+        .create(
+            identity,
+            CreateCollectionCommand(
+                name="PC", description=None, context_type=None, context_id=None, context_system=None
+            ),
+        )
+        .id
+    )
+    for doc in (old_doc, new_doc):
+        CollectionService(sessions).attach(identity, collection, doc.document_id)
+    return ProfileChangeTenant(
+        tenant=tenant,
+        identity=identity,
+        old_profile=old_profile,
+        new_profile=new_profile,
+        old_doc=old_doc,
+        new_doc=new_doc,
+        collection=collection,
+    )
+
+
+def _active_profile_id(env: Env, tenant: str) -> UUID:
+    return env.rows(
+        "SELECT id FROM embedding_profiles WHERE tenant_id = :t AND active", {"t": tenant}
+    )[0][0]
+
+
+@pytest.fixture
+def profile_env(
+    db_engine: Engine,  # noqa: F811
+    s3_store: Any,  # noqa: F811
+) -> Iterator[tuple[ControlledEnv, sessionmaker[Session]]]:
+    env = ControlledEnv(db_engine, s3_store, ControlledEmbedder())
+    yield env, build_sessionmaker(db_engine)
+
+
+def _chunk_ids_of(hits: list[SearchHit]) -> set[UUID]:
+    return {hit.chunk_id for hit in hits}
+
+
+def test_profile_change_semantic_omits_old_profile_generation(
+    profile_env: tuple[ControlledEnv, sessionmaker[Session]],
+) -> None:
+    env, sessions = profile_env
+    pc = _profile_change_tenant(env, sessions, "a")
+    service = SearchService(sessions, embedder=env.embedder)  # type: ignore[arg-type]
+    cols = (pc.collection,)
+
+    semantic = service.search(
+        pc.identity, _command("semantic", query="procedure", collections=cols)
+    )
+    assert _chunk_ids_of(semantic) == {_chunk_of(env, pc.new_doc.versions[0])}
+    assert {h.score_type for h in semantic} == {ScoreType.COSINE_SIMILARITY}
+
+
+def test_profile_change_keyword_returns_both_generations(
+    profile_env: tuple[ControlledEnv, sessionmaker[Session]],
+) -> None:
+    env, sessions = profile_env
+    pc = _profile_change_tenant(env, sessions, "b")
+    service = SearchService(sessions, embedder=env.embedder)  # type: ignore[arg-type]
+    cols = (pc.collection,)
+
+    keyword = service.search(pc.identity, _command("keyword", query="procedure", collections=cols))
+    assert _chunk_ids_of(keyword) == {
+        _chunk_of(env, pc.old_doc.versions[0]),
+        _chunk_of(env, pc.new_doc.versions[0]),
+    }
+    assert {h.score_type for h in keyword} == {ScoreType.KEYWORD_RANK}
+
+
+def test_profile_change_hybrid_ranks_old_generation_by_keyword_branch_only(
+    profile_env: tuple[ControlledEnv, sessionmaker[Session]],
+) -> None:
+    env, sessions = profile_env
+    pc = _profile_change_tenant(env, sessions, "c")
+    service = SearchService(sessions, embedder=env.embedder)  # type: ignore[arg-type]
+    cols = (pc.collection,)
+    old_chunk = _chunk_of(env, pc.old_doc.versions[0])
+    new_chunk = _chunk_of(env, pc.new_doc.versions[0])
+
+    keyword = service.search(pc.identity, _command("keyword", query="procedure", collections=cols))
+    keyword_rank = {hit.chunk_id: hit.rank for hit in keyword}
+    hybrid = service.search(pc.identity, _command("hybrid", query="procedure", collections=cols))
+
+    assert _chunk_ids_of(hybrid) == {old_chunk, new_chunk}
+    assert {h.score_type for h in hybrid} == {ScoreType.RRF}
+    by_id = {h.chunk_id: h for h in hybrid}
+    # Old generation: keyword branch only, so the score is exactly 1/(60 + keyword rank).
+    assert by_id[old_chunk].score == 1.0 / (60 + keyword_rank[old_chunk])
+    # New generation: in both branches (vector rank 1 and its keyword rank).
+    assert by_id[new_chunk].score == 1.0 / (60 + keyword_rank[new_chunk]) + 1.0 / 61
+
+
+def test_profile_change_warning_is_logged_once_with_count_only(
+    profile_env: tuple[ControlledEnv, sessionmaker[Session]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    env, sessions = profile_env
+    pc = _profile_change_tenant(env, sessions, "d")
+    service = SearchService(sessions, embedder=env.embedder)  # type: ignore[arg-type]
+    cols = (pc.collection,)
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=SEARCH_LOGGER):
+        service.search(pc.identity, _command("semantic", query="procedure", collections=cols))
+    records = [r for r in caplog.records if r.name == SEARCH_LOGGER]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.WARNING
+    assert record.args == (1,)
+    assert record.getMessage() == EXCLUDED_WARNING % 1
+    text_out = record.getMessage() + repr(record.args)
+    for forbidden in (
+        pc.tenant,
+        str(pc.old_doc.document_id),
+        str(pc.new_doc.document_id),
+        "procedure",
+    ):
+        assert forbidden not in text_out
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=SEARCH_LOGGER):
+        service.search(pc.identity, _command("keyword", query="procedure", collections=cols))
+    assert [r for r in caplog.records if r.name == SEARCH_LOGGER] == []
+
+
+def test_no_profile_change_warning_when_every_generation_matches(
+    profile_env: tuple[ControlledEnv, sessionmaker[Session]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    env, sessions = profile_env
+    tenant = f"vec-pc-clean-{uuid4().hex[:8]}"
+    identity = _identity(tenant, "alice")
+    doc = _doc(env, tenant, "alice", title="Only active profile")
+    _publish(env, doc, "# Clean\n\nalphamarker procedure text.")
+    service = SearchService(sessions, embedder=env.embedder)  # type: ignore[arg-type]
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=SEARCH_LOGGER):
+        hits = service.search(identity, _command("semantic", query="procedure"))
+        service.search(identity, _command("hybrid", query="procedure"))
+    assert _chunk_ids_of(hits) == {_chunk_of(env, doc.versions[0])}
+    assert [r for r in caplog.records if r.name == SEARCH_LOGGER] == []
+
+
+def test_other_tenant_mismatch_never_changes_the_count(
+    profile_env: tuple[ControlledEnv, sessionmaker[Session]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    env, sessions = profile_env
+    mine = _profile_change_tenant(env, sessions, "e")
+    _profile_change_tenant(env, sessions, "f-other", extra_old_docs=2)  # two mismatches elsewhere
+
+    with search_read_transaction(sessions) as session:
+        scope = resolve_scope(
+            session,
+            mine.identity,
+            _command("semantic", query="procedure", collections=(mine.collection,)),
+            "published",
+        )
+        count = count_other_profile_generations(
+            session, scope, embedding_profile_id=mine.new_profile
+        )
+        active, _ = load_active_profile(session, mine.tenant)
+    assert active == mine.new_profile
+    assert count == 1
+
+    service = SearchService(sessions, embedder=env.embedder)  # type: ignore[arg-type]
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=SEARCH_LOGGER):
+        service.search(
+            mine.identity, _command("semantic", query="procedure", collections=(mine.collection,))
+        )
+    records = [r for r in caplog.records if r.name == SEARCH_LOGGER]
+    assert [r.args for r in records] == [(1,)]

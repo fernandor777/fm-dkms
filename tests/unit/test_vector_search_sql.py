@@ -14,7 +14,11 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from dkms.adapters.db.postgres_vector import VECTOR_CANDIDATE_LIMIT, vector_candidates_stmt
+from dkms.adapters.db.postgres_vector import (
+    VECTOR_CANDIDATE_LIMIT,
+    other_profile_generations_stmt,
+    vector_candidates_stmt,
+)
 from dkms.adapters.db.scope import _RESOLVED as RESOLVED
 from dkms.adapters.db.scope import SearchScope, eligible_chunks_stmt
 from dkms.domain.identity import IdentityContext
@@ -101,3 +105,24 @@ def test_profile_filter_is_present_on_both_embedding_and_generation() -> None:
     assert "chunk_embeddings.embedding_profile_id = ?" in sql
     assert "index_generations.embedding_profile_id = ?" in sql
     assert "chunk_embeddings.tenant_id = chunks.tenant_id" in sql
+
+
+@pytest.mark.parametrize("collections", [True, False])
+def test_other_profile_count_reuses_eligible_scope_and_binds_the_active_profile(
+    collections: bool,
+) -> None:
+    scope = _scope(collections=collections)
+    eligible = _sql(eligible_chunks_stmt(scope))
+    count_stmt = other_profile_generations_stmt(scope, embedding_profile_id=PROFILE)
+    count = _sql(count_stmt)
+
+    # Same FROM/JOIN chain as the eligible statement, so the shared scope applies before the count.
+    assert _section(count, " FROM ", " WHERE ") == _section(eligible, " FROM ", " WHERE ")
+    assert "count(DISTINCT index_generations.id)" in count
+    assert "index_generations.embedding_profile_id != ?" in count
+    assert "ORDER BY" not in count
+    assert "LIMIT" not in count
+
+    compiled = count_stmt.compile(dialect=postgresql.psycopg.dialect())
+    assert str(PROFILE) not in str(compiled)  # the profile is a bound value, never inlined
+    assert PROFILE in compiled.params.values()

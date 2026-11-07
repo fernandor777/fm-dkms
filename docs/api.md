@@ -293,6 +293,11 @@ Responses:
   affected. A query waits up to `DKMS_EMBEDDING_QUERY_TIMEOUT_SECONDS` (default 10) for the model plus a
   1-second margin before the 503.
 
+Profile change: after the tenant changes its active embedding profile, a READY version built under the
+previous profile stays keyword-searchable but is left out of `semantic` results. In `hybrid` mode it is
+ranked by its keyword rank only and still reports `rrf`. The response schema is unchanged. Reindex that
+version (see `POST /v1/documents/{document_id}/versions/{version_id}/reindex`) to restore its vector results.
+
 Authorization is applied before any candidate is selected: the caller's tenant, document read policy
 (owner, `TENANT` visibility or tenant admin), active documents, the searchable version and the
 collection membership. Candidates, ranking and hydration of the cited chunks run in one REPEATABLE READ

@@ -36,6 +36,7 @@ from dkms.adapters.db.postgres_search import (
 from dkms.adapters.db.postgres_vector import (
     VECTOR_CANDIDATE_LIMIT,
     VectorCandidate,
+    count_other_profile_generations,
     load_active_profile,
     vector_candidates,
 )
@@ -197,6 +198,15 @@ def select_candidates(
                 limit=VECTOR_CANDIDATE_LIMIT,
             )
         )
+        # Generations built under another profile are excluded from the vector branch only (they
+        # stay keyword-searchable). Count them in the same snapshot; log the integer only.
+        excluded = count_other_profile_generations(session, scope, embedding_profile_id=profile_id)
+        if excluded > 0:
+            logger.warning(
+                "vector search excluded %d READY generation(s) built under a non-active "
+                "embedding profile",
+                excluded,
+            )
     return CandidateSet(scope=scope, keyword=keyword, vector=vector)
 
 
