@@ -180,6 +180,18 @@ Acceptance: two workers never share a valid lease; expired lease reclaimed with 
 Not run / blockers: no real parser (MVP-018/021); compose worker service is still a placeholder (wiring in MVP-021); make verify not run. Known limit: a handler that ignores should_stop after a lost lease is abandoned but its thread keeps running while the loop continues (MVP-018's child-process kill closes this).
 Next: MVP-017
 
+Issue: MVP-017 Parse UTF-8 text and Markdown into canonical artifacts
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md)
+Commit: see git log (feat(MVP-017))
+Dependencies: MVP-005, MVP-011
+Files: src/dkms/adapters/parsing/{__init__,text,artifact}.py, tests/unit/test_text_parser.py, test_text_artifact.py, tests/fixtures/parsing/*, docs/contracts.md
+Contracts changed: docs/contracts.md "Canonical text artifacts (MVP-017)": artifact schema_version 1, heading-path rule (heading blocks include their own title), offsets are half-open code-point indices after NFC and LF normalization, typed ParseError codes (INVALID_UTF8, NUL_BYTE, CONTROL_CHARACTER, EMPTY_TEXT, TEXT_TOO_LARGE, UNSUPPORTED_MIME_TYPE).
+Validation: driver re-ran unit 957 passed and make check green; driver spot-checked CRLF, NFC-shortening offsets, fenced code, setext and error codes. No integration tests needed (no DB).
+Acceptance: deterministic output, accents preserved, headings nested, no invented pages, invalid UTF-8 typed error, block offsets match canonical text.
+Not run / blockers: not wired into the worker (MVP-021). The control-character pattern is copied from api/upload/validation.py (a test asserts equality) because that module imports the HTTP layer.
+Next: MVP-020 (pulled ahead of 018/019 by user decision: models manifest and BGE-M3 provider, needs one network prefetch)
+
 Open items (carried forward)
 - MVP-015 (for user review): archived document attach returns 404 DOCUMENT_NOT_FOUND; no DOCUMENT_ARCHIVED code exists in the plan.
 - MVP-015 (for user review): CollectionHooks test seam lives in production code.
