@@ -319,3 +319,15 @@ Validation: driver re-ran make check (0), make test-unit (1412 passed), make tes
 Acceptance: reindex of a READY version creates one PENDING job with no new version and no pointer/status change; barrier race gives one 202 and one 409; failed reindex leaves the version READY and searchable; historical reindex does not promote; Bob/read-only/other-tenant get 404.
 Not run / blockers: worker-run tests call IndexingService.stage + PublicationService.publish directly (no Scheduler run_once for a REINDEX job, no real BGE-M3).
 Next: MVP-024 (parent-reviewed security gate)
+
+Issue: MVP-024 Shared authorized search scope (parent-reviewed security gate)
+Status: ACCEPTED
+Driver: Sonnet 5.5 (design specified; predicate reviewed line by line); Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md)
+Commit: feat(MVP-024) (see git log)
+Dependencies: MVP-015, MVP-022
+Files: src/dkms/adapters/db/scope.py (ScopeNotFound, SearchScope, search_read_transaction, resolve_scope, eligible_chunks_stmt, eligible_chunk_ids_subquery, hydrate_chunks_stmt), tests/unit/test_search_scope_sql.py (12, no DB), tests/integration/test_search_scope.py (29), docs/contracts.md "Shared search scope (MVP-024)"
+Contracts changed: none to schema/API. SearchScope can only be built by resolve_scope; requires a REPEATABLE READ READ ONLY session (checked); domain validation errors stay ValidationError, authorization/existence failures are ScopeNotFound (whole request -> uniform 404 in MVP-027).
+Validation: driver re-ran make check (0), make test-unit (1424 passed), make test-integration (595 passed, exit 0).
+Acceptance: exact eligible chunk-ID sets for owner, other user, same-tenant admin and other tenant; published vs explicit (SUPERSEDED) scope; staging, FAILED, archived-document and other-tenant chunks excluded; mixed valid+invalid collection or version ids fail the whole request; membership changes apply on the next call without reindex; shared chunk appears once under OR across collections; hydration re-applies the scope; injection strings stay bound values; snapshot stays consistent across a concurrent detach/archive.
+Not run / blockers: no embeddings/profile join yet (MVP-026); resolve_scope takes a SearchCommand, not bare SearchFilters; EXISTS subqueries use correlate_except so callers must not expect collection tables in an outer FROM.
+Next: MVP-025 (lexical and exact-identifier candidates)

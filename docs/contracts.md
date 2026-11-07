@@ -1394,3 +1394,65 @@ No migration. No new error code: `REINDEX_ALREADY_RUNNING` (409) and `DOCUMENT_N
 - **Limits.** The job table allows only one active job per version, so a reindex cannot run beside an
   upload's indexing job for the same version (409). Each request creates a new job, so a reindex of a
   version whose active job is still running is refused, not queued.
+
+## Shared search scope (MVP-024)
+
+Module: `src/dkms/adapters/db/scope.py` (the search section). This is the one authorization and
+candidate scope for lexical (MVP-025), vector (MVP-026) and final hydration. It has no route and no
+ranking; those issues only add ORDER/LIMIT, columns or score joins to the statement it returns.
+
+- **`search_read_transaction(session_factory)`.** One short transaction: `SET TRANSACTION ISOLATION
+  LEVEL REPEATABLE READ READ ONLY` as its first statement. Authorization (`resolve_scope`), candidate
+  selection and hydration all run on that session, so one response never mixes two memberships or
+  archival states. `resolve_scope` checks `current_setting('transaction_isolation')` and
+  `transaction_read_only` first and raises `RuntimeError` on any other session. No DB transaction is
+  open during query embedding; the embedding happens before this transaction starts.
+- **`resolve_scope(session, identity, command, version_scope) -> SearchScope`.** `validate_search_command`
+  runs first (`ValidationError`, 422 territory, no DB read). `version_scope` must equal
+  `command.version_scope`. Then, inside the snapshot:
+  - `collection_ids` supplied: the rows of `collections` selected under `tenant_id = identity.tenant_id
+    AND <collection_owner_predicate> AND lifecycle_status = 'ACTIVE'` must equal the requested set.
+  - `version_scope = explicit`: the rows of `document_versions` joined to `documents`, selected under
+    `tenant_id = identity.tenant_id AND <document_read_predicate> AND documents.lifecycle_status =
+    'ACTIVE'`, must equal the requested set. A readable version with no active generation is allowed
+    and yields no chunks.
+  - Any mismatch, including mixed valid and invalid IDs, raises `ScopeNotFound`. It is the only
+    authorization failure: missing, archived, other owner, other tenant and malformed-by-existence are
+    indistinguishable. The message is fixed (`"Search scope not found."`) and carries no IDs. The
+    caller maps it to one uniform `404` (a later issue).
+  - `document_types` and `reference` are pure values (no query). `SearchScope` can be constructed only
+    by `resolve_scope`; direct construction raises `TypeError`.
+- **`eligible_chunks_stmt(scope) -> Select[ChunkRow]`.** Every joined table is also equated on
+  `tenant_id` and on the composite lineage columns. The tenant comparison is a top-level AND term. The
+  document read predicate is `document_read_predicate(identity)` (same tenant AND (owner OR TENANT OR
+  admin)). The admin term is the Python-side `identity.is_admin`; for an admin the owner/visibility
+  disjunction compiles away. Client values are bound parameters only; arrays are typed
+  (`ARRAY(UUID)`, `ARRAY(TEXT)`). Full-filter example (published scope, `collection_ids` of two IDs,
+  `document_types=['permit']`, reference `PERMIT/REF-1`, PostgreSQL psycopg dialect, columns elided):
+
+  ```sql
+  SELECT chunks.id, ... (all ChunkRow columns)
+  FROM chunks JOIN index_generations ON index_generations.tenant_id = chunks.tenant_id AND index_generations.document_id = chunks.document_id AND index_generations.document_version_id = chunks.document_version_id AND index_generations.id = chunks.index_generation_id JOIN document_versions ON document_versions.tenant_id = chunks.tenant_id AND document_versions.document_id = chunks.document_id AND document_versions.id = chunks.document_version_id AND document_versions.active_index_generation_id = chunks.index_generation_id JOIN documents ON documents.tenant_id = chunks.tenant_id AND documents.id = chunks.document_id
+  WHERE chunks.tenant_id = %(tenant_id_1)s::VARCHAR AND documents.tenant_id = %(tenant_id_2)s::VARCHAR AND (documents.owner_user_id = %(owner_user_id_1)s::VARCHAR OR documents.visibility = %(visibility_1)s::VARCHAR) AND documents.lifecycle_status = %(lifecycle_status_1)s::VARCHAR AND index_generations.status = %(status_1)s::VARCHAR AND documents.search_version_id = document_versions.id AND documents.doc_type = ANY (%(param_1)s::TEXT[]) AND (EXISTS (SELECT document_references.document_id
+  FROM document_references
+  WHERE document_references.tenant_id = documents.tenant_id AND document_references.document_id = documents.id AND document_references.ref_type = %(ref_type_1)s::VARCHAR AND document_references.ref_id = %(ref_id_1)s::VARCHAR)) AND (EXISTS (SELECT collection_documents.document_id
+  FROM collection_documents JOIN collections ON collections.tenant_id = collection_documents.tenant_id AND collections.id = collection_documents.collection_id
+  WHERE collection_documents.tenant_id = documents.tenant_id AND collection_documents.document_id = documents.id AND collection_documents.collection_id = ANY (%(param_2)s::UUID[]) AND collections.lifecycle_status = %(lifecycle_status_2)s::VARCHAR AND collections.tenant_id = %(tenant_id_3)s::VARCHAR AND collections.owner_user_id = %(owner_user_id_2)s::VARCHAR))
+  ```
+
+  Explicit scope replaces `documents.search_version_id = document_versions.id` with
+  `document_versions.id = ANY (%(param)s::UUID[])`. With no collection filter the collection EXISTS is
+  absent. Collections are one EXISTS over all requested IDs, so a document in several selected
+  collections appears once. Both EXISTS subqueries use `correlate_except` so their own tables are never
+  correlated to an outer query: callers must not rely on the collection tables in an outer FROM.
+- **`eligible_chunk_ids_subquery(scope)`.** The same predicates as a named CTE `eligible_chunk_ids(id)`,
+  for `IN`/join use by later queries.
+- **`hydrate_chunks_stmt(scope, chunk_ids)`.** `eligible_chunks_stmt(scope)` plus
+  `chunks.id = ANY (%(param)s::UUID[])`. The same scope is re-applied in the same snapshot; IDs outside
+  the scope never return. Duplicate IDs are removed; the caller never passes an unscoped ID set to a
+  response.
+- **Tests.** `tests/security/test_search_scope.py` (compiled SQL: top-level tenant term, per-table
+  tenant equality, bound-only payloads, typed arrays, admin/member difference) and
+  `tests/integration/test_search_scope.py` (exact expected sets from the version's active generation,
+  whole-request 404 cases, membership changes without reindex, hydration, the repeatable-read
+  concurrent detach/archive case, injection strings through PostgreSQL).

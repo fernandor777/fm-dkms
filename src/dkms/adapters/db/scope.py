@@ -15,13 +15,64 @@ Callers pass only an ``IdentityContext``. Tenant and user values never come from
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any, Final, Literal
+from uuid import UUID
 
-from sqlalchemy import Select, and_, false, or_, select, true
+from sqlalchemy import (
+    CTE,
+    Select,
+    Text,
+    and_,
+    any_,
+    exists,
+    false,
+    literal,
+    or_,
+    select,
+    text,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PgUUID
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
-from dkms.adapters.db.models import CollectionRow, DocumentRow, DocumentVersionRow
+from dkms.adapters.db.models import (
+    ChunkRow,
+    CollectionDocumentRow,
+    CollectionRow,
+    DocumentReferenceRow,
+    DocumentRow,
+    DocumentVersionRow,
+    IndexGenerationRow,
+)
+from dkms.domain import ValidationError
+from dkms.domain.collections import CollectionStatus
 from dkms.domain.documents import DocumentLifecycleStatus, DocumentVisibility
 from dkms.domain.identity import IdentityContext
+from dkms.domain.indexing import GenerationStatus
+from dkms.domain.search import SearchCommand, validate_search_command
+
+__all__ = [
+    "ScopeNotFound",
+    "SearchScope",
+    "collection_owner_predicate",
+    "document_read_predicate",
+    "document_write_predicate",
+    "eligible_chunk_ids_subquery",
+    "eligible_chunks_stmt",
+    "get_owned_collection_stmt",
+    "get_readable_document_stmt",
+    "get_writable_document_stmt",
+    "hydrate_chunks_stmt",
+    "readable_documents_stmt",
+    "readable_version_stmt",
+    "resolve_scope",
+    "search_read_transaction",
+]
 
 
 def _admin_term(identity: IdentityContext) -> ColumnElement[bool]:
@@ -148,3 +199,254 @@ def readable_version_stmt(
             document_read_predicate(identity),
         )
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# Shared authorized search scope (MVP-024, plan 8.4).
+#
+# One scope object is resolved inside one REPEATABLE READ, READ ONLY transaction and then used by
+# every retrieval path (lexical, vector, hydration). Filter values are always bound parameters:
+# the statements below are built from SQLAlchemy expressions only (no text(), no f-strings).
+# ---------------------------------------------------------------------------------------------
+
+_RESOLVED: Final = object()
+_UUID_ARRAY = ARRAY(PgUUID(as_uuid=True))
+_TEXT_ARRAY = ARRAY(Text())
+_SNAPSHOT_BEGIN_SQL: Final = text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+_SNAPSHOT_CHECK_SQL: Final = text(
+    "SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')"
+)
+_SCOPE_NOT_FOUND_MESSAGE: Final = "Search scope not found."
+
+
+class ScopeNotFound(Exception):
+    """The single failure for any invalid or unauthorized search filter.
+
+    The message is fixed and carries no IDs, so the caller can map it to one uniform 404 whether
+    the requested collection/version is missing, archived, owned by someone else, in another
+    tenant, or mixed with valid IDs.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(_SCOPE_NOT_FOUND_MESSAGE)
+
+
+@dataclass(frozen=True)
+class SearchScope:
+    """Resolved, authorized search filters. Constructed ONLY by ``resolve_scope``."""
+
+    identity: IdentityContext
+    collection_ids: tuple[UUID, ...] | None
+    document_types: tuple[str, ...]
+    reference: tuple[str, str] | None
+    version_scope: Literal["published", "explicit"]
+    version_ids: tuple[UUID, ...]
+    _resolved: object = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._resolved is not _RESOLVED:
+            raise TypeError("SearchScope is constructed only by resolve_scope")
+
+
+@contextmanager
+def search_read_transaction(session_factory: sessionmaker[Session]) -> Iterator[Session]:
+    """One short REPEATABLE READ, READ ONLY transaction (mirrors ReadService._read_transaction).
+
+    Authorization (``resolve_scope``), candidate selection and final hydration all run on this
+    session, so they share one snapshot. The statement is a fixed literal, not client input.
+    """
+    with session_factory.begin() as session:
+        session.execute(_SNAPSHOT_BEGIN_SQL)
+        yield session
+
+
+def _require_snapshot(session: Session) -> None:
+    isolation, read_only = session.execute(_SNAPSHOT_CHECK_SQL).one()
+    if isolation != "repeatable read" or read_only != "on":
+        raise RuntimeError("resolve_scope requires a search_read_transaction session")
+
+
+def resolve_scope(
+    session: Session,
+    identity: IdentityContext,
+    command: SearchCommand,
+    version_scope: Literal["published", "explicit"],
+) -> SearchScope:
+    """Validate and authorize the command's filters inside the caller's snapshot transaction.
+
+    Domain validation runs first (``ValidationError``, not an authorization result). Then every
+    requested collection must be ACTIVE, manageable by the identity and in the tenant; every
+    explicit version must exist, be in the tenant, belong to a readable ACTIVE document. Any
+    mismatch between requested and found IDs raises ``ScopeNotFound`` for the whole request.
+    """
+    validate_search_command(command)
+    if version_scope != command.version_scope:
+        raise ValidationError("version_scope does not match the command", field="version_scope")
+    _require_snapshot(session)
+
+    filters = command.filters
+    collection_ids = filters.collection_ids
+    if collection_ids is not None:
+        found_collections = set(
+            session.scalars(
+                select(CollectionRow.id).where(
+                    CollectionRow.id == any_(literal(list(collection_ids), _UUID_ARRAY)),
+                    CollectionRow.tenant_id == identity.tenant_id,
+                    collection_owner_predicate(identity),
+                    CollectionRow.lifecycle_status == CollectionStatus.ACTIVE.value,
+                )
+            ).all()
+        )
+        if found_collections != set(collection_ids):
+            raise ScopeNotFound()
+
+    version_ids: tuple[UUID, ...] = ()
+    if version_scope == "explicit":
+        requested_versions = filters.version_ids
+        found_versions = set(
+            session.scalars(
+                select(DocumentVersionRow.id)
+                .join(
+                    DocumentRow,
+                    and_(
+                        DocumentRow.id == DocumentVersionRow.document_id,
+                        DocumentRow.tenant_id == DocumentVersionRow.tenant_id,
+                    ),
+                )
+                .where(
+                    DocumentVersionRow.id == any_(literal(list(requested_versions), _UUID_ARRAY)),
+                    DocumentVersionRow.tenant_id == identity.tenant_id,
+                    document_read_predicate(identity),
+                    DocumentRow.lifecycle_status == DocumentLifecycleStatus.ACTIVE.value,
+                )
+            ).all()
+        )
+        if found_versions != set(requested_versions):
+            raise ScopeNotFound()
+        version_ids = tuple(requested_versions)
+
+    reference: tuple[str, str] | None = None
+    if filters.reference_type is not None and filters.reference_id is not None:
+        reference = (filters.reference_type, filters.reference_id)
+
+    return SearchScope(
+        identity=identity,
+        collection_ids=collection_ids,
+        document_types=tuple(filters.document_types),
+        reference=reference,
+        version_scope=version_scope,
+        version_ids=version_ids,
+        _resolved=_RESOLVED,
+    )
+
+
+def _constrain[S: Select[Any]](scope: SearchScope, stmt: S) -> S:
+    """Apply the shared eligibility joins and predicates to a chunk-based SELECT.
+
+    Every joined table is also equated on ``tenant_id`` (and on the composite lineage columns).
+    The tenant comparison is a top-level WHERE term; ``document_read_predicate`` pins the
+    document tenant and carries the owner/TENANT/admin disjunction.
+    """
+    identity = scope.identity
+    stmt = (
+        stmt.select_from(ChunkRow)
+        .join(
+            IndexGenerationRow,
+            and_(
+                IndexGenerationRow.tenant_id == ChunkRow.tenant_id,
+                IndexGenerationRow.document_id == ChunkRow.document_id,
+                IndexGenerationRow.document_version_id == ChunkRow.document_version_id,
+                IndexGenerationRow.id == ChunkRow.index_generation_id,
+            ),
+        )
+        .join(
+            DocumentVersionRow,
+            and_(
+                DocumentVersionRow.tenant_id == ChunkRow.tenant_id,
+                DocumentVersionRow.document_id == ChunkRow.document_id,
+                DocumentVersionRow.id == ChunkRow.document_version_id,
+                DocumentVersionRow.active_index_generation_id == ChunkRow.index_generation_id,
+            ),
+        )
+        .join(
+            DocumentRow,
+            and_(
+                DocumentRow.tenant_id == ChunkRow.tenant_id,
+                DocumentRow.id == ChunkRow.document_id,
+            ),
+        )
+        .where(
+            ChunkRow.tenant_id == identity.tenant_id,
+            document_read_predicate(identity),
+            DocumentRow.lifecycle_status == DocumentLifecycleStatus.ACTIVE.value,
+            IndexGenerationRow.status == GenerationStatus.READY.value,
+        )
+    )
+    if scope.version_scope == "published":
+        stmt = stmt.where(DocumentRow.search_version_id == DocumentVersionRow.id)
+    else:
+        stmt = stmt.where(
+            DocumentVersionRow.id == any_(literal(list(scope.version_ids), _UUID_ARRAY))
+        )
+    if scope.document_types:
+        stmt = stmt.where(
+            DocumentRow.doc_type == any_(literal(list(scope.document_types), _TEXT_ARRAY))
+        )
+    if scope.reference is not None:
+        ref_type, ref_id = scope.reference
+        stmt = stmt.where(
+            exists(
+                select(DocumentReferenceRow.document_id)
+                .where(
+                    DocumentReferenceRow.tenant_id == DocumentRow.tenant_id,
+                    DocumentReferenceRow.document_id == DocumentRow.id,
+                    DocumentReferenceRow.ref_type == ref_type,
+                    DocumentReferenceRow.ref_id == ref_id,
+                )
+                .correlate_except(DocumentReferenceRow)
+            )
+        )
+    if scope.collection_ids is not None:
+        # One EXISTS over all requested collections: a document in several of them appears once.
+        stmt = stmt.where(
+            exists(
+                select(CollectionDocumentRow.document_id)
+                .join(
+                    CollectionRow,
+                    and_(
+                        CollectionRow.tenant_id == CollectionDocumentRow.tenant_id,
+                        CollectionRow.id == CollectionDocumentRow.collection_id,
+                    ),
+                )
+                .where(
+                    CollectionDocumentRow.tenant_id == DocumentRow.tenant_id,
+                    CollectionDocumentRow.document_id == DocumentRow.id,
+                    CollectionDocumentRow.collection_id
+                    == any_(literal(list(scope.collection_ids), _UUID_ARRAY)),
+                    CollectionRow.lifecycle_status == CollectionStatus.ACTIVE.value,
+                    collection_owner_predicate(identity),
+                )
+                # Never correlate the collection tables to an enclosing query's FROM list.
+                .correlate_except(CollectionDocumentRow, CollectionRow)
+            )
+        )
+    return stmt
+
+
+def eligible_chunks_stmt(scope: SearchScope) -> Select[tuple[ChunkRow]]:
+    """Every chunk the scope allows, as a composable Select over the joined chunk entity.
+
+    Callers may add ORDER BY, LIMIT, columns or joins. Run it on the scope's snapshot session.
+    """
+    return _constrain(scope, select(ChunkRow))
+
+
+def eligible_chunk_ids_subquery(scope: SearchScope) -> CTE:
+    """The eligible chunk IDs as a named CTE, for use in ``IN``/join clauses of a later query."""
+    return _constrain(scope, select(ChunkRow.id)).cte("eligible_chunk_ids")
+
+
+def hydrate_chunks_stmt(scope: SearchScope, chunk_ids: Sequence[UUID]) -> Select[tuple[ChunkRow]]:
+    """Final hydration with the SAME scope re-applied: IDs outside the scope never return."""
+    ids = list(dict.fromkeys(chunk_ids))
+    return eligible_chunks_stmt(scope).where(ChunkRow.id == any_(literal(ids, _UUID_ARRAY)))
