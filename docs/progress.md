@@ -259,3 +259,15 @@ Validation: driver re-ran make check (0), make test-unit (1307 passed), make tes
 Acceptance: every staging write fenced (LeaseLost on stale), one generation per claim, tsvectors in SQL from fixed language allowlist, vectors validated, composite-FK lineage enforced, mark_generation_failed fence-free but claim/BUILDING scoped.
 Not run / blockers: no barrier-based concurrent staging test (sequential interleavings only); pure argument validation runs before the fence lock (accepted).
 Next: MVP-021b
+
+Issue: MVP-021b Pipeline orchestration (private staging)
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md)
+Commit: feat(MVP-021b) (see git log)
+Dependencies: MVP-021a
+Files: src/dkms/application/indexing_service.py, worker/pipeline.py, adapters/db/repositories/indexing.py (load_source_version, load_active_embedding_profile, caller-supplied IDs), adapters/parsing/artifact.py (optional identity block), docs/contracts.md, tests (32 unit, 7 integration)
+Contracts changed: artifact gains optional top-level "identity" (additive, schema_version 1); typed codes LEASE_LOST, JOB_INTERRUPTED, SOURCE_UNAVAILABLE, SOURCE_HASH_MISMATCH, EMBEDDING_PROFILE_MISSING/MISMATCH, EMBEDDING_INPUT_INVALID, EMBEDDING_OUTPUT_INVALID, STAGING_COUNT_MISMATCH, TOO_MANY_CHUNKS, ARTIFACT_WRITE_FAILED, PUBLICATION_PENDING.
+Validation: driver re-ran make check (0), make test-unit (1339 passed), make test-integration (508 passed, exit 0).
+Acceptance: private generation staged with counts/vectors/artifact; no READY/active/search pointer/SUCCEEDED written; failure marks generation FAILED; lost lease stops staging; no txn during IO/parse/embed.
+Not run / blockers: real parser/BGE smoke (021c); no barrier race test for double staging; default publish raises PUBLICATION_PENDING until MVP-022; tokenizer_identity must be wired in 021c; EMBED_BATCH_SIZE is a constant.
+Next: MVP-021c

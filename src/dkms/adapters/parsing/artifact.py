@@ -22,8 +22,14 @@ UTF-8, ``ensure_ascii=False``, no NaN/Infinity)::
          "source_locator": {"char_start": int, "char_end": int,
                             "line_start": int, "line_end": int}}
       ],
-      "warnings": ["<str>", ...]
+      "warnings": ["<str>", ...],
+      "identity": {...}            # optional (MVP-021b); see below
     }
+
+``identity`` is an optional JSON object written by the pipeline (MVP-021b) that records the source,
+tokenizer, chunking, embedding and pipeline identity of the generation. Its content is not
+interpreted by the loader beyond being a JSON object; producers own its keys. Artifacts without it
+remain valid schema_version 1 documents.
 
 Source locators (MVP-018a extension, still schema_version 1). ``char_start``/``char_end`` are
 required. ``line_start``/``line_end`` (1-based, a pair) are present for TXT and Markdown blocks
@@ -44,6 +50,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Literal, cast
 from uuid import UUID
@@ -78,6 +85,7 @@ _TOP_KEYS: Final = frozenset(
         "warnings",
     }
 )
+_OPTIONAL_TOP_KEYS: Final = frozenset({"identity"})
 _PARSER_KEYS: Final = frozenset({"id", "version", "options_hash"})
 _BLOCK_KEYS: Final = frozenset(
     {"ordinal", "text", "section_path", "page_start", "page_end", "source_locator"}
@@ -103,6 +111,7 @@ class CanonicalArtifact:
     generation_id: UUID
     extraction_id: UUID
     document: ParsedDocument
+    identity: dict[str, JsonValue] | None = None
 
 
 def build_artifact(
@@ -112,6 +121,7 @@ def build_artifact(
     source_sha256: str,
     generation_id: UUID,
     extraction_id: UUID,
+    identity: Mapping[str, JsonValue] | None = None,
 ) -> dict[str, JsonValue]:
     """Pure conversion of a parsed document to the schema-1 mapping (no serialization)."""
     if not is_sha256_hex(source_sha256):
@@ -135,7 +145,7 @@ def build_artifact(
         "version": parsed.parser_version,
         "options_hash": parsed.options_hash,
     }
-    return {
+    mapping: dict[str, JsonValue] = {
         "schema_version": PARSER_ARTIFACT_SCHEMA_VERSION,
         "version_id": str(version_id),
         "source_sha256": source_sha256,
@@ -148,6 +158,9 @@ def build_artifact(
         "blocks": blocks,
         "warnings": warnings,
     }
+    if identity is not None:
+        mapping["identity"] = dict(identity)
+    return mapping
 
 
 def serialize_artifact(
@@ -157,6 +170,7 @@ def serialize_artifact(
     source_sha256: str,
     generation_id: UUID,
     extraction_id: UUID,
+    identity: Mapping[str, JsonValue] | None = None,
 ) -> bytes:
     """Canonical JSON bytes: same input always yields identical bytes."""
     mapping = build_artifact(
@@ -165,6 +179,7 @@ def serialize_artifact(
         source_sha256=source_sha256,
         generation_id=generation_id,
         extraction_id=extraction_id,
+        identity=identity,
     )
     text = json.dumps(
         mapping,
@@ -182,7 +197,14 @@ def load_artifact(data: bytes) -> CanonicalArtifact:
         raw: object = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
     except (UnicodeDecodeError, ValueError):
         raise ArtifactError("ARTIFACT_JSON_INVALID", "artifact is not valid UTF-8 JSON") from None
-    root = _mapping(raw, "root", _TOP_KEYS)
+    if not isinstance(raw, dict) or not _TOP_KEYS <= set(raw) <= _TOP_KEYS | _OPTIONAL_TOP_KEYS:
+        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", "root must have exactly the schema keys")
+    root = raw
+    identity: dict[str, JsonValue] | None = None
+    if "identity" in root:
+        if not isinstance(root["identity"], dict):
+            raise ArtifactError("ARTIFACT_SCHEMA_INVALID", "identity must be an object")
+        identity = cast(dict[str, JsonValue], root["identity"])
     schema_version = root["schema_version"]
     if type(schema_version) is not int or schema_version != PARSER_ARTIFACT_SCHEMA_VERSION:
         raise ArtifactError("ARTIFACT_SCHEMA_VERSION", "unsupported artifact schema_version")
@@ -226,6 +248,7 @@ def load_artifact(data: bytes) -> CanonicalArtifact:
         generation_id=_uuid(root["generation_id"], "generation_id"),
         extraction_id=_uuid(root["extraction_id"], "extraction_id"),
         document=document,
+        identity=identity,
     )
 
 

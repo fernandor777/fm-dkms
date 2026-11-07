@@ -1134,3 +1134,72 @@ and `JobQueue.set_step` (`application/job_queue.py`). No migration or schema cha
   `LeaseLost` with no change.
 - **Not in this issue.** Pipeline orchestration, the handler wiring, publication (MVP-022) and the
   structured JSON object write (the caller stores it before the extraction row is created).
+
+## Pipeline orchestration (MVP-021b)
+
+Implemented in `application/indexing_service.py` (`IndexingService`), `worker/pipeline.py`
+(`IndexingPipelineHandler`) and the optional artifact `identity` block in `adapters/parsing/artifact.py`.
+Publication is MVP-022: nothing here marks a job SUCCEEDED, sets `active_index_generation_id`, sets
+the document search pointer, or marks a generation READY.
+
+- **Entry point.** `IndexingService.stage(lease, should_stop) -> GenerationReceipt`. Collaborators are
+  injected: unit of work, `ObjectStore`, a parsing runner (`ParsingStep`: `run`/`cancel`), the `Chunker`
+  port, the `EmbeddingProvider` port, a progress object (`JobQueue`: `heartbeat`/`set_step`), `Settings`,
+  and `tokenizer_identity` (the `TokenizerPort.identity` string, keyword-only). Keyword-only
+  `embed_batch_size` (default 4) and `repository_factory` are test seams. `IndexingService.cancel()`
+  forwards to `ParsingStep.cancel()`.
+- **Order and transactions.** `DOWNLOAD` (one read txn: version lineage and the tenant's ACTIVE
+  profile; `check_profile_matches`), then the original is streamed to a private
+  `tempfile.TemporaryDirectory` with SHA-256 and size computed while reading (cleaned in `finally`).
+  `PARSE` (`ParsingStep.run`), `CHUNK` (`Chunker.chunk`, `max_tokens` 512, `overlap_tokens` 64). No DB
+  session is open during IO, parsing or embedding. Then one fenced txn creates the BUILDING generation
+  and extraction, then the artifact is written to `derived_artifact_key(...)`, then `EMBED` and
+  `STAGE` run in groups of at most 100 chunks: each group is embedded in batches of 4 with no
+  transaction open, and then staged in one short fenced txn (`insert_chunks_batch` then
+  `insert_embeddings_batch`). `STAGE` ends with a count check (chunks == embeddings == produced).
+- **Ids.** The generation and extraction IDs are UUID4 values generated per call and passed to
+  `IndexingRepository.create_generation_and_extraction(generation_id=, extraction_id=)`. These are new
+  optional keyword arguments (defaults keep the MVP-021a behavior). The extraction ID is needed before
+  the rows exist because chunk IDs are UUID5 over it. Each claim gets fresh IDs.
+- **Artifact write order (decision).** The extraction row is created first, then the JSON is written.
+  The extraction stays BUILDING and unpublished, so the order is safe. A failed write marks the
+  generation FAILED.
+- **Artifact identity block (additive, still schema_version 1).** `build_artifact`/`serialize_artifact`
+  accept `identity=`. When given, the top-level key `identity` (a JSON object) is written. `load_artifact`
+  accepts that optional key and returns it as `CanonicalArtifact.identity`. Artifacts without the key are
+  unchanged. Keys written by the service: `schema_version`, `generation_id`, `extraction_id`,
+  `pipeline_fingerprint`, `source` (`sha256`, `size_bytes`, `mime_type`), `parser` (`id`, `version`,
+  `options_hash`), `tokenizer` (`identity`), `chunking` (`algorithm_version`, `max_tokens`,
+  `overlap_tokens`, `special_token_overhead`), `embedding` (`profile_id`, `model_id`, `model_revision`,
+  `dimensions`, `preprocessing_hash`). Bytes are canonical JSON (sorted keys, compact separators,
+  UTF-8, `ensure_ascii=False`).
+- **Failure rule.** Any exception after the generation rows are attempted calls
+  `IndexingService.abandon_generation` (`mark_generation_failed` in its own short txn). Secondary errors
+  are logged and swallowed, then the original exception is re-raised. Only this claim's BUILDING
+  generation is touched. A lost lease (`LeaseLost`) is re-raised unchanged by the service.
+- **Typed codes (public, upper-snake).** Retryable: `STORAGE_UNAVAILABLE`, `EMBEDDING_UNAVAILABLE`,
+  `JOB_INTERRUPTED` (shutdown requested at a read, batch or group boundary), and any `RetryableJobError`
+  from `ParsingStep` (for example `PARSE_INTERRUPTED`). Terminal: `SOURCE_UNAVAILABLE`,
+  `SOURCE_HASH_MISMATCH` (size or SHA-256 differs; a longer object stops before it is fully written),
+  `EMBEDDING_PROFILE_MISSING`, `EMBEDDING_PROFILE_MISMATCH`, `EMBEDDING_INPUT_INVALID`,
+  `EMBEDDING_OUTPUT_INVALID` (wrong count, dimensions, norm; never repaired), `ARTIFACT_WRITE_FAILED`
+  (conflict), `STAGING_COUNT_MISMATCH`, `TOO_MANY_CHUNKS` (checked against `Settings.max_chunks`; never
+  truncated), `NO_EXTRACTABLE_TEXT` (also when the chunker returns nothing), and each `ChunkingError`
+  code verbatim. Parse failures keep the `ParsingStep` code.
+- **Lease checks.** Before every embedding batch: `should_stop()` first, then
+  `JobQueue.heartbeat(lease, lease_seconds=Settings.worker_lease_seconds)`. `False` raises `LeaseLost`
+  and no further batch or group is embedded. Each staging txn is fenced by the repository's own
+  `lock_fenced_job`, so a stale lease writes nothing.
+- **Handler (`IndexingPipelineHandler`).** `handle` calls `stage`, then `set_step(PUBLISH)`, then the
+  injected `publish(lease, receipt)`. The default `publication_pending` raises
+  `RetryableJobError("PUBLICATION_PENDING")`, so the job is never SUCCEEDED before MVP-022. A failed or
+  interrupted publish marks the attempt's generation FAILED (`abandon_generation`) and re-raises. A
+  `LeaseLost` from `stage` or `publish` becomes `RetryableJobError("LEASE_LOST")`, and the scheduler's
+  fenced `fail` then ignores the stale claim. `cancel()` forwards to the parsing child.
+- **Steps written.** `DOWNLOAD`, `PARSE`, `CHUNK`, `EMBED` (before the group loop), `STAGE` (before
+  the count check), `PUBLISH` (before publish). Each write is fenced through `JobQueue.set_step`.
+- **Deliberate limits.** The embed batch size is a constant (4, plan 8.3), not a Settings field. The
+  tokenizer identity is injected because `TokenAwareChunker` does not expose it. `worker/main.py` wiring
+  is MVP-021c and is not changed here. The unit and integration suites use a deterministic word
+  tokenizer and a deterministic 1024-dim embedder, which prove relational behavior only, not retrieval
+  quality or real BGE-M3 output.

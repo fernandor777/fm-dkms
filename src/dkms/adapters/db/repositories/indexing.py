@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from sqlalchemy import insert, text
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 
 from dkms.adapters.db.models.indexing import EMBEDDING_DIMENSIONS, ChunkEmbeddingRow
@@ -121,6 +122,30 @@ INSERT INTO extractions (
     :parser_id, :parser_version, :options_hash, :structured_json_object_key,
     :page_count, :language_detected, 'BUILDING'
 )
+"""
+
+_LOAD_SOURCE_VERSION_SQL: Final = """
+SELECT v.id AS version_id,
+       v.document_id,
+       v.object_key,
+       v.sha256,
+       v.size_bytes,
+       v.mime_type,
+       d.language
+FROM document_versions v
+JOIN documents d
+  ON d.tenant_id = v.tenant_id
+ AND d.id = v.document_id
+WHERE v.tenant_id = :tenant_id
+  AND v.document_id = :document_id
+  AND v.id = :version_id
+"""
+
+_LOAD_ACTIVE_PROFILE_SQL: Final = """
+SELECT id, model_id, model_revision, dimensions, preprocessing_hash
+FROM embedding_profiles
+WHERE tenant_id = :tenant_id
+  AND active
 """
 
 _EXISTING_CLAIM_GENERATION_SQL: Final = """
@@ -253,11 +278,16 @@ class IndexingRepository:
         structured_json_object_key: str,
         page_count: int | None,
         language_detected: str,
+        generation_id: uuid.UUID | None = None,
+        extraction_id: uuid.UUID | None = None,
     ) -> tuple[uuid.UUID, uuid.UUID]:
         """Create the BUILDING generation and its BUILDING extraction for this claim.
 
         A second call for the same claim raises ``GenerationAlreadyStaged``; it never reuses the
         earlier generation. ``pipeline_fingerprint`` must equal the leased job's fingerprint.
+        ``generation_id`` and ``extraction_id`` may be supplied by the caller (MVP-021b) so that
+        the structured object key and the chunk IDs can be computed before this transaction; when
+        omitted, fresh UUID4 values are generated here.
         """
         if language_detected not in _EXTRACTION_LANGUAGES:
             raise ValueError("language_detected must be one of en, es, und")
@@ -275,8 +305,8 @@ class IndexingRepository:
         if existing is not None:
             raise GenerationAlreadyStaged(lease.job_id, lease.claim_generation)
 
-        generation_id = uuid.uuid4()
-        extraction_id = uuid.uuid4()
+        generation_id = generation_id if generation_id is not None else uuid.uuid4()
+        extraction_id = extraction_id if extraction_id is not None else uuid.uuid4()
         self._session.execute(
             text(_INSERT_GENERATION_SQL),
             {
@@ -434,6 +464,31 @@ class IndexingRepository:
             {"tenant_id": lease.tenant_id, "generation_id": generation_id},
         )
         return True
+
+    # -- reads for the orchestration (short read transactions, no fence) ------------
+
+    def load_source_version(self, lease: JobLease) -> RowMapping | None:
+        """Version lineage and original metadata for the leased job, or None if not found."""
+        return (
+            self._session.execute(
+                text(_LOAD_SOURCE_VERSION_SQL),
+                {
+                    "tenant_id": lease.tenant_id,
+                    "document_id": lease.document_id,
+                    "version_id": lease.version_id,
+                },
+            )
+            .mappings()
+            .first()
+        )
+
+    def load_active_embedding_profile(self, tenant_id: str) -> RowMapping | None:
+        """The tenant's single ACTIVE embedding profile, or None if the tenant has none."""
+        return (
+            self._session.execute(text(_LOAD_ACTIVE_PROFILE_SQL), {"tenant_id": tenant_id})
+            .mappings()
+            .first()
+        )
 
     # -- observation -----------------------------------------------------------------
 
