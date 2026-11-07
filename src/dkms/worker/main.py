@@ -3,7 +3,8 @@
 Exit codes: 0 clean exit (including a shutdown that abandons a job at the deadline, and ``--once``
 with no job), 1 runtime failure (for example the database is unreachable), 2 configuration error.
 
-Test seams (honored only when ``DKMS_ENVIRONMENT`` is not ``production``; ignored otherwise):
+Test seams (honored only when ``DKMS_ENVIRONMENT=test``; ignored with a warning in ``development``
+and ``production``, so a deployment that forgets ``production`` never gets them):
 - ``DKMS_WORKER_TEST_HANDLER=block``: :class:`BlockingTestHandler`, ignores ``should_stop``.
 - ``DKMS_WORKER_TEST_SHUTDOWN_SECONDS=<float>``: replaces the 30 s shutdown deadline.
 Settings values and DSNs are never logged.
@@ -65,13 +66,25 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _test_seam_value(settings: Settings, env_name: str) -> str | None:
+    """The seam's raw value, honored only when ``DKMS_ENVIRONMENT=test``; ``None`` otherwise.
+
+    An unset or blank variable is ``None`` silently. A set variable outside ``test`` is ignored
+    with a warning that names the variable and the environment, never its value.
+    """
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return None
+    if settings.environment != "test":
+        logger.warning("%s is ignored when DKMS_ENVIRONMENT=%s", env_name, settings.environment)
+        return None
+    return raw
+
+
 def select_handler(settings: Settings) -> JobHandler:
-    """The placeholder handler, or the test-only blocking handler outside production."""
-    mode = os.environ.get(TEST_HANDLER_ENV, "").strip()
-    if not mode:
-        return UnimplementedHandler()
-    if settings.environment == "production":
-        logger.warning("%s is ignored when DKMS_ENVIRONMENT=production", TEST_HANDLER_ENV)
+    """The placeholder handler, or the test-only blocking handler when ``DKMS_ENVIRONMENT=test``."""
+    mode = _test_seam_value(settings, TEST_HANDLER_ENV)
+    if mode is None:
         return UnimplementedHandler()
     if mode == "block":
         return BlockingTestHandler()
@@ -79,8 +92,9 @@ def select_handler(settings: Settings) -> JobHandler:
 
 
 def shutdown_deadline(settings: Settings) -> float:
-    raw = os.environ.get(TEST_SHUTDOWN_ENV, "").strip()
-    if not raw or settings.environment == "production":
+    """The 30 s shutdown deadline, or the test override when ``DKMS_ENVIRONMENT=test``."""
+    raw = _test_seam_value(settings, TEST_SHUTDOWN_ENV)
+    if raw is None:
         return SHUTDOWN_DEADLINE_SECONDS
     try:
         value = float(raw)

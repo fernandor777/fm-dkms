@@ -91,7 +91,7 @@ class UnimplementedHandler:
 
 
 class BlockingTestHandler:
-    """Test-only seam (``DKMS_WORKER_TEST_HANDLER=block``, never in production).
+    """Test-only seam (``DKMS_WORKER_TEST_HANDLER=block``, honored only in ``test`` environment).
 
     It ignores ``should_stop`` and blocks until the process is killed, so a subprocess test can
     verify that a past-deadline shutdown leaves the lease untouched.

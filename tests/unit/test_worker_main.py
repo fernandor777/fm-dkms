@@ -34,40 +34,89 @@ def test_default_handler_is_the_unimplemented_placeholder() -> None:
     assert isinstance(select_handler(Settings(_env_file=None)), UnimplementedHandler)
 
 
-def test_test_seam_selects_the_blocking_handler_outside_production(
+def _settings_for(environment: str) -> Settings:
+    if environment == "production":
+        return Settings(
+            _env_file=None,
+            environment="production",
+            storage_backend="s3",
+            parser_backend="docling",
+            embedding_backend="bge_m3",
+        )
+    return Settings(_env_file=None, environment=environment)
+
+
+def test_test_seam_selects_the_blocking_handler_in_test_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(TEST_HANDLER_ENV, "block")
-    assert isinstance(select_handler(Settings(_env_file=None)), BlockingTestHandler)
+    assert isinstance(select_handler(_settings_for("test")), BlockingTestHandler)
 
 
-def test_test_seam_is_ignored_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("environment", ["development", "production"])
+def test_test_handler_seam_is_ignored_outside_test_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, environment: str
+) -> None:
     monkeypatch.setenv(TEST_HANDLER_ENV, "block")
+    with caplog.at_level(logging.WARNING, logger="dkms.worker"):
+        assert isinstance(select_handler(_settings_for(environment)), UnimplementedHandler)
+    assert f"{TEST_HANDLER_ENV} is ignored when DKMS_ENVIRONMENT={environment}" in caplog.text
+
+
+@pytest.mark.parametrize("environment", ["development", "production"])
+def test_shutdown_seam_is_ignored_outside_test_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, environment: str
+) -> None:
     monkeypatch.setenv(TEST_SHUTDOWN_ENV, "1")
-    settings = Settings(
-        _env_file=None,
-        environment="production",
-        storage_backend="s3",
-        parser_backend="docling",
-        embedding_backend="bge_m3",
-    )
+    with caplog.at_level(logging.WARNING, logger="dkms.worker"):
+        assert shutdown_deadline(_settings_for(environment)) == SHUTDOWN_DEADLINE_SECONDS
+    assert f"{TEST_SHUTDOWN_ENV} is ignored when DKMS_ENVIRONMENT={environment}" in caplog.text
+
+
+@pytest.mark.parametrize("environment", ["development", "production"])
+def test_unknown_or_invalid_seam_values_are_not_errors_outside_test(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    monkeypatch.setenv(TEST_HANDLER_ENV, "surprise")
+    monkeypatch.setenv(TEST_SHUTDOWN_ENV, "not-a-number")
+    settings = _settings_for(environment)
     assert isinstance(select_handler(settings), UnimplementedHandler)
     assert shutdown_deadline(settings) == SHUTDOWN_DEADLINE_SECONDS
+
+
+@pytest.mark.parametrize("environment", ["development", "test", "production"])
+def test_unset_seams_are_silent_and_unchanged_in_every_environment(
+    caplog: pytest.LogCaptureFixture, environment: str
+) -> None:
+    settings = _settings_for(environment)
+    with caplog.at_level(logging.WARNING, logger="dkms.worker"):
+        assert isinstance(select_handler(settings), UnimplementedHandler)
+        assert shutdown_deadline(settings) == SHUTDOWN_DEADLINE_SECONDS
+    assert caplog.text == ""
 
 
 def test_shutdown_deadline_defaults_to_thirty_seconds_and_accepts_the_test_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = Settings(_env_file=None)
-    assert shutdown_deadline(settings) == 30.0
+    assert shutdown_deadline(_settings_for("test")) == 30.0
     monkeypatch.setenv(TEST_SHUTDOWN_ENV, "1.5")
-    assert shutdown_deadline(settings) == 1.5
+    assert shutdown_deadline(_settings_for("test")) == 1.5
 
 
-def test_unknown_test_seam_value_is_a_configuration_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unknown_test_seam_value_is_a_configuration_error_in_test_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv(TEST_HANDLER_ENV, "surprise")
     with pytest.raises(Exception, match=TEST_HANDLER_ENV):
-        select_handler(Settings(_env_file=None))
+        select_handler(_settings_for("test"))
+
+
+def test_invalid_shutdown_seam_value_is_a_configuration_error_in_test_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(TEST_SHUTDOWN_ENV, "-1")
+    with pytest.raises(Exception, match=TEST_SHUTDOWN_ENV):
+        shutdown_deadline(_settings_for("test"))
 
 
 def test_missing_database_url_exits_with_configuration_code(

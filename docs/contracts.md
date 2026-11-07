@@ -626,10 +626,12 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   and `main` exits with code 0 (the orchestrator restarts the process). `cancel()` is permanent for
   the process, so a cancelled parser never serves another job. Idle shutdown returns at once. A stop
   request before a cycle claims nothing.
-- **Test seams** (honored only when `DKMS_ENVIRONMENT` is not `production`; ignored otherwise):
+- **Test seams** (honored only when `DKMS_ENVIRONMENT=test`; in `development` and `production` they are
+  ignored and a warning naming the variable and environment is logged, never the value):
   `DKMS_WORKER_TEST_HANDLER=block` selects `BlockingTestHandler`, which ignores `should_stop` and
   blocks until killed. `DKMS_WORKER_TEST_SHUTDOWN_SECONDS=<float>` replaces the 30 s deadline. Neither
-  is read by the API.
+  is read by the API. An unknown handler value or a non-positive or non-numeric deadline is a
+  configuration error (exit 2) only when the seam is honored.
 - **Compose:** the `worker` service in `compose.yaml` remains the placeholder entrypoint until MVP-021
   wires the real pipeline. This issue changes neither `compose.yaml` nor the Dockerfile.
 
