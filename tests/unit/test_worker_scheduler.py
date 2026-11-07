@@ -1,0 +1,318 @@
+"""MVP-016c scheduler behavior with fake queue, handler and clock (no DB, no sleeps).
+
+Waits are Event timeouts that only bound a hang; every ordering is driven by Events set by the
+fakes, so the tests do not depend on wall-clock timing.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from dkms.application.job_queue import LeaseLost
+from dkms.domain.jobs import JobLease
+from dkms.worker.handlers import RetryableJobError, TerminalJobError, UnimplementedHandler
+from dkms.worker.scheduler import (
+    HANDLER_RETURNED_CODE,
+    INTERNAL_ERROR_CODE,
+    REAP_LIMIT,
+    Scheduler,
+)
+
+BOUND = 10.0  # hang guard only; never the timing under test
+
+
+def _lease() -> JobLease:
+    return JobLease(
+        job_id=uuid4(),
+        tenant_id="tenant-a",
+        document_id=uuid4(),
+        version_id=uuid4(),
+        worker_id="worker-1",
+        claim_generation=1,
+        lease_until=datetime(2026, 1, 1, tzinfo=UTC),
+        pipeline_fingerprint="a" * 64,
+        attempt=1,
+    )
+
+
+class FakeQueue:
+    def __init__(self, leases: list[JobLease | None] | None = None) -> None:
+        self.leases = list(leases or [])
+        self.calls: list[str] = []
+        self.reap_limits: list[int] = []
+        self.heartbeats = 0
+        self.heartbeat_result: Callable[[int], bool] = lambda n: True
+        self.fails: list[tuple[str, bool]] = []
+        self.fail_error: Exception | None = None
+        self.claimed = threading.Event()
+
+    def reap(self, *, limit: int) -> int:
+        self.calls.append("reap")
+        self.reap_limits.append(limit)
+        return 0
+
+    def claim(self, worker_id: str, *, lease_seconds: int) -> JobLease | None:
+        self.calls.append("claim")
+        self.claimed.set()
+        return self.leases.pop(0) if self.leases else None
+
+    def heartbeat(self, lease: JobLease, *, lease_seconds: int) -> bool:
+        self.calls.append("heartbeat")
+        self.heartbeats += 1
+        return self.heartbeat_result(self.heartbeats)
+
+    def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None:
+        self.calls.append("fail")
+        if self.fail_error is not None:
+            raise self.fail_error
+        self.fails.append((code, retryable))
+
+
+class FakeClock:
+    """Each read advances time by ``step``; only the scheduler reads it."""
+
+    def __init__(self, step: float) -> None:
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+class ScriptedHandler:
+    def __init__(self, body: Callable[[JobLease, Callable[[], bool]], None]) -> None:
+        self.body = body
+        self.cancelled = False
+
+    def handle(self, lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        self.body(lease, should_stop)
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+def _scheduler(queue: FakeQueue, handler: Any, **overrides: Any) -> Scheduler:
+    options: dict[str, Any] = {
+        "worker_id": "worker-1",
+        "lease_seconds": 120,
+        "heartbeat_seconds": 30,
+        "supervise_tick_seconds": 0.001,
+    }
+    options.update(overrides)
+    return Scheduler(queue, handler, **options)
+
+
+def _raise(exc: BaseException) -> Callable[[JobLease, Callable[[], bool]], None]:
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        raise exc
+
+    return body
+
+
+def test_reap_runs_before_claim_with_the_configured_limit() -> None:
+    queue = FakeQueue([None])
+    assert _scheduler(queue, UnimplementedHandler()).run_once() is False
+    assert queue.calls == ["reap", "claim"]
+    assert queue.reap_limits == [REAP_LIMIT]
+
+
+def test_idle_cycle_never_invokes_the_handler() -> None:
+    queue = FakeQueue([None])
+    handler = ScriptedHandler(lambda lease, stop: pytest.fail("handler must not run"))
+    assert _scheduler(queue, handler).run_once() is False
+    assert queue.fails == []
+
+
+def test_stop_set_before_a_cycle_claims_nothing() -> None:
+    queue = FakeQueue([_lease()])
+    scheduler = _scheduler(queue, UnimplementedHandler())
+    scheduler.request_stop()
+    assert scheduler.run_once() is False
+    assert queue.calls == []
+
+
+def test_shutdown_while_idle_returns_promptly() -> None:
+    queue = FakeQueue([])
+    stop = threading.Event()
+    scheduler = _scheduler(queue, UnimplementedHandler(), stop=stop, poll_seconds=3600.0)
+
+    def stop_when_claimed() -> None:
+        assert queue.claimed.wait(BOUND)
+        stop.set()
+
+    stopper = threading.Thread(target=stop_when_claimed, daemon=True)
+    worker = threading.Thread(target=scheduler.run_forever, daemon=True)
+    stopper.start()
+    worker.start()
+    worker.join(BOUND)
+    assert not worker.is_alive(), "idle worker did not stop on shutdown"
+
+
+def test_heartbeat_runs_while_a_blocking_handler_is_busy() -> None:
+    queue = FakeQueue([_lease()])
+    three_beats = threading.Event()
+    beats_while_busy: list[int] = []
+
+    def beat(count: int) -> bool:
+        if count >= 3:
+            three_beats.set()
+        return True
+
+    queue.heartbeat_result = beat
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        assert three_beats.wait(BOUND), "parent heartbeat did not run during the handler"
+        beats_while_busy.append(queue.heartbeats)
+        raise TerminalJobError("UNSUPPORTED_FORMAT")
+
+    scheduler = _scheduler(queue, ScriptedHandler(body), heartbeat_seconds=0.001)
+    assert scheduler.run_once() is True
+    assert beats_while_busy and beats_while_busy[0] >= 3
+    assert queue.fails == [("UNSUPPORTED_FORMAT", False)]
+
+
+def test_lease_loss_sets_should_stop_stops_heartbeats_and_suppresses_fail() -> None:
+    queue = FakeQueue([_lease()])
+    queue.heartbeat_result = lambda count: False
+    observed_stop: list[bool] = []
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        for _ in range(10_000):
+            if should_stop():
+                observed_stop.append(True)
+                raise RetryableJobError("OBJECT_STORE_UNAVAILABLE")
+            threading.Event().wait(0.001)
+        observed_stop.append(False)
+
+    scheduler = _scheduler(queue, ScriptedHandler(body), heartbeat_seconds=0.001)
+    assert scheduler.run_once() is True
+    assert observed_stop == [True]
+    assert queue.heartbeats == 1
+    assert "fail" not in queue.calls
+    assert queue.fails == []
+
+
+def test_fail_after_lease_loss_is_never_attempted_even_for_a_clean_return() -> None:
+    queue = FakeQueue([_lease()])
+    queue.heartbeat_result = lambda count: False
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        for _ in range(10_000):
+            if should_stop():
+                return
+            threading.Event().wait(0.001)
+
+    assert _scheduler(queue, ScriptedHandler(body), heartbeat_seconds=0.001).run_once() is True
+    assert "fail" not in queue.calls
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RetryableJobError("OBJECT_STORE_UNAVAILABLE"), ("OBJECT_STORE_UNAVAILABLE", True)),
+        (TerminalJobError("UNSUPPORTED_FORMAT"), ("UNSUPPORTED_FORMAT", False)),
+        (RuntimeError("/srv/secret/path token=abc"), (INTERNAL_ERROR_CODE, True)),
+    ],
+)
+def test_handler_exceptions_map_to_fail_arguments(
+    error: BaseException, expected: tuple[str, bool]
+) -> None:
+    queue = FakeQueue([_lease()])
+    assert _scheduler(queue, ScriptedHandler(_raise(error))).run_once() is True
+    assert queue.fails == [expected]
+
+
+def test_unknown_error_detail_stays_out_of_the_code_and_goes_to_the_private_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    queue = FakeQueue([_lease()])
+    secret = "postgresql://dkms_runtime:hunter2@db/dkms"
+    caplog.set_level(logging.ERROR, logger="dkms.worker")
+    _scheduler(queue, ScriptedHandler(_raise(RuntimeError(secret)))).run_once()
+    assert queue.fails == [(INTERNAL_ERROR_CODE, True)]
+    assert all(secret not in code for code, _ in queue.fails)
+    records = [r for r in caplog.records if r.name == "dkms.worker" and r.exc_info]
+    assert records, "the stack trace must reach the private log"
+
+
+def test_clean_return_is_recorded_as_a_retryable_failure_never_a_success() -> None:
+    queue = FakeQueue([_lease()])
+    assert _scheduler(queue, ScriptedHandler(lambda lease, stop: None)).run_once() is True
+    assert queue.fails == [(HANDLER_RETURNED_CODE, True)]
+    assert not any("succeed" in call for call in queue.calls)
+
+
+def test_lease_lost_on_fail_is_swallowed() -> None:
+    queue = FakeQueue([_lease()])
+    queue.fail_error = LeaseLost(uuid4())
+    assert _scheduler(queue, ScriptedHandler(_raise(TerminalJobError("X1")))).run_once() is True
+
+
+def test_shutdown_with_inflight_job_past_deadline_abandons_without_fail_or_success() -> None:
+    queue = FakeQueue([_lease()])
+    stop = threading.Event()
+    release = threading.Event()
+    started = threading.Event()
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        started.set()
+        stop.set()  # the SIGTERM equivalent, raised while the handler is in flight
+        release.wait(BOUND)
+
+    handler = ScriptedHandler(body)
+    scheduler = _scheduler(
+        queue,
+        handler,
+        stop=stop,
+        clock=FakeClock(step=10.0),
+        shutdown_deadline_seconds=30.0,
+    )
+    try:
+        assert scheduler.run_once() is True
+        assert started.is_set()
+        assert handler.cancelled is True
+        assert queue.fails == []
+        assert "fail" not in queue.calls
+    finally:
+        release.set()
+
+
+def test_shutdown_within_deadline_lets_a_cooperative_handler_finish_and_record_failure() -> None:
+    queue = FakeQueue([_lease()])
+    stop = threading.Event()
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        stop.set()
+        raise RetryableJobError("SHUTDOWN_REQUESTED")
+
+    scheduler = _scheduler(
+        queue,
+        ScriptedHandler(body),
+        stop=stop,
+        clock=FakeClock(step=0.0),
+        shutdown_deadline_seconds=30.0,
+    )
+    assert scheduler.run_once() is True
+    assert queue.fails == [("SHUTDOWN_REQUESTED", True)]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"heartbeat_seconds": 120},
+        {"heartbeat_seconds": 0},
+        {"lease_seconds": 0},
+        {"shutdown_deadline_seconds": 0},
+    ],
+)
+def test_constructor_rejects_inconsistent_intervals(overrides: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        _scheduler(FakeQueue(), UnimplementedHandler(), **overrides)

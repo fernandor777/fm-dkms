@@ -591,3 +591,36 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   are left to claim. `reap` returns the number of jobs terminalized.
 - **Not in this issue:** the worker loop (016c) and publication (022). The reaper is the only path
   that terminalizes an expired lease at the attempt cap.
+- **Worker process shell (MVP-016c):** `python -m dkms.worker [--once]` (`dkms.worker.main`, module
+  `__main__`). It builds `Settings`, the lazy engine (`DKMS_DATABASE_URL`, the `dkms_runtime` DSN
+  only) and `UnitOfWork` exactly as the API does, then runs `Scheduler` (`dkms.worker.scheduler`).
+  `worker_id` is `<host>-<pid>-<8 hex>` (at most 128 characters, opaque). Exit codes: `0` clean exit
+  (including `--once` with no job, and a shutdown that abandons a job at the deadline), `1` runtime
+  failure (logged with a stack trace), `2` configuration error (no DSN, wrong driver, invalid
+  settings; the message names fields only, never values).
+- **Defaults** (from `Settings` unless noted): lease `DKMS_WORKER_LEASE_SECONDS`=120; heartbeat
+  `DKMS_WORKER_HEARTBEAT_SECONDS`=30 (the parent process heartbeats on its own thread, independent of
+  the handler); idle poll 1 s (constant `IDLE_POLL_SECONDS`, `Event.wait` so shutdown is prompt);
+  shutdown deadline 30 s (constant `SHUTDOWN_DEADLINE_SECONDS`, not a setting); reap limit 10 per
+  cycle, run before every claim. No Settings field was added.
+- **No-success rule:** nothing in this issue marks a job `SUCCEEDED`. A handler that returns normally
+  is recorded as a retryable failure with code `HANDLER_RETURNED`. Success is MVP-022.
+- **Handler contract** (`dkms.worker.handlers`): `JobHandler.handle(lease, should_stop) -> None`.
+  Raise `RetryableJobError(code)` (retry with attempts left, otherwise `DEAD`) or `TerminalJobError(code)`
+  (`DEAD` now). Any other exception is recorded as retryable `INTERNAL_ERROR`, and its stack trace goes
+  only to the private log `dkms.worker`. Codes match `[A-Z][A-Z0-9_]{0,127}`. The handler holds no DB
+  transaction and never touches `processing_jobs`. The placeholder `UnimplementedHandler` raises
+  `TerminalJobError('PIPELINE_NOT_IMPLEMENTED')`, so jobs fail visibly until MVP-021.
+- **Lease and shutdown rules:** a fenced heartbeat that returns `False` sets `should_stop()` to true,
+  stops heartbeating and suppresses any `fail` (a `LeaseLost` from `fail` is logged and ignored). A
+  stop request, or a lost lease, starts the shutdown deadline. A handler still running at the deadline
+  gets `cancel()` if it implements the optional `AbandonableJobHandler` protocol (the MVP-018 hook to
+  kill the OCR child process). The job is then abandoned: the fenced lease is left as it is for
+  recovery, with no failure and no success. Idle shutdown returns at once. A stop request before a
+  cycle claims nothing.
+- **Test seams** (honored only when `DKMS_ENVIRONMENT` is not `production`; ignored otherwise):
+  `DKMS_WORKER_TEST_HANDLER=block` selects `BlockingTestHandler`, which ignores `should_stop` and
+  blocks until killed. `DKMS_WORKER_TEST_SHUTDOWN_SECONDS=<float>` replaces the 30 s deadline. Neither
+  is read by the API.
+- **Compose:** the `worker` service in `compose.yaml` remains the placeholder entrypoint until MVP-021
+  wires the real pipeline. This issue changes neither `compose.yaml` nor the Dockerfile.
