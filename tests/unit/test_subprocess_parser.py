@@ -467,6 +467,83 @@ def test_should_stop_is_polled_and_kills_the_child(tmp_path: Path) -> None:
     assert _base_is_empty(tmp_path)
 
 
+def _race_leader_exit(parser: SubprocessDocumentParser, on_exit: Callable[[], None]) -> None:
+    """Make the supervise loop observe the leader's exit before it checks any stop request.
+
+    The wrapper waits (bounded) until the child leader has exited, runs ``on_exit`` (for example
+    ``cancel()``), and then calls the real ``_supervise``, whose loop ends at once through
+    ``leader_exited()``. This is the race where a stop lands as the child exits.
+    """
+    real_supervise = parser._supervise
+
+    def racing_supervise(run: object, timeout_seconds: int, should_stop: object) -> None:
+        end = time.monotonic() + BOUND
+        while not run.leader_exited():  # type: ignore[attr-defined]
+            if time.monotonic() > end:
+                raise AssertionError("child did not exit within the test bound")
+            time.sleep(0.01)
+        on_exit()
+        real_supervise(run, timeout_seconds, should_stop)  # type: ignore[arg-type]
+
+    parser._supervise = racing_supervise  # type: ignore[method-assign]
+
+
+def test_cancel_landing_as_child_exits_is_interrupted_not_resource_limit(tmp_path: Path) -> None:
+    parser = _parser(tmp_path, _command(SCRIPT_SIGKILL_SELF))
+    _race_leader_exit(parser, parser.cancel)
+    with pytest.raises(ParseInterrupted):
+        parser.parse(_input(tmp_path), MIME_TEXT_PLAIN, language_hint="en", timeout_seconds=30)
+    assert _base_is_empty(tmp_path)
+
+
+def test_should_stop_landing_as_child_exits_is_interrupted_not_resource_limit(
+    tmp_path: Path,
+) -> None:
+    parser = _parser(tmp_path, _command(SCRIPT_SIGKILL_SELF))
+    stop = threading.Event()
+    _race_leader_exit(parser, stop.set)
+    with pytest.raises(ParseInterrupted):
+        parser.parse(
+            _input(tmp_path),
+            MIME_TEXT_PLAIN,
+            language_hint="en",
+            timeout_seconds=30,
+            should_stop=stop.is_set,
+        )
+    assert _base_is_empty(tmp_path)
+
+
+def test_signal_death_without_any_stop_request_is_still_resource_limit(tmp_path: Path) -> None:
+    parser = _parser(tmp_path, _command(SCRIPT_SIGKILL_SELF))
+    with pytest.raises(ParseError) as caught:
+        parser.parse(
+            _input(tmp_path),
+            MIME_TEXT_PLAIN,
+            language_hint="en",
+            timeout_seconds=30,
+            should_stop=lambda: False,
+        )
+    assert caught.value.code is ParseErrorCode.PARSE_RESOURCE_LIMIT
+    assert caught.value.retryable is False
+    assert _base_is_empty(tmp_path)
+
+
+def test_stop_landing_as_successful_child_exits_keeps_the_document(tmp_path: Path) -> None:
+    """A child that exited 0 with a valid artifact is not reinterpreted by a late stop request."""
+    stop = threading.Event()
+    parser = _parser(tmp_path)
+    _race_leader_exit(parser, stop.set)
+    parsed = parser.parse(
+        _input(tmp_path),
+        MIME_TEXT_PLAIN,
+        language_hint="en",
+        timeout_seconds=60,
+        should_stop=stop.is_set,
+    )
+    assert parsed.canonical_text.startswith("Plain permit text.")
+    assert _base_is_empty(tmp_path)
+
+
 def test_should_stop_false_lets_a_real_text_parse_finish(tmp_path: Path) -> None:
     parser = _parser(tmp_path)
     parsed = parser.parse(

@@ -22,7 +22,9 @@ Guarantees:
 Child outcomes: exit 0 with a valid artifact returns the document. Exit 3 with a valid
 ``error.json`` raises that code. Killed by a signal the parent did not send raises
 ``PARSE_RESOURCE_LIMIT`` (terminal): SIGKILL is the OOM killer, SIGXCPU and SIGXFSZ are the
-limits. Any other exit, missing or invalid output, or spawn failure raises ``PARSE_CHILD_FAILED``
+limits. A negative code while ``cancel()`` or ``should_stop()`` requested a stop raises
+``ParseInterrupted`` instead, so a stop that lands as the child exits is not terminal.
+Any other exit, missing or invalid output, or spawn failure raises ``PARSE_CHILD_FAILED``
 with ``retryable=True``. Retries are bounded by the queue's ``max_attempts``, never by a loop in
 this module.
 """
@@ -399,7 +401,15 @@ class SubprocessDocumentParser:
                 self._active = None
             returncode = run.close()
             self._wait_group_gone(run.pgid)
+        if returncode < 0 and self._stop_requested(should_stop):
+            # cancel() or should_stop() can land just as the leader exits. The supervise loop then
+            # ends through leader_exited() without checking them, and the SIGKILL shows up here as
+            # a negative code. That is an interruption, not a resource limit.
+            raise ParseInterrupted()
         return _outcome(returncode, out_dir, expected_sha)
+
+    def _stop_requested(self, should_stop: Callable[[], bool] | None) -> bool:
+        return self._cancelled.is_set() or (should_stop is not None and should_stop())
 
     def _spawn(self, argv: list[str], env: dict[str, str], *, cwd: Path) -> _Running:
         with self._lock:
