@@ -1514,3 +1514,56 @@ Module: `src/dkms/adapters/db/postgres_search.py`. Function `keyword_candidates(
   identifier and reference ranking, filename and title equality, reference-only anchor, injection and
   punctuation inputs, unindexed and staged exclusion, owner/tenant/admin/collection/version parity
   with scope, subset of eligible, top 50, GIN usability).
+
+## Dense retrieval and fusion (MVP-026)
+
+Modules: `src/dkms/adapters/db/postgres_vector.py` (vector candidates, active profile lookup),
+`src/dkms/domain/fusion.py` (pure RRF), `src/dkms/application/search_service.py` (service and
+ranking). No route, DTO or hydration here (MVP-027). No ANN index, no reranker, no cache.
+
+- **Flow.** `SearchService.search(identity, command)`: `validate_search_command` first. Semantic and
+  hybrid embed the query before any DB transaction, through a bounded wait
+  (`embedding_timeout_seconds`, default 10). The embedder runs on a daemon thread, so a timeout raises
+  `EmbeddingUnavailable` and the request stops. The provider cannot be interrupted, and its own lock
+  still bounds the work. Then ONE `search_read_transaction` (REPEATABLE READ, READ ONLY) runs
+  `resolve_scope`, the lexical branch (keyword/hybrid), the active-profile check and the vector branch
+  (semantic/hybrid). Ranking runs after the transaction closes.
+- **Open-session entry point.** `select_candidates(session, identity, command, *, provider,
+  query_vector) -> CandidateSet` takes an open snapshot session and returns the scope plus both ordered
+  candidate lists. MVP-027 hydrates under the same session. `fuse_candidates(mode, candidates, *,
+  limit)` ranks them.
+- **Query vector.** Must be exactly 1024 finite floats with norm within 1e-3 of 1
+  (`validate_query_vector`). Violations raise `InvalidQueryVector`, a subclass of `EmbeddingError`. The
+  vector is never repaired and never replaced by a fake.
+- **Active profile.** `load_active_profile(session, tenant)` reads the tenant's single active
+  `embedding_profiles` row. `check_profile_matches(provider, profile)` must pass, or
+  `ProfileMismatchError` is raised. A tenant with no active profile also raises `ProfileMismatchError`.
+  The check runs after scope resolution, so authorization errors (`ScopeNotFound`) take precedence.
+- **Exact cosine candidates.** `vector_candidates_stmt(scope, query_vector, *, embedding_profile_id,
+  limit=50)` is built on `eligible_chunks_stmt(scope)`. It joins `chunk_embeddings` on tenant, chunk
+  and profile, and requires `index_generations.embedding_profile_id` to equal the same profile. It
+  orders by `embedding <=> :query ASC, chunk_id ASC` and applies `LIMIT 50` after the scope predicate.
+  `cosine_similarity = 1 - cosine_distance`.
+- **Keyword candidates.** Unchanged MVP-025 `keyword_candidates`, limit 50, on the same session.
+- **Ranking by mode.** Keyword: lexical order, `keyword_rank` (the `keyword_score`). Semantic: cosine
+  order, `cosine_similarity`. Hybrid: RRF with `k = 60` (`RRF_K`), ranks start at 1, an absent branch
+  contributes 0, duplicates across branches are merged by chunk ID, order is score DESC then chunk ID
+  ASC, and the user limit applies last. Each `SearchHit` carries its `score_type`, `rank` and `score`.
+  Scores are never returned without their type. Default mode is `hybrid` (set by the command
+  consumer, MVP-027).
+- **Failures.** Semantic or hybrid with no provider, a provider exception, or a timeout raises
+  `EmbeddingUnavailable` (mapped to 503 `EMBEDDING_UNAVAILABLE` in MVP-027). Keyword mode never calls
+  the provider and is unaffected. No hidden fallback between modes.
+- **Limits.** `KEYWORD_CANDIDATE_LIMIT` and `VECTOR_CANDIDATE_LIMIT` are both 50. `command.limit` is
+  1..50 (validated). No total counts are computed.
+- **Tests.** `tests/unit/test_rrf_fusion.py` (hand-calculated RRF, tie-break, dedup, limit, query-vector
+  validation, score-type naming, and service failures that happen before any database access),
+  `tests/unit/test_vector_search_sql.py` (compiled SQL: the eligible FROM and WHERE predicates are a
+  prefix of the vector statement; ORDER BY and LIMIT; bound-only payloads),
+  `tests/integration/test_vector_search.py` (controlled orthonormal vectors with known cosines: exact
+  order for alice, admin and other-tenant identities; hand-calculated hybrid score; keyword without
+  provider calls; provider outage typed and keyword unaffected; profile mismatch and missing profile;
+  authorization regression for private, other-tenant, staged and uploaded-only chunks; mixed unknown
+  collection gives `ScopeNotFound`; one document across two matching collections appears once;
+  explicit version scope). These vectors prove ordering and authorization only, not semantic quality
+  (MVP-031).
