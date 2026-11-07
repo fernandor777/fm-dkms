@@ -282,9 +282,10 @@ Responses:
 - `404 NOT_FOUND`: a collection or explicit version filter is missing, archived, not readable by you,
   or mixed with a valid one. The body is the same in every case, carries no IDs, and reports
   `detail: "Search scope not found."`.
-- `422 VALIDATION_ERROR`: the body or its filters are invalid.
+- `422 VALIDATION_ERROR`: the body or its filters are invalid, or the query text cannot be embedded
+  (empty after normalization). The detail is fixed and never echoes the query.
 - `503 EMBEDDING_UNAVAILABLE`: `semantic` or `hybrid` could not obtain a valid query embedding (model
-  not configured or not loadable, query timeout, profile mismatch). There is no fallback to another
+  not configured or not loadable, query timeout, profile mismatch, or a provider failure). There is no fallback to another
   mode and no fake vector. `keyword` is unaffected.
 
 Authorization is applied before any candidate is selected: the caller's tenant, document read policy

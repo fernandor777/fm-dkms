@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -21,11 +21,11 @@ from pydantic import SecretStr
 from dkms.adapters.db.scope import ScopeNotFound
 from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
 from dkms.api.services import ServiceContainer, build_query_embedder
-from dkms.application.search_service import CitedChunk
+from dkms.application.search_service import CitedChunk, SearchService
 from dkms.config import Settings
 from dkms.domain.search import ScoreType, SearchCommand
 from dkms.main import create_app
-from dkms.ports.embeddings import EmbeddingUnavailable, ProfileMismatchError
+from dkms.ports.embeddings import EmbeddingInputError, EmbeddingUnavailable, ProfileMismatchError
 
 HEADERS = {"X-User-Id": "user-alice", "X-Tenant-Id": "tenant-a"}
 QUERY = "SECRET_QUERY_TEXT_4242 requisitos"
@@ -230,3 +230,68 @@ def test_missing_model_manifest_means_no_query_embedder(tmp_path: Path) -> None:
 def test_production_never_gets_the_fake_query_embedder() -> None:
     settings = _settings(environment="production", embedding_backend="bge_m3")
     assert not isinstance(build_query_embedder(settings), FakeEmbeddingProvider)
+
+
+class _ProviderDouble:
+    """Query provider double: returns ``vector`` or raises ``error``. Never reached in keyword."""
+
+    model_id = "m"
+    model_revision = "r"
+    dimensions = 1024
+    preprocessing_hash = "0" * 64
+
+    def __init__(
+        self, *, vector: list[float] | None = None, error: Exception | None = None
+    ) -> None:
+        self._vector = vector
+        self._error = error
+
+    def embed_documents(self, texts: Any) -> list[list[float]]:
+        raise AssertionError("query path must not embed documents")
+
+    def embed_query(self, query: str) -> list[float]:
+        if self._error is not None:
+            raise self._error
+        return cast(list[float], self._vector)
+
+
+def _client_with_provider(provider: _ProviderDouble) -> TestClient:
+    # Real SearchService: semantic/hybrid fail in the embedding step, before any DB session is used.
+    service = SearchService(cast(Any, None), embedder=provider)
+    settings = _settings()
+    services = ServiceContainer(settings, search_service=service)  # type: ignore[arg-type]
+    return TestClient(create_app(settings, services=services), raise_server_exceptions=False)
+
+
+def test_invalid_query_vector_is_503_embedding_unavailable() -> None:
+    client = _client_with_provider(_ProviderDouble(vector=[1.0, 0.0]))
+    response = _post(client, {"query": QUERY, "mode": "semantic"})
+    assert response.status_code == 503, response.text
+    assert response.json()["code"] == "EMBEDDING_UNAVAILABLE"
+    assert QUERY not in response.text
+
+
+def test_non_embedding_provider_exception_is_sanitized_503() -> None:
+    client = _client_with_provider(_ProviderDouble(error=RuntimeError("boom /secret/path")))
+    response = _post(client, {"query": QUERY, "mode": "hybrid"})
+    assert response.status_code == 503, response.text
+    body = response.json()
+    assert body["code"] == "EMBEDDING_UNAVAILABLE"
+    assert body["detail"] == (
+        "Query embedding is unavailable. Use mode=keyword, which does not need it."
+    )
+    assert "boom" not in response.text
+    assert "/secret/path" not in response.text
+    assert QUERY not in response.text
+
+
+def test_embedding_input_error_is_422_validation_error_with_fixed_detail() -> None:
+    client = _client_with_provider(_ProviderDouble(error=EmbeddingInputError("input 0 is empty")))
+    response = _post(client, {"query": QUERY, "mode": "semantic"})
+    assert response.status_code == 422, response.text
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["detail"] == "Query text cannot be embedded. Send a non-empty query."
+    assert "input 0" not in response.text
+    assert QUERY not in response.text

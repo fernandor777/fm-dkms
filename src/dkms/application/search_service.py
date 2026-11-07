@@ -16,6 +16,7 @@ no hidden fallback between modes, no cache and no fake vector in this module.
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 from collections.abc import Sequence
@@ -201,13 +202,18 @@ def fuse_candidates(mode: str, candidates: CandidateSet, *, limit: int) -> list[
     ]
 
 
+QUERY_EMBEDDING_FAILED_MESSAGE: Final = "query embedding failed"
+
+logger = logging.getLogger("dkms.application.search")
+
+
 class _QueryEmbedding:
     """Outcome slot shared with the embedding thread."""
 
     def __init__(self) -> None:
         self.done = threading.Event()
         self.vector: list[float] | None = None
-        self.error: BaseException | None = None
+        self.error: Exception | None = None
 
 
 class SearchService:
@@ -304,9 +310,10 @@ class SearchService:
         slot = _QueryEmbedding()
 
         def run() -> None:
+            # Exception only: BaseException (KeyboardInterrupt, SystemExit) is never captured here.
             try:
                 slot.vector = list(provider.embed_query(query))
-            except BaseException as exc:
+            except Exception as exc:
                 slot.error = exc
             finally:
                 slot.done.set()
@@ -316,7 +323,12 @@ class SearchService:
             # The provider cannot be interrupted; its own lock bounds the work. The request stops.
             raise EmbeddingUnavailable("query embedding timed out")
         if slot.error is not None:
-            raise slot.error
+            if isinstance(slot.error, EmbeddingError):
+                raise slot.error
+            # Any other provider failure (torch, OOM, loader) becomes the typed unavailable error.
+            # The message is fixed; only the exception class name is logged, never the query.
+            logger.warning("query embedding failed: %s", type(slot.error).__name__)
+            raise EmbeddingUnavailable(QUERY_EMBEDDING_FAILED_MESSAGE) from slot.error
         if slot.vector is None:  # pragma: no cover - set on success
             raise InvalidQueryVector("query embedding returned no vector")
         return validate_query_vector(slot.vector)

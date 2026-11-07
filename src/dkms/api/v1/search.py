@@ -7,7 +7,8 @@ candidates and hydration (see ``dkms.application.search_service``).
 
 Errors:
 
-- 422 ``VALIDATION_ERROR``: request or domain validation failed (fixed text, no input echoed).
+- 422 ``VALIDATION_ERROR``: request or domain validation failed, or the query text is not
+  embeddable (empty after normalization). Fixed text, no input echoed.
 - 404 ``NOT_FOUND``: any unauthorized, missing, archived or mixed collection/version filter. One
   body for every cause, with no IDs.
 - 503 ``EMBEDDING_UNAVAILABLE``: semantic or hybrid could not obtain a valid query embedding (no
@@ -34,7 +35,7 @@ from dkms.application.search_service import CitedChunk
 from dkms.domain import ValidationError
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import MAX_SEARCH_SNIPPET_CHARS, SearchMode
-from dkms.ports.embeddings import EmbeddingError
+from dkms.ports.embeddings import EmbeddingError, EmbeddingInputError
 
 __all__ = ["router", "snippet_for"]
 
@@ -44,6 +45,7 @@ SCOPE_NOT_FOUND_DETAIL: Final = "Search scope not found."
 EMBEDDING_UNAVAILABLE_DETAIL: Final = (
     "Query embedding is unavailable. Use mode=keyword, which does not need it."
 )
+QUERY_NOT_EMBEDDABLE_DETAIL: Final = "Query text cannot be embedded. Send a non-empty query."
 INDEX_NOTE: Final = (
     "Results reflect the currently published index for each document at query time. This is a "
     "ranked top-k list: it is not exhaustive and carries no total count."
@@ -130,6 +132,9 @@ async def search_knowledge(
         raise ProblemError(ErrorCode.NOT_FOUND, SCOPE_NOT_FOUND_DETAIL) from None
     except ValidationError:
         raise ProblemError(ErrorCode.VALIDATION_ERROR) from None
+    except EmbeddingInputError:
+        # The query text itself cannot be embedded (empty after normalization): a caller error.
+        raise ProblemError(ErrorCode.VALIDATION_ERROR, QUERY_NOT_EMBEDDABLE_DETAIL) from None
     except EmbeddingError:
         raise ProblemError(ErrorCode.EMBEDDING_UNAVAILABLE, EMBEDDING_UNAVAILABLE_DETAIL) from None
     return SearchResponse(

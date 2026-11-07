@@ -559,6 +559,26 @@ def test_embedding_unavailable_is_503_for_semantic_and_hybrid_while_keyword_work
     assert keyword.json()["results"]
 
 
+class _RaisingQueryEmbedder(LabelledFakeQueryEmbedder):
+    """Provider whose query call fails with a non-EmbeddingError (torch/loader style)."""
+
+    def embed_query(self, query: str) -> list[float]:
+        raise RuntimeError("boom /secret/path")
+
+
+def test_provider_failure_is_503_for_semantic_and_keyword_still_200(world: World) -> None:
+    client = _client(world, embedder=_RaisingQueryEmbedder())
+    semantic = _search(client, {"query": MARKER, "mode": "semantic"}, tenant=world.tenant)
+    body = _assert_problem(semantic, 503, "EMBEDDING_UNAVAILABLE")
+    assert "boom" not in semantic.text and "/secret/path" not in semantic.text
+    assert body["detail"] == (
+        "Query embedding is unavailable. Use mode=keyword, which does not need it."
+    )
+    keyword = _search(client, {"query": MARKER, "mode": "keyword"}, tenant=world.tenant)
+    assert keyword.status_code == 200, keyword.text
+    assert keyword.json()["results"]
+
+
 def test_no_match_is_200_with_empty_results(world: World) -> None:
     response = _search(
         _client(world),

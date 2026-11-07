@@ -8,6 +8,7 @@ Hand calculation (k = 60, ranks from 1):
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import uuid
@@ -30,7 +31,7 @@ from dkms.application.search_service import (
 from dkms.domain.fusion import RRF_K, fuse_rrf
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import ScoreType, SearchCommand, SearchFilters
-from dkms.ports.embeddings import EmbeddingUnavailable
+from dkms.ports.embeddings import EmbeddingError, EmbeddingUnavailable
 
 pytestmark = [pytest.mark.security]
 
@@ -274,3 +275,46 @@ def test_keyword_mode_with_no_provider_needs_no_embedding() -> None:
 def test_service_rejects_non_positive_timeout() -> None:
     with pytest.raises(ValueError):
         SearchService(_no_db(), embedder=None, embedding_timeout_seconds=0)
+
+
+def test_non_embedding_provider_exception_is_wrapped_with_fixed_message(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = _RecordingProvider(error=RuntimeError("boom /secret/path"))
+    service = SearchService(_no_db(), embedder=provider)
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(EmbeddingUnavailable) as info:
+        service.search(_identity(), _command("semantic"))
+    assert str(info.value) == "query embedding failed"
+    assert isinstance(info.value.__cause__, RuntimeError)
+    assert "boom" not in caplog.text and "/secret/path" not in caplog.text
+
+
+def test_base_exception_in_provider_is_not_captured_as_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The embedding thread catches Exception only. A KeyboardInterrupt is not stored in the slot
+    # and is not re-raised in the caller; it escapes the daemon thread (observed via excepthook).
+    seen: list[type[BaseException]] = []
+    thread_done = threading.Event()
+
+    def record(args: threading.ExceptHookArgs) -> None:
+        seen.append(args.exc_type)
+        thread_done.set()
+
+    monkeypatch.setattr(threading, "excepthook", record)
+
+    class _Interrupting(_RecordingProvider):
+        def embed_query(self, query: str) -> list[float]:
+            self.calls += 1
+            raise KeyboardInterrupt
+
+    service = SearchService(_no_db(), embedder=_Interrupting())
+    with pytest.raises(EmbeddingError) as info:
+        service.search(_identity(), _command("semantic"))
+    # Not wrapped as EmbeddingUnavailable: the slot is empty, so the caller hits the no-vector
+    # branch (InvalidQueryVector, still an EmbeddingError). The interrupt itself is never re-raised.
+    assert not isinstance(info.value, EmbeddingUnavailable)
+    assert not isinstance(info.value, KeyboardInterrupt)
+    assert thread_done.wait(5)
+    assert seen == [KeyboardInterrupt]

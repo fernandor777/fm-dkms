@@ -1551,9 +1551,13 @@ ranking). No route, DTO or hydration here (MVP-027). No ANN index, no reranker, 
   ASC, and the user limit applies last. Each `SearchHit` carries its `score_type`, `rank` and `score`.
   Scores are never returned without their type. Default mode is `hybrid` (set by the command
   consumer, MVP-027).
-- **Failures.** Semantic or hybrid with no provider, a provider exception, or a timeout raises
-  `EmbeddingUnavailable` (mapped to 503 `EMBEDDING_UNAVAILABLE` in MVP-027). Keyword mode never calls
-  the provider and is unaffected. No hidden fallback between modes.
+- **Failures.** Semantic or hybrid with no provider, or a timeout, raises `EmbeddingUnavailable`
+  (mapped to 503 `EMBEDDING_UNAVAILABLE` in MVP-027). The embedder runs on a daemon thread that catches
+  `Exception` only: an `EmbeddingError` from the provider is re-raised as is, and any other provider
+  exception (torch, OOM, loader) is raised as `EmbeddingUnavailable("query embedding failed")` with the
+  original exception chained as `__cause__`. Only the exception class name is logged, never the query
+  or the provider text. `BaseException` (`KeyboardInterrupt`, `SystemExit`) is not captured. Keyword
+  mode never calls the provider and is unaffected. No hidden fallback between modes.
 - **Limits.** `KEYWORD_CANDIDATE_LIMIT` and `VECTOR_CANDIDATE_LIMIT` are both 50. `command.limit` is
   1..50 (validated). No total counts are computed.
 - **Tests.** `tests/unit/test_rrf_fusion.py` (hand-calculated RRF, tie-break, dedup, limit, query-vector
@@ -1584,9 +1588,12 @@ The public description is in `docs/api.md`.
   thread. Keyword never calls the provider. There is no hidden fallback between modes and no fake
   vector on the production path.
 - **Errors.** `ScopeNotFound` -> 404 `NOT_FOUND` with the fixed detail `Search scope not found.`
-  `ValidationError` -> 422 `VALIDATION_ERROR` with a fixed detail. Any `EmbeddingError` (unavailable,
-  profile mismatch, invalid vector) -> 503 `EMBEDDING_UNAVAILABLE` with a fixed detail. None of these
-  bodies carries an ID, a model path or a traceback.
+  `ValidationError` -> 422 `VALIDATION_ERROR` with a fixed detail. `EmbeddingInputError` (the query text
+  is not embeddable: empty after normalization) -> 422 `VALIDATION_ERROR` with the fixed detail
+  `Query text cannot be embedded. Send a non-empty query.`; it is a caller error, not a provider outage.
+  Any other `EmbeddingError` (unavailable, profile mismatch, invalid vector, wrapped provider failure)
+  -> 503 `EMBEDDING_UNAVAILABLE` with a fixed detail. None of these bodies carries an ID, a query, a
+  model path or a traceback.
 - **Snippet.** Plain text: `content[:600]` (Unicode characters of the canonical chunk text). No markup
   is generated, and no answer is generated.
 - **Citations.** `document_url` and `version_content_url` are relative paths. `page_start`/`page_end`
