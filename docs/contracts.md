@@ -1463,3 +1463,54 @@ ranking; those issues only add ORDER/LIMIT, columns or score joins to the statem
   `tests/integration/test_search_scope.py` (exact expected sets from the version's active generation,
   whole-request 404 cases, membership changes without reindex, hydration, the repeatable-read
   concurrent detach/archive case, injection strings through PostgreSQL).
+
+## Lexical candidates (MVP-025)
+
+Module: `src/dkms/adapters/db/postgres_search.py`. Function `keyword_candidates(session, scope, query,
+*, limit=50) -> list[KeywordCandidate]` runs on the MVP-024 snapshot session with a resolved
+`SearchScope`. `keyword_candidates_stmt(scope, query, limit=50)` returns the same statement as a
+`Select`. It has no route and no fusion. MVP-026 consumes the list.
+
+- **Candidate source.** Both branches start from `eligible_chunks_stmt(scope)`. The module adds no
+  tenant, owner, visibility, lifecycle, generation or collection predicate of its own.
+- **Lexical branch.** An eligible chunk matches when either holds:
+  - FTS in its own language config: `search_vector @@ websearch_to_tsquery(cfg, query)` where
+    `language_config = cfg`, for `cfg` in `english`, `spanish`, `simple` (the fixed allowlist, matching
+    `language_config_for`: en->english, es->spanish, und->simple). A chunk is never matched with a
+    foreign config.
+  - The identifier vector: `identifier_vector @@ websearch_to_tsquery('simple', query)`.
+  - Or its document's exact match: `lower(btrim(documents.title))`, `lower(btrim(
+    document_versions.original_filename))` (the chunk's own, authorized version) or
+    `lower(btrim(document_references.ref_id))` equals the normalized query.
+- **Exact flag (`exact_match`).** True when the document's title, filename or reference equals the
+  normalized query, or the query is identifier-like and its tokens occur adjacently in the chunk
+  (`identifier_vector @@ phraseto_tsquery('simple', query)`). A query is identifier-like when it
+  contains a character that is neither a letter nor whitespace (digit, `-`, `/`, `.`, ...). A plain word
+  never makes a chunk exact through content alone.
+- **Normalization.** `normalize_exact_term`: NFC, runs of whitespace collapsed, trimmed, lower-cased.
+  Empty results and results longer than 512 characters match nothing. Comparison is literal equality
+  (no LIKE, no regex, no escaping required). Query text, normalized terms and config names are bound
+  parameters. Config names come only from the fixed allowlist.
+- **Anchor for exact-only document hits.** When title, filename or reference matches, no chunk of the
+  document's active generation is a lexical match, and the chunk has the lowest ordinal in that
+  generation, that chunk is returned as the citation anchor with `exact_match=True` and
+  `keyword_score=0.0`.
+- **Score.** `keyword_score` is `GREATEST(ts_rank_cd(search_vector, own-config query),
+  ts_rank_cd(identifier_vector, simple query))`, a `float` (named `keyword_rank` at the API layer). It is
+  0.0 for anchors and for exact-only matches.
+- **Ordering and limit.** `ORDER BY exact_match DESC, keyword_score DESC, chunk_id ASC`, then
+  `LIMIT 50` (`KEYWORD_CANDIDATE_LIMIT`). The two branches are combined with `UNION ALL`. They are disjoint, so
+  each chunk appears at most once. `LIMIT` applies only after the scope predicate. `rank_position` is
+  1-based and assigned after the query. No total count is computed.
+- **Empty or stopword-only queries.** Punctuation-only or stopword-only input produces no FTS match
+  and an empty list, not a SQL error. Exact title/filename/reference equality can still produce
+  results for such a query.
+- **Indexes.** `ix_chunks_search_vector` and `ix_chunks_identifier_vector` (GIN, migration 0003) serve the
+  FTS predicates. The integration test checks GIN usability with `enable_seqscan=off` on the
+  predicate form. No fixed plan is asserted.
+- **Tests.** `tests/unit/test_postgres_search_sql.py` (compiled SQL: shared predicates in both branches,
+  bound payloads, no LIKE/regex, allowlist, normalization, identifier-like rule, ordering and limit).
+  `tests/integration/test_postgres_search.py` (real PostgreSQL: en/es stemming and accents,
+  identifier and reference ranking, filename and title equality, reference-only anchor, injection and
+  punctuation inputs, unindexed and staged exclusion, owner/tenant/admin/collection/version parity
+  with scope, subset of eligible, top 50, GIN usability).
