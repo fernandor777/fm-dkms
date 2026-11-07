@@ -87,6 +87,8 @@ class ParseErrorCode(StrEnum):
     TOO_MANY_PAGES = "TOO_MANY_PAGES"
     DOCX_LIMIT_EXCEEDED = "DOCX_LIMIT_EXCEEDED"
     NO_EXTRACTABLE_TEXT = "NO_EXTRACTABLE_TEXT"
+    # OCR (MVP-018b). Retryable only when the Tesseract process failed at run time.
+    OCR_UNAVAILABLE = "OCR_UNAVAILABLE"
 
 
 # Fixed messages only: a parse error never echoes document content or offsets.
@@ -102,15 +104,21 @@ _MESSAGES: Final[dict[ParseErrorCode, str]] = {
     ParseErrorCode.TOO_MANY_PAGES: "The document exceeds the page limit.",
     ParseErrorCode.DOCX_LIMIT_EXCEEDED: "The DOCX package exceeds an expansion limit.",
     ParseErrorCode.NO_EXTRACTABLE_TEXT: "The document contains no extractable text.",
+    ParseErrorCode.OCR_UNAVAILABLE: "Optical character recognition is unavailable.",
 }
 
 
 class ParseError(Exception):
-    """Typed parse failure. ``code`` is a public upper-snake code; the message is fixed."""
+    """Typed parse failure. ``code`` is a public upper-snake code; the message is fixed.
 
-    def __init__(self, code: ParseErrorCode) -> None:
+    ``retryable`` is False unless the caller knows a later attempt may succeed (MVP-018b uses it
+    for a Tesseract process that failed at run time; a missing binary or data is not retryable).
+    """
+
+    def __init__(self, code: ParseErrorCode, *, retryable: bool = False) -> None:
         super().__init__(_MESSAGES[code])
         self.code = code
+        self.retryable = retryable
 
 
 @dataclass(frozen=True)

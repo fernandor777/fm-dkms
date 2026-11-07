@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+import zlib
 from collections.abc import Sequence
 
 from fixtures.uploads.builders import CONTENT_TYPES_XML, ROOT_RELS_XML, make_zip
@@ -113,6 +114,90 @@ def build_native_pdf() -> bytes:
 def build_blank_pdf() -> bytes:
     """One page with no text operators: extraction must come back empty."""
     return _assemble_pdf(_pages_objects([b""]))
+
+
+# Scanned (image-only) PDFs, MVP-018b -------------------------------------------------------
+# Rendered with Pillow into an 8-bit grayscale raster at
+# 300 DPI on US Letter, and embedded as a Flate-compressed image XObject. The PDF bytes are
+# deterministic (no timestamps, fixed zlib level): two builds of the same input are identical.
+
+OCR_ENGLISH_PHRASE = "The quarterly permit review was approved"
+OCR_SPANISH_PHRASE = "La licencia de construcción fue aprobada para el niño"
+MIXED_PAGE1_PHRASE = ENGLISH_PHRASE
+_SCAN_DPI = 300
+_SCAN_WIDTH_PX = 2550  # 8.5 in at 300 DPI
+_SCAN_HEIGHT_PX = 3300  # 11 in at 300 DPI
+_SCAN_FONT_PX = 84  # about 20 pt at 300 DPI: a clean, legible body size
+# DejaVu Sans (fonts-dejavu-core, present in the ML images from the dated Debian snapshot). It has
+# the Latin-1 glyphs the Spanish fixture needs; Pillow's bundled default font does not (ó and ñ
+# render as boxes). A missing font fails the fixture loudly rather than changing the glyphs.
+_SCAN_FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+_SCAN_TEXT_XY = (200, 400)
+_SCAN_DRAW = b"q 612 0 0 792 0 0 cm /Im0 Do Q\n"
+
+
+def _render_scan(text: str | None) -> bytes:
+    """Grayscale raster of one page at 300 DPI (white page when ``text`` is None)."""
+    from PIL import Image, ImageDraw, ImageFont  # Pillow ships with the ml extra (Docling)
+
+    image = Image.new("L", (_SCAN_WIDTH_PX, _SCAN_HEIGHT_PX), 255)
+    if text is not None:
+        font = ImageFont.truetype(_SCAN_FONT_PATH, _SCAN_FONT_PX)
+        ImageDraw.Draw(image).text(_SCAN_TEXT_XY, text, fill=0, font=font)
+    return image.tobytes()
+
+
+def _image_stream(raw: bytes) -> bytes:
+    compressed = zlib.compress(raw, 9)
+    header = (
+        b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
+        b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n"
+        % (_SCAN_WIDTH_PX, _SCAN_HEIGHT_PX, len(compressed))
+    )
+    return header + compressed + b"\nendstream"
+
+
+def build_scanned_pdf(text: str) -> bytes:
+    """One image-only page: ``text`` rendered as pixels, with no text layer at all."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>",
+        _image_stream(_render_scan(text)),
+        _stream(_SCAN_DRAW),
+    ]
+    return _assemble_pdf(objects)
+
+
+def build_blank_scan_pdf() -> bytes:
+    """One image-only page with a white raster: OCR finds no text, so extraction is empty."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>",
+        _image_stream(_render_scan(None)),
+        _stream(_SCAN_DRAW),
+    ]
+    return _assemble_pdf(objects)
+
+
+def build_mixed_pdf() -> bytes:
+    """Page 1 native text (no image); page 2 image-only scan of ``OCR_ENGLISH_PHRASE``."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>",
+        _stream(_show(72, 720, 14, MIXED_PAGE1_PHRASE)),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /XObject << /Im0 7 0 R >> >> /Contents 8 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        _image_stream(_render_scan(OCR_ENGLISH_PHRASE)),
+        _stream(_SCAN_DRAW),
+    ]
+    return _assemble_pdf(objects)
 
 
 def build_encrypted_looking_pdf() -> bytes:

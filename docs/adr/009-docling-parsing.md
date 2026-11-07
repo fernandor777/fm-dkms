@@ -56,3 +56,52 @@ artifacts path, no remote enrichment and no implicit fetch at runtime.
 - **Network-based lazy loading with a cache.** Same problems plus a network dependency in the worker.
   Rejected.
 - **Pinning only the Python package.** Does not pin model weights. Rejected.
+
+## Addendum: bilingual OCR (MVP-018b)
+
+Status: accepted (MVP-018b). Date: 2026-11-06. This addendum extends the decision above; it does not
+replace it. Where it conflicts with the text above, this addendum applies.
+
+- **Engine.** Docling 2.147.0 Tesseract CLI engine (`TesseractCliOcrOptions`), with the system
+  Tesseract 5.3.0 in the worker image (`tesseract-ocr` 5.3.0-2, `libtesseract5` 5.3.0-2,
+  `tesseract-ocr-eng` and `tesseract-ocr-spa` 1:4.1.0-2, `tesseract-ocr-osd` 1:4.1.0-2). Languages are
+  `eng` and `spa` in that order, always. The language hint does not change OCR.
+- **Minimal OCR setting.** `OcrMode.DEFAULT` with `force_full_page_ocr` and
+  `replace_broken_text_layer` both off, and `scale` 3.0. Docling then OCRs only the regions it selects
+  (bitmaps and regions without visible text). Native-text pages without image regions are not OCR'd.
+  Forcing full-page OCR was rejected: it re-reads native text and costs more time for no gain on the
+  fixtures.
+- **Local data and pins.** The system tessdata directory is passed explicitly. Nothing is downloaded.
+  The pins are constants in `adapters/parsing/tesseract.py` (the Tesseract version line and the SHA-256 of
+  `eng.traineddata` and `spa.traineddata`), not entries in `models/manifest.json`. The Tesseract data is
+  shipped by Debian packages from the dated snapshot in the Dockerfile `ocr` stage, not from a Hugging
+  Face revision, so the manifest schema (which describes revisions and licenses) was not extended for it.
+  The pins are reviewed with the Dockerfile. Each parse verifies the installed files and the binary
+  version against the pins and fails closed (`ModelArtifactError`) on any difference.
+- **Observed in the image** (computed inside `dkms/test-ml:dev` on 2026-11-06):
+  - `tesseract --version`: `tesseract 5.3.0` (leptonica 1.82.0).
+  - `eng.traineddata` SHA-256 `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`.
+  - `spa.traineddata` SHA-256 `6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464`.
+  - `osd.traineddata` SHA-256 `9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff` (present, not pinned).
+  - Packages (`dpkg -l`): `libtesseract5` 5.3.0-2, `tesseract-ocr` 5.3.0-2, `tesseract-ocr-eng`
+    1:4.1.0-2, `tesseract-ocr-osd` 1:4.1.0-2, `tesseract-ocr-spa` 1:4.1.0-2, `fonts-dejavu-core` 2.37-6
+    (used only by the test fixtures).
+  - Python: `docling` 2.147.0, `docling-core` 2.106.0, `pillow` 13.0.0.
+- **Options hash.** The fingerprint now records `do_ocr: true` and the `ocr` object (engine, languages,
+  mode, flags, scale, psm, Tesseract version line, traineddata hashes). The MVP-018a fingerprint is
+  no longer produced.
+- **Provenance.** PDF OCR blocks keep page, bbox and origin and carry `"ocr": true` in the locator. No
+  `ocr_confidence` is recorded: Docling keeps per-word confidence only per cell and reports a per-page
+  mean, neither of which is a per-block value. The `ocr_used` warning is added when any block is OCR'd.
+  Limitation: Docling marks OCR per page, so every block on a page where OCR produced text is marked,
+  including native blocks on a mixed page. The artifact schema stays at version 1 with optional
+  locator keys.
+- **Failures.** `OCR_UNAVAILABLE` is a new public code. It is not retryable for a missing binary, missing
+  data or a converter that cannot start. It is retryable when a Tesseract run fails during a conversion;
+  in that case the whole document fails rather than indexing partial OCR. Messages never include paths,
+  stderr or content.
+- **Not changed.** DOCX (no OCR of embedded images), the manifest schema, `uv.lock`, the Dockerfile,
+  migrations. The Dockerfile's `DOCLING_ARTIFACTS_PATH=/models/docling` note from the original decision
+  still applies.
+- **Still deferred.** Subprocess isolation with timeouts and memory limits (MVP-018c). Per-region
+  confidence, if a later decision needs it, would require a Docling-level hook and its own ADR.

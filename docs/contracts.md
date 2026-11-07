@@ -754,7 +754,7 @@ into the worker here. Stdlib only.
 
 Implemented in `adapters/parsing/docling.py` (`DoclingDocumentParser`, an in-process class that
 MVP-018c will run in a child process) with the pure conversion helpers in the same module. Scope:
-native-text PDF and DOCX only. OCR is off (MVP-018b). Decisions: ADR 009.
+native-text PDF and DOCX only. OCR was off here and is enabled by MVP-018b (see below). Decisions: ADR 009.
 
 - **Pins.** `docling==2.147.0` (lock). Parser identity: `parser_id` `docling`, `parser_version` is
   the installed Docling version. `options_hash` is the SHA-256 of canonical JSON (sorted keys,
@@ -763,6 +763,8 @@ native-text PDF and DOCX only. OCR is off (MVP-018b). Decisions: ADR 009.
   `max_docx_uncompressed_bytes`, `max_docx_entries`, `max_compression_ratio`), `do_ocr` (false),
   `enable_remote_services` (false), the enrichment switches (all false), `docling_version`,
   `normalization` (`NFC`), `table_structure` (`tableformer-accurate`) and `linearization`.
+  MVP-018b changed `do_ocr` to true and added the `ocr` object (see the MVP-018b section); the
+  MVP-018a fingerprint is no longer produced.
 - **Artifacts.** `models/manifest.json` lists five files in `docling` (`docling-project--docling-layout-heron`:
   `config.json`, `model.safetensors`, `preprocessor_config.json`; `docling-project--docling-models`:
   `model_artifacts/tableformer/accurate/tableformer_accurate.safetensors` and `tm_config.json`). Each
@@ -837,3 +839,76 @@ native-text PDF and DOCX only. OCR is off (MVP-018b). Decisions: ADR 009.
   paragraphs (English and Spanish with accents) and a ruled table on page 2; an encrypted-looking PDF
   (a standard security dictionary with no password); a truncated PDF; a garbage PDF with a PDF header;
   a blank PDF; a structured DOCX (two heading levels, two paragraphs, one table); and a DOCX zip bomb.
+
+## Bilingual OCR (MVP-018b)
+
+Implemented in `adapters/parsing/docling.py` (OCR options, error mapping, provenance) and
+`adapters/parsing/tesseract.py` (pins and pure checks, no Docling import). Decisions: ADR 009
+addendum. Scope: PDF only. DOCX is unchanged.
+
+- **Engine and languages.** Docling's Tesseract CLI engine (`TesseractCliOcrOptions`, `tesseract_cmd`
+  `tesseract`). Languages are always `eng` then `spa` (`OCR_LANGUAGES`). The document's
+  `language_hint` does not change OCR; it only sets `ParsedDocument.language`. Tessdata comes from the
+  explicit system directory `/usr/share/tesseract-ocr/5/tessdata` (`--tessdata-dir`). Nothing is
+  downloaded and no remote service is used.
+- **OCR mode (minimal setting).** Docling `OcrMode.DEFAULT`, `force_full_page_ocr` false,
+  `replace_broken_text_layer` false, `scale` 3.0 (216 DPI, Docling's default, pinned). Docling then
+  OCRs only regions it selects: layout clusters that overlap a bitmap, and clusters without visible
+  text. A native-text page with no image region is not OCR'd. Full-page forcing was rejected because
+  it would re-OCR native text pages (more time, lower accuracy). `replace_broken_text_layer` was not
+  needed by the fixtures.
+- **Pins.** `TESSERACT_VERSION_LINE` `tesseract 5.3.0` (first line of `tesseract --version`).
+  `TRAINEDDATA_SHA256`: `eng` `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`,
+  `spa` `6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464`. `osd.traineddata` must
+  be present (Docling's orientation probe) and is not hashed. The pins live in code, not in
+  `models/manifest.json`, because the Tesseract data comes from Debian packages in a dated snapshot
+  (Dockerfile `ocr` stage) and not from a Hugging Face revision; changing the manifest schema for
+  this was not done.
+- **Verification before each PDF conversion (once per parser instance).** `verify_traineddata` checks
+  the files exist (missing: `OCR_UNAVAILABLE`, not retryable) and match the pins (mismatch:
+  `ModelArtifactError`). `probe_tesseract` runs `tesseract --version` without a shell and compares the
+  first line with the pin (missing binary: `OCR_UNAVAILABLE`, not retryable; non-zero exit or
+  timeout: `OCR_UNAVAILABLE`, retryable; other version: `ModelArtifactError`). No path, stderr or
+  file content is put in a public message.
+- **Options hash.** The payload gains `do_ocr: true` and `ocr`: `engine` (`tesseract-cli`),
+  `languages` (`["eng","spa"]`), `mode` (`default`), `force_full_page_ocr` (false),
+  `replace_broken_text_layer` (false), `scale` (3.0), `psm` (null), `tesseract_version` (the pin
+  line) and `traineddata_sha256` (the two pins, keys sorted). It is built from the pins, so it is
+  computable without reading files, and a successful parse always matches the pins. Any change to
+  these values changes `options_hash` and therefore the pipeline fingerprint.
+- **Errors.** New `ParseErrorCode.OCR_UNAVAILABLE` (message `Optical character recognition is
+  unavailable.`). `ParseError` has a `retryable` attribute (default false). Retryable is true only when
+  a Tesseract run fails during a conversion (Docling logs `tesseract OCR failed` for each region it
+  skips; the adapter counts those records through a private logging handler and fails the whole
+  document, so an incomplete OCR is never indexed). A converter that cannot be built (Docling refuses
+  to start the Tesseract engine) is `OCR_UNAVAILABLE`, not retryable, with the detail logged
+  privately. An empty OCR result is `NO_EXTRACTABLE_TEXT` (terminal), as for any empty document.
+- **Provenance.** An OCR block is a PDF block with `page`, `bbox` and `origin` plus `"ocr": true` in
+  `source_locator`. The marker is written only as `true`, never `false`, and requires `page`.
+  Docling reports OCR per page (its `ocr_score` is set only for pages where OCR produced text), so
+  a block is marked when its first provenance page is such a page. Limitation: if a page mixes native
+  text and an OCR'd image region, all blocks on that page carry the marker. Docling does not tag
+  individual text items.
+- **Confidence.** No `ocr_confidence` is stored. Tesseract's per-word confidence reaches Docling only
+  as a per-cell value that Docling does not keep in the document model, and Docling's per-page
+  `ocr_score` is a mean over the whole page, not a value for a block. Per the MVP-018 rule, nothing is
+  stored that the parser does not supply per block.
+- **Warnings.** `ocr_used` is appended to `ParsedDocument.warnings` (after any
+  `control_characters_replaced`) when at least one block carries `"ocr": true`.
+- **Artifact (schema_version 1, extended).** `source_locator` accepts the optional key `ocr` (only
+  `true`, only with `page`). `warnings` may contain `ocr_used`. Existing artifacts still load.
+- **Fixtures (generated in code, no binaries committed).** `builders.py` renders text with Pillow in
+  DejaVu Sans (`fonts-dejavu-core`, from the pinned Debian snapshot) at 300 DPI on US Letter (2550 by
+  3300 pixels, 84 px font) into an 8-bit grayscale image XObject (Flate, deterministic bytes). Pillow's
+  bundled default font was rejected because it has no glyphs for `ó` and `ñ`. Fixtures:
+  `build_scanned_pdf(OCR_ENGLISH_PHRASE)`, `build_scanned_pdf(OCR_SPANISH_PHRASE)`,
+  `build_blank_scan_pdf()`, `build_mixed_pdf()` (page 1 native, page 2 scanned).
+- **Testing.** Pure logic (`tests/unit/test_docling_ocr.py`) runs without Docling or Tesseract. The
+  real OCR tests are in `tests/ml/test_docling_ocr.py` (marker `ml`, network none): English and Spanish
+  recovery with provenance, blank scan, mixed document, artifact round trip, offsets, determinism,
+  options hash, tessdata mismatch, missing binary and a failing run (real Tesseract, pointed at an empty
+  tessdata directory, with the pin check bypassed for that test only). Fake executables are not used
+  because `--tmpfs` mounts in the test containers are `noexec`.
+- **Measured (test-ml image, single scanned page, `pytest -s`).** Cold: about 7.4 s wall, including
+  the first Docling converter build and layout model load. Warm: about 1.6 s wall. Peak RSS of the
+  test process: about 1.37 GiB. The MVP-018a native PDF and DOCX tests still pass with OCR enabled.

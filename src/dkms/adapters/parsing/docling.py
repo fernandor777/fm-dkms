@@ -7,9 +7,13 @@ Guarantees enforced here:
 
 - Offline. Before any conversion the Docling artifacts are verified against
   ``models/manifest.json`` (``ModelArtifactError`` if missing or corrupt; nothing is downloaded).
-  Docling is pointed at that explicit local directory, OCR is off, remote services, enrichment
-  and picture description are disabled, and ``HF_HUB_OFFLINE``/``TRANSFORMERS_OFFLINE`` are set
-  for the duration of the call.
+  Docling is pointed at that explicit local directory, remote services, enrichment and picture
+  description are disabled, and ``HF_HUB_OFFLINE``/``TRANSFORMERS_OFFLINE`` are set for the
+  duration of the call.
+- OCR (MVP-018b). PDF pages are OCR'd by Docling's Tesseract CLI engine with ``eng`` and ``spa``
+  from the system tessdata directory. The traineddata and the Tesseract version are checked
+  against the pins in ``adapters/parsing/tesseract.py`` before every PDF conversion. OCR only
+  feeds regions Docling already selects (bitmaps and regions without text); see ADR 009.
 - DOCX expansion is checked from the ZIP central directory (and a bounded streamed read) before
   Docling sees the file.
 - Typed failures only (``ParseError`` codes, fixed messages, no document content).
@@ -28,6 +32,8 @@ import hashlib
 import importlib
 import importlib.metadata
 import json
+import logging
+import math
 import os
 import zipfile
 from collections.abc import Iterator, Sequence
@@ -36,6 +42,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from dkms.adapters.parsing.tesseract import (
+    OCR_LANGUAGES,
+    OCR_SCALE,
+    SYSTEM_TESSDATA_DIR,
+    TESSERACT_BINARY,
+    ocr_options_payload,
+    probe_tesseract,
+    verify_traineddata,
+)
 from dkms.adapters.parsing.text import (
     TEXT_CONTROL_PATTERN,
     BlockPiece,
@@ -67,6 +82,11 @@ __all__ = [
     "scan_docx_package",
 ]
 
+_log = logging.getLogger(__name__)
+# Docling's own logger for the Tesseract CLI engine. It logs ERROR and skips the region when a
+# Tesseract run fails (its message carries stderr and paths, so it is never surfaced).
+_TESSERACT_CLI_LOGGER: Final = "docling.models.stages.ocr.tesseract_ocr_cli_model"
+_TESSERACT_FAILURE_PREFIX: Final = "tesseract OCR failed"
 PARSER_ID: Final = "docling"
 MIME_PDF: Final = "application/pdf"
 MIME_DOCX: Final = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -84,6 +104,8 @@ class SourceItem:
     ``pages`` are 1-based page numbers from provenance, in provenance order (empty for DOCX).
     ``bbox`` and ``origin`` belong to the first provenance entry, which is the one whose page is
     recorded in the locator. ``level`` is the heading level for headings (1 is the top level).
+    ``ocr`` is True when Docling ran OCR on the first provenance page (MVP-018b); it is recorded
+    as ``"ocr": true`` in the locator of a PDF block.
     """
 
     kind: SourceKind
@@ -92,6 +114,7 @@ class SourceItem:
     pages: tuple[int, ...] = ()
     bbox: tuple[float, float, float, float] | None = None
     origin: str | None = None
+    ocr: bool = False
 
 
 @dataclass(frozen=True)
@@ -222,6 +245,8 @@ def build_parsed_document(
                     "bbox": [left, top, right, bottom],
                     "origin": item.origin,
                 }
+                if item.ocr:
+                    locator["ocr"] = True
         pieces.append(
             BlockPiece(
                 text=text,
@@ -231,6 +256,8 @@ def build_parsed_document(
                 locator=locator,
             )
         )
+    if any(piece.locator.get("ocr") is True for piece in pieces) and ("ocr_used" not in warnings):
+        warnings.append("ocr_used")
     canonical_text, blocks = assemble_blocks(pieces)
     if not canonical_text.strip():
         raise ParseError(ParseErrorCode.NO_EXTRACTABLE_TEXT)
@@ -273,7 +300,7 @@ def _options_payload(
             "max_extracted_chars": max_extracted_chars,
             "max_pdf_pages": max_pdf_pages,
         },
-        "do_ocr": False,
+        "do_ocr": True,
         "docling_version": docling_version,
         "enable_remote_services": False,
         "enrichment": {
@@ -284,6 +311,7 @@ def _options_payload(
         },
         "linearization": "rows-newline; cells-space-pipe-space",
         "normalization": "NFC",
+        "ocr": ocr_options_payload(),
         "table_structure": "tableformer-accurate",
     }
 
@@ -330,6 +358,7 @@ class DoclingDocumentParser:
         max_docx_entries: int,
         max_compression_ratio: int,
         docling_version: str | None = None,
+        tessdata_dir: Path = SYSTEM_TESSDATA_DIR,
     ) -> None:
         for name, value in (
             ("max_pdf_pages", max_pdf_pages),
@@ -359,6 +388,8 @@ class DoclingDocumentParser:
                 max_compression_ratio=max_compression_ratio,
             )
         )
+        self._tessdata_dir = tessdata_dir
+        self._ocr_verified = False
         self._converter: Any | None = None
 
     @property
@@ -392,6 +423,8 @@ class DoclingDocumentParser:
                 max_uncompressed_bytes=self._max_docx_uncompressed_bytes,
                 max_compression_ratio=self._max_compression_ratio,
             )
+        else:
+            self._ensure_ocr_ready()
         items, page_count = self._extract(input_file, mime_type)
         return build_parsed_document(
             items,
@@ -402,11 +435,28 @@ class DoclingDocumentParser:
             max_chars=self._max_extracted_chars,
         )
 
+    def _ensure_ocr_ready(self) -> None:
+        """Verify the Tesseract binary, its version and the traineddata pins once per parser.
+
+        Raises ``ParseError(OCR_UNAVAILABLE)`` for a missing binary or data (not retryable) or a
+        failing binary (retryable), and ``ModelArtifactError`` when an installed file or the
+        version differs from the pin. Nothing is downloaded or repaired.
+        """
+        if self._ocr_verified:
+            return
+        verify_traineddata(self._tessdata_dir)
+        probe_tesseract(TESSERACT_BINARY)
+        self._ocr_verified = True
+
     def _extract(self, input_file: Path, mime_type: str) -> tuple[list[SourceItem], int | None]:
         status_module = importlib.import_module("docling.datamodel.base_models")
 
+        failures = _TesseractFailureCounter()
+        tesseract_logger = logging.getLogger(_TESSERACT_CLI_LOGGER)
         with _offline_scope(self._artifacts_dir):
             converter = self._get_converter()
+            if mime_type == MIME_PDF:
+                tesseract_logger.addHandler(failures)
             try:
                 if mime_type == MIME_PDF:
                     result = converter.convert(
@@ -419,26 +469,67 @@ class DoclingDocumentParser:
             except Exception:
                 # Docling raised instead of returning a status: treat the input as unreadable.
                 raise ParseError(ParseErrorCode.CORRUPT_DOCUMENT) from None
+            finally:
+                tesseract_logger.removeHandler(failures)
         if result.status != status_module.ConversionStatus.SUCCESS or result.document is None:
             messages = [str(error.error_message) for error in result.errors]
             raise ParseError(classify_conversion_failure(messages))
         document = result.document
         page_count: int | None = None
+        ocr_pages: frozenset[int] = frozenset()
         if mime_type == MIME_PDF:
             page_count = len(document.pages)
             if page_count > self._max_pdf_pages:
                 raise ParseError(ParseErrorCode.TOO_MANY_PAGES)
             if page_count < 1:
                 raise ParseError(ParseErrorCode.CORRUPT_DOCUMENT)
-        return _items_from_document(document), page_count
+            if failures.failed_regions:
+                # A Tesseract run failed, so some regions were skipped. Fail the whole document
+                # rather than index a silently incomplete text; the failure is retryable.
+                _log.error(
+                    "OCR failed for %d region(s); document not indexed", failures.failed_regions
+                )
+                raise ParseError(ParseErrorCode.OCR_UNAVAILABLE, retryable=True)
+            ocr_pages = _ocr_pages(result)
+        return _items_from_document(document, ocr_pages), page_count
 
     def _get_converter(self) -> Any:
         if self._converter is None:
-            self._converter = _build_converter(self._artifacts_dir)
+            try:
+                self._converter = _build_converter(self._artifacts_dir, self._tessdata_dir)
+            except ParseError:
+                raise
+            except Exception:
+                # Docling refuses to build a pipeline when Tesseract cannot run. The reason is
+                # logged privately and never surfaced; the configuration is not retryable.
+                _log.exception("document converter could not be built")
+                raise ParseError(ParseErrorCode.OCR_UNAVAILABLE, retryable=False) from None
         return self._converter
 
 
-def _build_converter(artifacts_dir: Path) -> Any:
+class _TesseractFailureCounter(logging.Handler):
+    """Counts Docling's Tesseract run failures during one PDF conversion. Keeps no messages."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.failed_regions = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.getMessage().startswith(_TESSERACT_FAILURE_PREFIX):
+            self.failed_regions += 1
+
+
+def _ocr_pages(result: Any) -> frozenset[int]:
+    """1-based pages on which Docling produced OCR text (its per-page ``ocr_score`` is set)."""
+    pages: set[int] = set()
+    for page_no, scores in result.confidence.pages.items():
+        value = getattr(scores, "ocr_score", None)
+        if value is not None and not math.isnan(float(value)):
+            pages.add(int(page_no))
+    return frozenset(pages)
+
+
+def _build_converter(artifacts_dir: Path, tessdata_dir: Path) -> Any:
     accel_module = importlib.import_module("docling.datamodel.accelerator_options")
     base_module = importlib.import_module("docling.datamodel.base_models")
     options_module = importlib.import_module("docling.datamodel.pipeline_options")
@@ -454,9 +545,20 @@ def _build_converter(artifacts_dir: Path) -> Any:
         "do_formula_enrichment": False,
         "do_picture_classification": False,
     }
+    # OCR: Tesseract CLI with the pinned languages from the explicit system tessdata directory.
+    # The default OCR mode (no full-page forcing, no broken-text-layer replacement) only feeds
+    # regions that Docling selects: bitmaps and regions without visible text. Native text pages
+    # with no image regions are not OCR'd. See ADR 009 (MVP-018b addendum).
+    ocr_options = options_module.TesseractCliOcrOptions(
+        lang=list(OCR_LANGUAGES),
+        tesseract_cmd=TESSERACT_BINARY,
+        path=str(tessdata_dir),
+        scale=OCR_SCALE,
+    )
     input_format = base_module.InputFormat
     pdf_options = options_module.PdfPipelineOptions(
-        do_ocr=False,
+        do_ocr=True,
+        ocr_options=ocr_options,
         do_table_structure=True,
         generate_page_images=False,
         **common,
@@ -471,14 +573,19 @@ def _build_converter(artifacts_dir: Path) -> Any:
     )
 
 
-def _items_from_document(document: Any) -> list[SourceItem]:
-    """Reading-order items from a DoclingDocument. Pictures and groups carry no text here."""
+def _items_from_document(document: Any, ocr_pages: frozenset[int]) -> list[SourceItem]:
+    """Reading-order items from a DoclingDocument. Pictures and groups carry no text here.
+
+    An item is marked OCR when its first provenance page is one Docling OCR'd. Docling does not
+    tag individual text items, so every block on an OCR'd page is marked (see ADR 009).
+    """
     core = importlib.import_module("docling_core.types.doc")
     doc_item_label, table_item, text_item = core.DocItemLabel, core.TableItem, core.TextItem
 
     items: list[SourceItem] = []
     for node, _level in document.iterate_items(with_groups=False):
         pages, bbox, origin = _provenance(node)
+        ocr = bool(pages) and pages[0] in ocr_pages
         if isinstance(node, table_item):
             cells = [
                 TableCellRecord(
@@ -490,20 +597,22 @@ def _items_from_document(document: Any) -> list[SourceItem]:
             ]
             text = linearize_table(cells)
             if text:
-                items.append(SourceItem("table", text, 1, pages, bbox, origin))
+                items.append(SourceItem("table", text, 1, pages, bbox, origin, ocr))
             continue
         if not isinstance(node, text_item):
             continue
         label = node.label
         if label == doc_item_label.TITLE:
-            items.append(SourceItem("heading", node.text, 1, pages, bbox, origin))
+            items.append(SourceItem("heading", node.text, 1, pages, bbox, origin, ocr))
         elif label == doc_item_label.SECTION_HEADER:
             level = getattr(node, "level", 1)
-            items.append(SourceItem("heading", node.text, int(level or 1), pages, bbox, origin))
+            items.append(
+                SourceItem("heading", node.text, int(level or 1), pages, bbox, origin, ocr)
+            )
         elif label == doc_item_label.LIST_ITEM:
-            items.append(SourceItem("list_item", node.text, 1, pages, bbox, origin))
+            items.append(SourceItem("list_item", node.text, 1, pages, bbox, origin, ocr))
         else:
-            items.append(SourceItem("paragraph", node.text, 1, pages, bbox, origin))
+            items.append(SourceItem("paragraph", node.text, 1, pages, bbox, origin, ocr))
     return items
 
 

@@ -2,8 +2,9 @@
 
 They convert generated native-text fixtures with the pinned, hash-verified Docling artifacts from
 DKMS_MODELS_DIR, with the network disabled (compose `network_mode: none`, plus an in-process
-socket guard). Missing or corrupt artifacts FAIL here; they are never skipped. OCR is off in this
-subtask; scanned documents are MVP-018b. Wall time and peak RSS are printed; run with `pytest -s`.
+socket guard). Missing or corrupt artifacts FAIL here; they are never skipped. OCR is enabled for
+PDF (MVP-018b); scanned fixtures are in test_docling_ocr.py. Wall time and peak RSS are printed; run
+with `pytest -s`.
 """
 
 from __future__ import annotations

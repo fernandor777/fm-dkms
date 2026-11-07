@@ -30,7 +30,9 @@ required. ``line_start``/``line_end`` (1-based, a pair) are present for TXT and 
 only. ``page``, ``bbox`` and ``origin`` (a triple) are present for PDF blocks only: ``page`` is the
 1-based page of the first provenance entry, ``bbox`` is ``[l, t, r, b]`` as Docling reports it and
 ``origin`` is the coordinate origin string (``TOPLEFT`` or ``BOTTOMLEFT``). When ``page`` is
-present it equals ``page_start``.
+present it equals ``page_start``. ``"ocr": true`` (MVP-018b) is present only on a PDF block whose
+text Docling produced by OCR; it is never written as ``false`` and requires ``page``. The document
+``warnings`` list contains ``"ocr_used"`` when any block carries it.
 
 Invariants checked by ``load_artifact``: ``ordinal`` equals the block index; ``canonical_text``
 is NFC with no CR characters and equals the blocks' texts joined by exactly ``\\n\\n``; each block
@@ -81,7 +83,7 @@ _BLOCK_KEYS: Final = frozenset(
     {"ordinal", "text", "section_path", "page_start", "page_end", "source_locator"}
 )
 _LOCATOR_REQUIRED: Final = frozenset({"char_start", "char_end"})
-_LOCATOR_OPTIONAL: Final = frozenset({"line_start", "line_end", "page", "bbox", "origin"})
+_LOCATOR_OPTIONAL: Final = frozenset({"line_start", "line_end", "page", "bbox", "origin", "ocr"})
 _COORD_ORIGINS: Final = frozenset({"TOPLEFT", "BOTTOMLEFT"})
 _LANGUAGES: Final = frozenset({"en", "es", "und"})
 
@@ -269,6 +271,10 @@ def _load_block(item: object, ordinal: int, canonical_text: str) -> ExtractedBlo
         if origin not in _COORD_ORIGINS:
             raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"blocks[{ordinal}].origin invalid")
         locator_json["origin"] = origin
+    if "ocr" in locator:
+        if locator["ocr"] is not True:
+            raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"blocks[{ordinal}].ocr must be true")
+        locator_json["ocr"] = True
     try:
         return ExtractedBlock(
             text=text,
@@ -295,6 +301,8 @@ def _locator(value: object, ordinal: int) -> dict[str, object]:
         raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} needs both line keys or neither")
     if spatial_keys not in (set(), {"page", "bbox", "origin"}):
         raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} needs page, bbox and origin")
+    if "ocr" in keys and "page" not in keys:
+        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where}.ocr requires page")
     return cast(dict[str, object], value)
 
 
