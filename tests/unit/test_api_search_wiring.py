@@ -1,0 +1,232 @@
+"""MVP-027 wiring: the search route with a fake searcher (no DB, no S3, no model weights).
+
+Checks HTTP behavior only: request validation (422) before any service call, the 200 body shape
+(results, next_cursor null, index note, plain snippet <=600 characters, the two content links), the
+uniform 404 for ScopeNotFound, the 503 for embedding failures with no detail leak, the empty 200,
+and that query text is not logged. The fake searcher is a test double, not a retrieval result.
+Real SQL, scope, hydration and citations are covered by tests/integration/test_api_search.py.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from dkms.adapters.db.scope import ScopeNotFound
+from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
+from dkms.api.services import ServiceContainer, build_query_embedder
+from dkms.application.search_service import CitedChunk
+from dkms.config import Settings
+from dkms.domain.search import ScoreType, SearchCommand
+from dkms.main import create_app
+from dkms.ports.embeddings import EmbeddingUnavailable, ProfileMismatchError
+
+HEADERS = {"X-User-Id": "user-alice", "X-Tenant-Id": "tenant-a"}
+QUERY = "SECRET_QUERY_TEXT_4242 requisitos"
+
+
+def _settings(**overrides: Any) -> Settings:
+    base: dict[str, Any] = {
+        "_env_file": None,
+        "environment": "test",
+        "database_url": SecretStr("postgresql+psycopg://u:p@h/d"),
+    }
+    base.update(overrides)
+    return Settings(**base)
+
+
+class FakeSearcher:
+    """Test double. ``items`` are returned as given; ``error`` is raised instead."""
+
+    def __init__(self) -> None:
+        self.calls: list[SearchCommand] = []
+        self.items: list[CitedChunk] = []
+        self.error: Exception | None = None
+
+    def search_cited(self, identity: Any, command: SearchCommand) -> list[CitedChunk]:
+        self.calls.append(command)
+        if self.error is not None:
+            raise self.error
+        return list(self.items)
+
+
+def _item(**overrides: Any) -> CitedChunk:
+    document_id = uuid4()
+    version_id = uuid4()
+    values: dict[str, Any] = {
+        "rank": 1,
+        "score_type": ScoreType.RRF,
+        "score": 0.0325,
+        "chunk_id": uuid4(),
+        "document_id": document_id,
+        "version_id": version_id,
+        "version_number": 2,
+        "extraction_id": uuid4(),
+        "title": "Building permit procedure",
+        "content": "Requisitos para cercas. " * 80,
+        "page_start": None,
+        "page_end": None,
+        "section_path": ("Capitulo 1", "Seccion 2"),
+        "source_locator": {"kind": "text", "char_start": 0, "char_end": 24},
+    }
+    values.update(overrides)
+    return CitedChunk(**values)
+
+
+def _client(searcher: FakeSearcher | None) -> TestClient:
+    settings = _settings()
+    services = ServiceContainer(settings, search_service=searcher)  # type: ignore[arg-type]
+    return TestClient(create_app(settings, services=services), raise_server_exceptions=False)
+
+
+def _post(client: TestClient, body: Any, headers: dict[str, str] | None = None) -> Any:
+    return client.post(
+        "/v1/knowledge/search", json=body, headers=HEADERS if headers is None else headers
+    )
+
+
+def test_defaults_and_success_shape() -> None:
+    searcher = FakeSearcher()
+    item = _item()
+    searcher.items = [item]
+    response = _post(_client(searcher), {"query": "requisitos"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"query", "mode", "results", "next_cursor", "index_note"}
+    assert body["mode"] == "hybrid"
+    assert body["next_cursor"] is None
+    assert "not exhaustive" in body["index_note"]
+    command = searcher.calls[0]
+    assert command.mode == "hybrid" and command.limit == 10 and command.version_scope == "published"
+    result = body["results"][0]
+    assert result["version_id"] == str(item.version_id)
+    assert result["version_number"] == 2
+    assert result["score_type"] == "rrf"
+    assert result["page_start"] is None and result["page_end"] is None
+    assert result["section_path"] == ["Capitulo 1", "Seccion 2"]
+    assert result["source"] == {
+        "document_url": f"/v1/documents/{item.document_id}",
+        "version_content_url": (
+            f"/v1/documents/{item.document_id}/versions/{item.version_id}/content"
+        ),
+    }
+    assert len(result["snippet"]) <= 600
+    assert result["snippet"] == item.content[:600]
+
+
+def test_snippet_is_plain_text_and_capped_by_unicode_characters() -> None:
+    searcher = FakeSearcher()
+    searcher.items = [_item(content="<b>no</b> markup " + "ñ" * 1000)]
+    body = _post(_client(searcher), {"query": "x", "mode": "keyword"}).json()
+    snippet = body["results"][0]["snippet"]
+    assert len(snippet) == 600
+    assert snippet.startswith("<b>no</b> markup")  # kept as text, never rendered
+
+
+def test_empty_result_is_200_with_empty_list() -> None:
+    response = _post(_client(FakeSearcher()), {"query": "nada", "mode": "keyword"})
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+    assert response.json()["next_cursor"] is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"query": "q", "filters": {"collection_ids": []}},
+        {"query": "q", "filters": {"version_ids": [str(uuid4())]}},
+        {"query": "q", "version_scope": "explicit"},
+        {"query": "q", "filters": {"reference_type": "PERMIT"}},
+        {"query": "q", "limit": 51},
+        {"query": "q", "limit": 0},
+        {"query": "q", "mode": "fuzzy"},
+        {"query": ""},
+        {"query": "q", "tenant_id": "other"},
+        {"query": "q", "filters": {"collection_ids": [str(uuid4()), str(uuid4())]}, "x": 1},
+    ],
+)
+def test_invalid_request_is_422_before_any_service_call(body: dict[str, Any]) -> None:
+    searcher = FakeSearcher()
+    response = _post(_client(searcher), body)
+    assert response.status_code == 422, response.text
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "VALIDATION_ERROR"
+    assert searcher.calls == []
+
+
+def test_missing_identity_is_401_without_service_call() -> None:
+    searcher = FakeSearcher()
+    response = _post(_client(searcher), {"query": "q"}, headers={})
+    assert response.status_code == 401
+    assert searcher.calls == []
+
+
+def test_scope_not_found_is_uniform_404_without_ids() -> None:
+    searcher = FakeSearcher()
+    searcher.error = ScopeNotFound()
+    collection = str(uuid4())
+    response = _post(
+        _client(searcher),
+        {"query": "q", "filters": {"collection_ids": [collection]}},
+    )
+    assert response.status_code == 404
+    body = response.json()
+    assert body["code"] == "NOT_FOUND"
+    assert body["detail"] == "Search scope not found."
+    assert collection not in response.text
+    assert "tenant-a" not in response.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [EmbeddingUnavailable("model path /srv/models/bge secret"), ProfileMismatchError("x")],
+)
+def test_embedding_failure_is_sanitized_503(error: Exception) -> None:
+    searcher = FakeSearcher()
+    searcher.error = error
+    response = _post(_client(searcher), {"query": "q", "mode": "semantic"})
+    assert response.status_code == 503
+    body = response.json()
+    assert body["code"] == "EMBEDDING_UNAVAILABLE"
+    assert "/srv" not in response.text and "secret" not in response.text
+    assert "Traceback" not in response.text
+
+
+def test_query_text_is_never_logged(caplog: pytest.LogCaptureFixture) -> None:
+    searcher = FakeSearcher()
+    searcher.error = EmbeddingUnavailable("unavailable")
+    caplog.set_level(logging.DEBUG)
+    _post(_client(searcher), {"query": QUERY, "mode": "hybrid"})
+    assert QUERY not in caplog.text
+    for record in caplog.records:
+        assert QUERY not in record.getMessage()
+
+
+def test_unconfigured_service_is_sanitized_500() -> None:
+    settings = _settings()
+    services = ServiceContainer(settings)  # no search service and no storage configuration
+    client = TestClient(create_app(settings, services=services), raise_server_exceptions=False)
+    response = _post(client, {"query": "q", "mode": "keyword"})
+    assert response.status_code == 500
+    assert response.json()["code"] == "INTERNAL_ERROR"
+
+
+def test_fake_backend_builds_labelled_fake_query_embedder() -> None:
+    provider = build_query_embedder(_settings(embedding_backend="fake"))
+    assert isinstance(provider, FakeEmbeddingProvider)
+
+
+def test_missing_model_manifest_means_no_query_embedder(tmp_path: Path) -> None:
+    settings = _settings(embedding_manifest_path=tmp_path / "absent.json")
+    assert build_query_embedder(settings) is None
+
+
+def test_production_never_gets_the_fake_query_embedder() -> None:
+    settings = _settings(environment="production", embedding_backend="bge_m3")
+    assert not isinstance(build_query_embedder(settings), FakeEmbeddingProvider)

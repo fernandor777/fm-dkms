@@ -87,6 +87,24 @@ def test_collection_list_page_schema_is_stable() -> None:
     assert_snapshot("collection_list_page", schema)
 
 
+SEARCH_COMPONENTS = ("SearchRequest", "SearchResponse", "SearchResult", "SearchSource")
+
+
+def test_search_operation_openapi_is_stable() -> None:
+    """POST /v1/knowledge/search as published in OpenAPI (MVP-027): operation plus its schemas."""
+    from dkms.config import Settings
+    from dkms.main import create_app
+
+    spec = create_app(Settings(_env_file=None)).openapi()
+    schemas = spec["components"]["schemas"]
+    operation = {
+        "path": "/v1/knowledge/search",
+        "operation": spec["paths"]["/v1/knowledge/search"],
+        "schemas": {name: schemas[name] for name in (*SEARCH_COMPONENTS, "ProblemDetails")},
+    }
+    assert_snapshot("search_operation", operation)
+
+
 def test_readable_diff_names_the_changed_line() -> None:
     diff = readable_diff('{\n  "a": 1\n}\n', '{\n  "a": 2\n}\n', "demo")
     assert "--- snapshot/demo.json" in diff
@@ -94,6 +112,9 @@ def test_readable_diff_names_the_changed_line() -> None:
 
 
 def test_snapshot_directory_has_one_file_per_key_schema() -> None:
-    expected = {f"{name}.json" for name in SNAPSHOT_MODELS} | {"collection_list_page.json"}
+    expected = {f"{name}.json" for name in SNAPSHOT_MODELS} | {
+        "collection_list_page.json",
+        "search_operation.json",
+    }
     present = {path.name for path in SNAPSHOT_DIR.glob("*.json")}
     assert present == expected

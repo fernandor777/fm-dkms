@@ -1,0 +1,358 @@
+{
+  "operation": {
+    "post": {
+      "operationId": "search_knowledge_v1_knowledge_search_post",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SearchRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchResponse"
+              }
+            }
+          },
+          "description": "Ranked results (possibly empty). Keyword, semantic and hybrid share this schema; score_type names the score: keyword_rank, cosine_similarity or rrf."
+        },
+        "401": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            },
+            "application/problem+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            }
+          },
+          "description": "Identity headers missing or invalid."
+        },
+        "404": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            },
+            "application/problem+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            }
+          },
+          "description": "NOT_FOUND: a collection or explicit version filter is missing, not readable by the caller, archived, or mixed with a valid one. The same body in every case."
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            },
+            "application/problem+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            }
+          },
+          "description": "VALIDATION_ERROR: the request body or its filters are invalid."
+        },
+        "500": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            },
+            "application/problem+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            }
+          },
+          "description": "Internal error, or the service is not configured."
+        },
+        "503": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            },
+            "application/problem+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemDetails"
+              }
+            }
+          },
+          "description": "EMBEDDING_UNAVAILABLE: semantic or hybrid search has no valid query embedding. Keyword search still works."
+        }
+      },
+      "summary": "Search authorized published knowledge (keyword, semantic or hybrid)"
+    }
+  },
+  "path": "/v1/knowledge/search",
+  "schemas": {
+    "ProblemDetails": {
+      "description": "Body of an ``application/problem+json`` response.",
+      "properties": {
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "errors": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/components/schemas/FieldError"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Errors"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "default": "about:blank",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "status",
+        "detail",
+        "code",
+        "request_id"
+      ],
+      "title": "ProblemDetails",
+      "type": "object"
+    },
+    "SearchRequest": {
+      "additionalProperties": false,
+      "description": "``POST /v1/knowledge/search`` body.",
+      "properties": {
+        "filters": {
+          "$ref": "#/components/schemas/SearchFiltersRequest"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 50.0,
+          "minimum": 1.0,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "mode": {
+          "$ref": "#/components/schemas/SearchMode",
+          "default": "hybrid"
+        },
+        "query": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "version_scope": {
+          "$ref": "#/components/schemas/VersionScope",
+          "default": "published"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "title": "SearchRequest",
+      "type": "object"
+    },
+    "SearchResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "index_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Index Note"
+        },
+        "mode": {
+          "$ref": "#/components/schemas/SearchMode"
+        },
+        "next_cursor": {
+          "title": "Next Cursor",
+          "type": "null"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/components/schemas/SearchResult"
+          },
+          "title": "Results",
+          "type": "array"
+        }
+      },
+      "required": [
+        "query",
+        "mode",
+        "results"
+      ],
+      "title": "SearchResponse",
+      "type": "object"
+    },
+    "SearchResult": {
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "format": "uuid",
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "document_id": {
+          "format": "uuid",
+          "title": "Document Id",
+          "type": "string"
+        },
+        "extraction_id": {
+          "format": "uuid",
+          "title": "Extraction Id",
+          "type": "string"
+        },
+        "page_end": {
+          "anyOf": [
+            {
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Page End"
+        },
+        "page_start": {
+          "anyOf": [
+            {
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Page Start"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "score_type": {
+          "$ref": "#/components/schemas/ScoreType"
+        },
+        "section_path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Section Path",
+          "type": "array"
+        },
+        "snippet": {
+          "maxLength": 600,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/components/schemas/SearchSource"
+        },
+        "source_locator": {
+          "additionalProperties": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "title": "Source Locator",
+          "type": "object"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "version_id": {
+          "format": "uuid",
+          "title": "Version Id",
+          "type": "string"
+        },
+        "version_number": {
+          "minimum": 1.0,
+          "title": "Version Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "document_id",
+        "version_id",
+        "version_number",
+        "extraction_id",
+        "chunk_id",
+        "title",
+        "snippet",
+        "section_path",
+        "source_locator",
+        "score",
+        "score_type",
+        "source"
+      ],
+      "title": "SearchResult",
+      "type": "object"
+    },
+    "SearchSource": {
+      "additionalProperties": false,
+      "properties": {
+        "document_url": {
+          "title": "Document Url",
+          "type": "string"
+        },
+        "version_content_url": {
+          "title": "Version Content Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_url",
+        "version_content_url"
+      ],
+      "title": "SearchSource",
+      "type": "object"
+    }
+  }
+}

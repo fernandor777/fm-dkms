@@ -20,11 +20,12 @@ import math
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, cast
 from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from dkms.adapters.db.models import ChunkRow, DocumentRow, DocumentVersionRow
 from dkms.adapters.db.postgres_search import (
     KEYWORD_CANDIDATE_LIMIT,
     KeywordCandidate,
@@ -36,8 +37,14 @@ from dkms.adapters.db.postgres_vector import (
     load_active_profile,
     vector_candidates,
 )
-from dkms.adapters.db.scope import SearchScope, resolve_scope, search_read_transaction
+from dkms.adapters.db.scope import (
+    SearchScope,
+    hydrate_chunks_stmt,
+    resolve_scope,
+    search_read_transaction,
+)
 from dkms.adapters.embeddings.bge_m3 import EMBEDDING_DIMENSIONS, NORM_TOLERANCE
+from dkms.domain import JsonValue
 from dkms.domain.fusion import fuse_rrf
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import ScoreType, SearchCommand, SearchMode, validate_search_command
@@ -50,6 +57,7 @@ from dkms.ports.embeddings import (
 
 __all__ = [
     "CandidateSet",
+    "CitedChunk",
     "InvalidQueryVector",
     "SearchHit",
     "SearchService",
@@ -82,6 +90,30 @@ class CandidateSet:
     scope: SearchScope
     keyword: tuple[KeywordCandidate, ...] = field(default=())
     vector: tuple[VectorCandidate, ...] = field(default=())
+
+
+@dataclass(frozen=True)
+class CitedChunk:
+    """One ranked result hydrated under the same snapshot and scope as its candidates (MVP-027).
+
+    Every field is a plain value copied inside the transaction, so no ORM object outlives it.
+    ``content`` is the chunk's canonical text; the API derives the snippet from it.
+    """
+
+    rank: int  # 1-based, contiguous in the final order
+    score_type: ScoreType
+    score: float
+    chunk_id: UUID
+    document_id: UUID
+    version_id: UUID
+    version_number: int
+    extraction_id: UUID
+    title: str
+    content: str
+    page_start: int | None
+    page_end: int | None
+    section_path: tuple[str, ...]
+    source_locator: dict[str, JsonValue]
 
 
 def validate_query_vector(
@@ -193,14 +225,9 @@ class SearchService:
         self._timeout = embedding_timeout_seconds
 
     def search(self, identity: IdentityContext, command: SearchCommand) -> list[SearchHit]:
+        """Ranked hits only (MVP-026 surface). The API uses :meth:`search_cited`."""
         validate_search_command(command)
-        mode = SearchMode(command.mode)
-        query_vector: tuple[float, ...] | None = None
-        if mode is not SearchMode.KEYWORD:
-            if self._embedder is None:
-                raise EmbeddingUnavailable("semantic search has no embedding provider")
-            query_vector = self._embed_query(command.query)  # no DB transaction is open here
-
+        query_vector = self._query_vector_for(command)
         with search_read_transaction(self._sessions) as session:
             candidates = select_candidates(
                 session,
@@ -210,6 +237,65 @@ class SearchService:
                 query_vector=query_vector,
             )
         return fuse_candidates(command.mode, candidates, limit=command.limit)
+
+    def search_cited(self, identity: IdentityContext, command: SearchCommand) -> list[CitedChunk]:
+        """Authorize, select, fuse and hydrate in ONE REPEATABLE READ READ ONLY transaction.
+
+        Hydration re-applies the same scope through ``hydrate_chunks_stmt``, so a chunk that left
+        the scope between candidate selection and hydration cannot appear (it is dropped), and
+        nothing else changes. The fused order is kept and each chunk appears once.
+        """
+        validate_search_command(command)
+        query_vector = self._query_vector_for(command)  # no DB transaction is open here
+        with search_read_transaction(self._sessions) as session:
+            candidates = select_candidates(
+                session,
+                identity,
+                command,
+                provider=self._embedder,
+                query_vector=query_vector,
+            )
+            hits = fuse_candidates(command.mode, candidates, limit=command.limit)
+            if not hits:
+                return []
+            rows = session.execute(
+                hydrate_chunks_stmt(candidates.scope, [h.chunk_id for h in hits]).add_columns(
+                    DocumentRow.title, DocumentVersionRow.version_number
+                )
+            ).all()
+            by_id = {row[0].id: row for row in rows}
+            cited: list[CitedChunk] = []
+            for hit in hits:
+                row = by_id.get(hit.chunk_id)
+                if row is None:  # outside the scope now: never returned
+                    continue
+                chunk: ChunkRow = row[0]
+                cited.append(
+                    CitedChunk(
+                        rank=len(cited) + 1,
+                        score_type=hit.score_type,
+                        score=hit.score,
+                        chunk_id=chunk.id,
+                        document_id=chunk.document_id,
+                        version_id=chunk.document_version_id,
+                        version_number=int(row[2]),
+                        extraction_id=chunk.extraction_id,
+                        title=str(row[1]),
+                        content=chunk.content,
+                        page_start=chunk.page_start,
+                        page_end=chunk.page_end,
+                        section_path=tuple(chunk.section_path),
+                        source_locator=cast("dict[str, JsonValue]", dict(chunk.source_locator)),
+                    )
+                )
+            return cited
+
+    def _query_vector_for(self, command: SearchCommand) -> tuple[float, ...] | None:
+        if SearchMode(command.mode) is SearchMode.KEYWORD:
+            return None
+        if self._embedder is None:
+            raise EmbeddingUnavailable("semantic search has no embedding provider")
+        return self._embed_query(command.query)
 
     def _embed_query(self, query: str) -> tuple[float, ...]:
         provider = self._embedder

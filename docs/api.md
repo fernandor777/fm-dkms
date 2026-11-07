@@ -245,3 +245,63 @@ Cursor page of the active READY generation's chunks, ordered by `ordinal` ascend
 are never returned. The cursor is bound to the generation (see extraction). Errors as for extraction
 (`409 INDEX_NOT_READY`, `404 DOCUMENT_NOT_FOUND`, `422 VALIDATION_ERROR`).
 
+
+## POST /v1/knowledge/search (MVP-027)
+
+Ranked, authorized search over the published index. Keyword, semantic and hybrid share one response
+schema. Results reflect the currently published index at query time. The response is a bounded top-k
+list: it is not exhaustive and has no total count. `next_cursor` is always `null`.
+
+Request (`application/json`, unknown fields are 422):
+
+| Field | Default | Rule |
+|---|---|---|
+| `query` | required | 1 to 2000 characters. Never logged. |
+| `mode` | `hybrid` | `keyword`, `semantic` or `hybrid` |
+| `filters.collection_ids` | omitted | Omitted means no collection filter. An empty array is 422. Up to 20, no repeats. OR across IDs. Each must be an active collection you manage, or the whole request is 404. |
+| `filters.document_types` | `[]` | Up to 20 exact values |
+| `filters.reference_type` / `reference_id` | omitted | Must be given together |
+| `filters.version_ids` | `[]` | Only with `version_scope=explicit`, 1 to 20, no repeats |
+| `version_scope` | `published` | `published` or `explicit`. Explicit requires `version_ids`. |
+| `limit` | `10` | 1 to 50 |
+
+Responses:
+
+- `200`: `{query, mode, results, next_cursor: null, index_note}`. An empty match is `results: []`.
+  Each result has `document_id`, `version_id`, `version_number`, `extraction_id`, `chunk_id`,
+  `title`, `snippet` (plain text, at most 600 Unicode characters taken from the chunk),
+  `page_start`, `page_end` (PDF pages, 1-based; `null` for TXT, MD and DOCX), `section_path`,
+  `source_locator` (the chunk's character offsets, and page where the parser gives it), `score`,
+  `score_type` and `source`.
+- `score_type` is `keyword_rank` (keyword), `cosine_similarity` (semantic) or `rrf` (hybrid). Scores are
+  not probabilities and are only comparable within one response.
+- `source.document_url` is `/v1/documents/{document_id}`. `source.version_content_url` is
+  `/v1/documents/{document_id}/versions/{version_id}/content`. That URL streams the exact original
+  bytes (authorized, attachment). It is never a storage URL.
+- `401`: identity missing or invalid.
+- `404 NOT_FOUND`: a collection or explicit version filter is missing, archived, not readable by you,
+  or mixed with a valid one. The body is the same in every case, carries no IDs, and reports
+  `detail: "Search scope not found."`.
+- `422 VALIDATION_ERROR`: the body or its filters are invalid.
+- `503 EMBEDDING_UNAVAILABLE`: `semantic` or `hybrid` could not obtain a valid query embedding (model
+  not configured or not loadable, query timeout, profile mismatch). There is no fallback to another
+  mode and no fake vector. `keyword` is unaffected.
+
+Authorization is applied before any candidate is selected: the caller's tenant, document read policy
+(owner, `TENANT` visibility or tenant admin), active documents, the searchable version and the
+collection membership. Candidates, ranking and hydration of the cited chunks run in one REPEATABLE READ
+read transaction. A chunk appears once even when its document is in several selected collections.
+
+Example:
+
+```bash
+curl -sS -X POST http://localhost:8000/v1/knowledge/search \
+  -H 'X-User-Id: user-alice' -H 'X-Tenant-Id: tenant-a' -H 'Content-Type: application/json' \
+  -d '{"query":"requisitos para cercas","mode":"keyword","limit":5}'
+```
+
+Query embedding: `semantic` and `hybrid` need the query-side provider. It is built from settings:
+`DKMS_EMBEDDING_BACKEND=bge_m3` (the pinned BGE-M3 manifest, loaded on the first semantic query), or
+`fake` for local, non-production contract checks only (the labelled deterministic fake). If the manifest
+or model is missing, semantic and hybrid return 503 and keyword still works. The model is not loaded
+at application start.

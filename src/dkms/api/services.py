@@ -38,6 +38,9 @@ if TYPE_CHECKING:
 
     from dkms.application.collection_service import CollectionService
     from dkms.application.reindex_service import ReindexResult
+    from dkms.application.search_service import CitedChunk
+    from dkms.domain.search import SearchCommand
+    from dkms.ports.embeddings import EmbeddingProvider
     from dkms.ports.object_store import ObjectStore
 
 __all__ = [
@@ -45,6 +48,7 @@ __all__ = [
     "ServiceContainer",
     "Reindexer",
     "ReadService",
+    "Searcher",
     "ServicesNotConfiguredError",
     "VersionAppender",
 ]
@@ -91,6 +95,14 @@ class Reindexer(Protocol):
     def request_reindex(
         self, identity: IdentityContext, document_id: UUID, version_id: UUID
     ) -> ReindexResult: ...
+
+
+class Searcher(Protocol):
+    """The part of ``SearchService`` used by the search route (MVP-027)."""
+
+    def search_cited(
+        self, identity: IdentityContext, command: SearchCommand
+    ) -> list[CitedChunk]: ...
 
 
 _T = TypeVar("_T")
@@ -148,6 +160,7 @@ class ServiceContainer:
         read_service: ReadService | None = None,
         collection_service: CollectionService | None = None,
         reindex_service: Reindexer | None = None,
+        search_service: Searcher | None = None,
     ) -> None:
         self._settings = settings
         self._documents: DocumentAcceptor | None = document_service
@@ -155,6 +168,7 @@ class ServiceContainer:
         self._reads: ReadService | None = read_service
         self._collections: CollectionService | None = collection_service
         self._reindex: Reindexer | None = reindex_service
+        self._search: Searcher | None = search_service
         self._backend: _UploadBackend | None = None
         self._built_services = 0
         self._lock = threading.RLock()
@@ -207,6 +221,15 @@ class ServiceContainer:
                         lambda: _build_reindex_service(self._settings, self._get_backend)
                     )
         return self._reindex
+
+    def search(self) -> Searcher:
+        if self._search is None:
+            with self._lock:
+                if self._search is None:
+                    self._search = self._build(
+                        lambda: _build_search_service(self._settings, self._get_backend)
+                    )
+        return self._search
 
     def close(self) -> None:
         """Dispose the shared engine (application shutdown). Services built earlier stop working."""
@@ -279,3 +302,42 @@ def _build_collection_service(
 
     backend = get_backend()
     return CollectionService(backend.session_factory)
+
+
+def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:
+    """The query-side provider for semantic/hybrid search, or ``None`` when it cannot be built.
+
+    Mirrors the worker: ``embedding_backend=fake`` is an explicit, non-production choice and yields
+    the labelled fake provider. Otherwise the pinned BGE-M3 provider is built from the manifest
+    only; no weights load here. The first query loads them, inside its bounded embedding call. A
+    missing or invalid model configuration yields ``None``, so semantic/hybrid return 503 and
+    keyword search is unaffected. The reason is logged as a class name only.
+    """
+    from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
+    from dkms.model_artifacts.manifest import ManifestError, ModelArtifactError
+
+    if settings.embedding_backend == "fake":
+        try:
+            return FakeEmbeddingProvider(settings)
+        except ValueError:
+            return None
+    try:
+        from dkms.adapters.embeddings.bge_m3 import provider_from_settings
+
+        return provider_from_settings(settings)
+    except (ModelArtifactError, ManifestError, OSError, ValueError) as exc:
+        logger.warning("query embedding provider unavailable error=%s", type(exc).__name__)
+        return None
+
+
+def _build_search_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> Searcher:
+    from dkms.application.search_service import SearchService
+
+    backend = get_backend()
+    return SearchService(
+        backend.session_factory,
+        embedder=build_query_embedder(settings),
+        embedding_timeout_seconds=settings.embedding_query_timeout_seconds,
+    )

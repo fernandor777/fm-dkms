@@ -1567,3 +1567,50 @@ ranking). No route, DTO or hydration here (MVP-027). No ANN index, no reranker, 
   collection gives `ScopeNotFound`; one document across two matching collections appears once;
   explicit version scope). These vectors prove ordering and authorization only, not semantic quality
   (MVP-031).
+
+## Search endpoint (MVP-027)
+
+Module and route: `src/dkms/api/v1/search.py` (`POST /v1/knowledge/search`), `SearchService.search_cited`
+in `src/dkms/application/search_service.py`, and `build_query_embedder` in `src/dkms/api/services.py`.
+The public description is in `docs/api.md`.
+
+- **One snapshot.** `search_cited` runs `resolve_scope`, the lexical and exact-cosine candidates, RRF
+  or single-branch ranking, and hydration inside ONE `search_read_transaction` (REPEATABLE READ, READ
+  ONLY). Hydration is `hydrate_chunks_stmt(scope, ids)` with the same scope object, plus
+  `DocumentRow.title` and `DocumentVersionRow.version_number`. IDs outside the scope are dropped (not
+  expected inside one snapshot). Final order is the fused order. Each chunk appears once. `rank` is
+  contiguous from 1.
+- **Embedding before the transaction.** Semantic and hybrid embed the query first, on a bounded daemon
+  thread. Keyword never calls the provider. There is no hidden fallback between modes and no fake
+  vector on the production path.
+- **Errors.** `ScopeNotFound` -> 404 `NOT_FOUND` with the fixed detail `Search scope not found.`
+  `ValidationError` -> 422 `VALIDATION_ERROR` with a fixed detail. Any `EmbeddingError` (unavailable,
+  profile mismatch, invalid vector) -> 503 `EMBEDDING_UNAVAILABLE` with a fixed detail. None of these
+  bodies carries an ID, a model path or a traceback.
+- **Snippet.** Plain text: `content[:600]` (Unicode characters of the canonical chunk text). No markup
+  is generated, and no answer is generated.
+- **Citations.** `document_url` and `version_content_url` are relative paths. `page_start`/`page_end`
+  come from the chunk (PDF pages, 1-based; `null` for TXT/MD/DOCX unless the parser gives a page).
+  `source_locator` and `section_path` come from the chunk.
+- **Query embedder wiring.** `ServiceContainer.search()` builds the service lazily. The embedder is
+  `FakeEmbeddingProvider` only when `DKMS_EMBEDDING_BACKEND=fake` (refused in production by the fake's
+  own constructor), otherwise `provider_from_settings` (manifest only). A failed manifest or
+  configuration makes the embedder `None`, which means semantic and hybrid return 503. The failure is
+  logged as an exception class name only.
+- **Logging.** The query text is never logged. The route logs nothing per request. Search audit is
+  MVP-028 and is not implemented here.
+- **Index note.** `index_note` says results reflect the currently published index, that the response is
+  top-k, not exhaustive, and carries no total count. `next_cursor` is always `null`.
+- **OpenAPI.** `tests/contract/snapshots/search_operation.json` snapshots the operation and its
+  component schemas (`SearchRequest`, `SearchResponse`, `SearchResult`, `SearchSource`,
+  `ProblemDetails`). Regenerate only with `UPDATE_SNAPSHOTS=1` and review the diff.
+- **Tests.** `tests/unit/test_api_search_wiring.py` (HTTP mapping with a labelled fake searcher; snippet
+  cap; 422 before service; uniform 404; 503 sanitized; query text not logged; embedder factory),
+  `tests/integration/test_api_search.py` (real PostgreSQL and S3: citation identity and offsets,
+  content-link download with SHA-256, PDF page with a page-tagged parser double, TXT null pages,
+  one-document-two-collections, mixed-collection 404 identical to absent, Bob private, other tenant,
+  explicit superseded version, unreadable explicit version as whole 404, published scope rejects
+  `version_ids`, semantic/hybrid with labelled fake, 503 without provider while keyword works, empty
+  200).
+- **Not proved here.** Retrieval quality with the real BGE-M3 model and real DOCX/PDF parsing
+  (MVP-031). The query-side fake is labelled and proves contracts only.
