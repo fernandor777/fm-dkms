@@ -283,3 +283,15 @@ Validation: driver re-ran make check (0), make test-unit (1365 passed), make tes
 Acceptance: real handler selected by default; queued TXT staged privately (295 chunks over 3 groups), never SUCCEEDED, generation FAILED after PUBLICATION_PENDING; injected outage after group 1 leaves no READY rows; retry uses fresh IDs; terminal parse failure -> DEAD with original untouched.
 Not run / blockers: ML smoke does not exercise IndexingService/Postgres with the real model; docker `up worker` end to end and worker image build with new CMD not verified; worker has no fake object store.
 Next: MVP-022 (parent-reviewed)
+
+Issue: MVP-022 Publish fenced complete generations atomically (parent-reviewed)
+Status: ACCEPTED
+Driver: Sonnet 5.5 (algorithm specified and SQL/lock order reviewed line by line); Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md)
+Commit: feat(MVP-022) (see git log)
+Dependencies: MVP-021
+Files: src/dkms/adapters/db/repositories/publication.py, application/publication_service.py, worker/{wiring,pipeline,scheduler,handlers}.py, application/job_queue.py + repositories/jobs.py (is_succeeded), docs/contracts.md, tests (19 integration, 12 unit + updated 021 tests)
+Contracts changed: docs/contracts.md "Fenced publication (MVP-022)": one txn, lock order job->document->version->search version->generation->extraction; pointer rule table; replay/idempotency by claim_generation; PublicationDenied codes (LEASE_LOST retryable, others terminal PUBLICATION_*); a handler's normal return is accepted only if the job is SUCCEEDED for its claim; IndexingPipelineHandler requires an explicit publish.
+Validation: driver re-ran make check (0), make test-unit (1379 passed), make test-integration (533 passed, exit 0).
+Acceptance: rollback before commit exposes nothing; repeated publish returns the committed result with one audit row; v2-before-v1 never regresses; pending/failed v2 leaves v1 searchable; reindex of the searchable version swaps its generation without moving the pointer; historical reindex never promotes; wrong worker, expired lease, stale claim, wrong count/profile/fingerprint/hash and another document's generation all denied with unchanged state; two concurrent publications serialize with no deadlock.
+Not run / blockers: INTEGRITY denial is unit-tested only (no integration scenario produces a deferred trigger violation); a real deadlock/serialization error would surface as OperationalError and retry via the queue; no ML run with the real model through publication.
+Next: MVP-023

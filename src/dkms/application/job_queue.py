@@ -148,6 +148,11 @@ class JobQueue:
             changed = JobRepository(session).extend_lease(lease, lease_seconds=lease_seconds)
             return changed == 1
 
+    def is_succeeded(self, lease: JobLease) -> bool:
+        """True when the job is SUCCEEDED for this claim (published by MVP-022). Read-only."""
+        with self._uow.transaction() as session:
+            return JobRepository(session).is_succeeded(lease)
+
     def set_step(self, lease: JobLease, step: JobStep) -> None:
         """Record the current pipeline step under the fence (MVP-021a).
 

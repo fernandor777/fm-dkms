@@ -605,8 +605,10 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   the handler); idle poll 1 s (constant `IDLE_POLL_SECONDS`, `Event.wait` so shutdown is prompt);
   shutdown deadline 30 s (constant `SHUTDOWN_DEADLINE_SECONDS`, not a setting); reap limit 10 per
   cycle, run before every claim. No Settings field was added.
-- **No-success rule:** nothing in this issue marks a job `SUCCEEDED`. A handler that returns normally
-  is recorded as a retryable failure with code `HANDLER_RETURNED`. Success is MVP-022.
+- **No-success rule (superseded by MVP-022):** this issue never marks a job `SUCCEEDED`. A handler
+  that returns normally without a published job is recorded as a retryable failure with code
+  `HANDLER_RETURNED`. Success is written only by the publication transaction (see "Fenced
+  publication (MVP-022)").
 - **Handler contract** (`dkms.worker.handlers`): `JobHandler.handle(lease, should_stop) -> None`.
   Raise `RetryableJobError(code)` (retry with attempts left, otherwise `DEAD`) or `TerminalJobError(code)`
   (`DEAD` now). Any other exception is recorded as retryable `INTERNAL_ERROR`, and its stack trace goes
@@ -1237,3 +1239,81 @@ default publish raises `PUBLICATION_PENDING`, so no job reaches SUCCEEDED.
 - **Exit codes.** Unchanged: 0 clean, 1 runtime (including startup load failure), 2 configuration.
 - **Not in this issue.** Publication (MVP-022), the compose `ml`-profile run against a real model in
   this repository, and any change to the staging or handler contracts above.
+
+## Fenced publication (MVP-022)
+
+Implemented in `application/publication_service.py` (`PublicationService(unit_of_work)`,
+`publish(lease, receipt) -> PublicationResult`, `PublicationDenied(code)`) and
+`adapters/db/repositories/publication.py` (`PublicationRepository(session)`, never commits). The
+worker adapter is `worker/wiring.py` (`publish_adapter`, `publication_failure`). `PublicationResult`
+is unchanged. Migrations are unchanged.
+
+- **One transaction.** `publish` runs in one `UnitOfWork.transaction()`. No object IO, parsing or model
+  call runs inside it. Any denial raises before COMMIT, so nothing is written.
+- **Lock order (always):** job (`JobRepository.lock_fenced_job`, the fence) -> document `FOR UPDATE` ->
+  version `FOR UPDATE` -> current search version `FOR UPDATE` (only when it is another version) ->
+  generation `FOR UPDATE` -> extraction `FOR UPDATE`. Publications of one document serialize on the
+  document row. The advisory locks of migration 0004 are taken by the deferred triggers at COMMIT,
+  after these row locks.
+- **Fence.** The job lock uses the queue fence: owner, `claim_generation`, `status = 'LEASED'` and
+  `lease_until > clock_timestamp()`. The final job UPDATE repeats the fence, so an expiry during the
+  transaction also rolls back.
+- **Checks (all under the locks, set-based SQL).** Generation belongs to the job, claim, document,
+  version and tenant, and is `BUILDING`. Fingerprint equal in the lease, the receipt and the
+  generation. Generation profile equals the receipt profile. The extraction is the receipt's, belongs
+  to the generation and is `BUILDING`. Chunk count equals `expected_chunk_count` and is greater than
+  zero. Embeddings equal chunks, no chunk lacks an embedding for the profile, every embedding has the
+  generation profile, and every `content_hash` equals its chunk's hash (violating rows counted in SQL).
+- **Writes, in order:**
+  1. `extractions` `BUILDING -> READY` (allowed while the generation is still BUILDING; the guard only
+     blocks changes once the generation is READY).
+  2. `index_generations` `BUILDING -> READY` with `chunk_count` and `ready_at = clock_timestamp()`.
+  3. `document_versions`: `active_index_generation_id = generation`, `index_status = 'READY'`,
+     `error_code` and `error_summary` NULL.
+  4. Pointer rule (table below).
+  5. `processing_jobs`: fenced `LEASED -> SUCCEEDED`, `step = 'PUBLISH'`, `lease_owner`, `lease_until`,
+     `last_error_code` and `last_error_detail` NULL, `updated_at = clock_timestamp()`.
+  6. `audit_events`: action `INDEX_PUBLISHED`, outcome `SUCCESS`, actor `system:worker`, request ID
+     `job:<job_id>`, document and version IDs, metadata `generation_id`, `job_id`, `claim_generation`,
+     `promoted`, `chunk_count`. No keys, no content.
+- **Pointer rule.** `cand` is this version's `version_number`; `cur` is the search version's number
+  (NULL when none). `documents.current_version_id` is never changed.
+
+  | Case | `documents.search_version_id` / `row_revision` | Previous search version | This version | `promoted` |
+  |---|---|---|---|---|
+  | none, or `cand > cur` | set to this version / `+1`, `updated_at` | SUPERSEDED (its active generation kept) | READY | true |
+  | `cand == cur` (reindex of the searchable version) | unchanged / unchanged | (is this version) | READY, active replaced; older generation stays READY | false |
+  | `cand < cur` (historical) | unchanged / unchanged | unchanged | SUPERSEDED, active generation readable | false |
+
+- **Idempotent replay.** When the fence query returns no row, the service reads (no lock). It returns
+  the committed result, with no write, only when the job is `SUCCEEDED` with the same
+  `claim_generation`, the receipt's generation is `READY` for this job, claim, document and version,
+  its fingerprint and profile match, the version's active generation is that generation, and the
+  count, profile and hash checks still pass. `promoted` is whether the search pointer names the
+  version. Any other fence failure is `LEASE_LOST`. A `SUCCEEDED` job of the same claim with another
+  generation is `GENERATION_MISMATCH`. The replay identifies the caller by `claim_generation` and
+  generation ID, because `lease_owner` is cleared on success.
+- **Denial codes** (`PublicationDenied.code`): `LEASE_LOST` (fence mismatch or expired, or the job
+  moved to another claim); `GENERATION_MISMATCH` (wrong job, claim, document, version or tenant, not
+  `BUILDING`, extraction not the receipt's or not `BUILDING`, or a generation that is not the active one
+  on replay); `COUNT_MISMATCH` (chunks differ from the receipt, zero chunks, or embeddings differ from
+  chunks, or a chunk lacks an embedding); `PROFILE_MISMATCH` (generation profile differs from the
+  receipt, or an embedding has another profile); `HASH_MISMATCH`; `FINGERPRINT_MISMATCH`;
+  `VERSION_STATE` (document or version row missing, or the search version missing); `INTEGRITY`
+  (a `sqlalchemy.exc.IntegrityError` from a row write or a deferred trigger at COMMIT; the raw text is
+  chained only for the private log, never placed in the code). Any other database error propagates.
+- **Handler contract change (scheduler).** `IndexingPipelineHandler(service, queue, *, publish)` now
+  requires `publish` (no default). `publish_adapter` maps `LEASE_LOST` to retryable `LEASE_LOST`.
+  Other denials become terminal `PUBLICATION_<CODE>`, and `VERSION_STATE` becomes
+  `PUBLICATION_VERSION_STATE`. A failed or interrupted publish marks the attempt's generation FAILED (as
+  in MVP-021b) and re-raises. `publication_pending` is kept only as an explicit not-published seam for
+  tests. The scheduler accepts a normal handler return only when `JobQueue.is_succeeded(lease)` is true
+  (job `SUCCEEDED` for this `claim_generation`). Otherwise it records `HANDLER_RETURNED`. If that read
+  fails, nothing is recorded and the lease expires.
+- **Lock-free observation.** `JobQueue.is_succeeded` is a read-only, unlocked query. It is the only new
+  queue method.
+- **Limits.** Deadlock is avoided by the document lock order. Two publications of different documents
+  share no version row. PostgreSQL would still abort a deadlock, and that would surface as
+  `OperationalError`, not as a denial; none was observed in the concurrency tests (3 rounds of two
+  publishers behind a barrier).
+

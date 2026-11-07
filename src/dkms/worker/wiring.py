@@ -27,17 +27,33 @@ from dkms.adapters.indexing.hf_tokenizer import load_tokenizer_from_settings
 from dkms.adapters.storage.s3 import S3ObjectStore
 from dkms.application.indexing_service import IndexingService
 from dkms.application.job_queue import JobQueue
+from dkms.application.publication_service import (
+    LEASE_LOST,
+    VERSION_STATE,
+    PublicationDenied,
+    PublicationService,
+)
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
+from dkms.domain.indexing import GenerationReceipt
+from dkms.domain.jobs import JobLease
 from dkms.model_artifacts.manifest import ManifestError, ModelArtifactError
 from dkms.ports.chunker import Chunker
 from dkms.ports.embeddings import EmbeddingProvider
 from dkms.ports.object_store import ObjectStore
 from dkms.ports.tokenizer import TokenizerPort
+from dkms.worker.handlers import JobFailure, RetryableJobError, TerminalJobError
 from dkms.worker.parsing_step import ParsingStep
-from dkms.worker.pipeline import IndexingPipelineHandler
+from dkms.worker.pipeline import IndexingPipelineHandler, PublishFn
 
-__all__ = ["PipelineComponents", "WiringError", "build_pipeline", "build_service"]
+__all__ = [
+    "PipelineComponents",
+    "WiringError",
+    "build_pipeline",
+    "build_service",
+    "publication_failure",
+    "publish_adapter",
+]
 
 
 class WiringError(Exception):
@@ -78,6 +94,31 @@ def build_embedder(settings: Settings) -> EmbeddingProvider:
         return provider_from_settings(settings)
     except (ModelArtifactError, ManifestError):
         raise WiringError("embedding model configuration is invalid") from None
+
+
+def publication_failure(denial: PublicationDenied) -> JobFailure:
+    """Map a publication denial to the handler failure contract (MVP-022).
+
+    ``LEASE_LOST`` is retryable (another claim owns the job). ``VERSION_STATE`` and every other
+    denial are terminal, with the code prefixed ``PUBLICATION_``.
+    """
+    if denial.code == LEASE_LOST:
+        return RetryableJobError(LEASE_LOST)
+    if denial.code == VERSION_STATE:
+        return TerminalJobError("PUBLICATION_" + VERSION_STATE)
+    return TerminalJobError("PUBLICATION_" + denial.code)
+
+
+def publish_adapter(service: PublicationService) -> PublishFn:
+    """The handler's ``publish`` callable: runs the fenced publication, maps denials to failures."""
+
+    def publish(lease: JobLease, receipt: GenerationReceipt) -> None:
+        try:
+            service.publish(lease, receipt)
+        except PublicationDenied as denial:
+            raise publication_failure(denial) from None
+
+    return publish
 
 
 def build_service(
@@ -121,8 +162,13 @@ def build_pipeline(
     embedder: EmbeddingProvider | None = None,
     chunker: Chunker | None = None,
     parsing: ParsingStep | None = None,
+    publish: PublishFn | None = None,
 ) -> PipelineComponents:
-    """The real job handler (stage, then publish). Each keyword replaces one collaborator."""
+    """The real job handler (stage, then fenced publication). Keywords replace collaborators.
+
+    ``publish`` replaces the fenced publication step; tests use it to exercise the not-published
+    path (``publication_pending``). It is never set by the worker entry point.
+    """
     embed = embedder if embedder is not None else build_embedder(settings)
     service = build_service(
         settings,
@@ -134,4 +180,8 @@ def build_pipeline(
         chunker=chunker,
         parsing=parsing,
     )
-    return PipelineComponents(handler=IndexingPipelineHandler(service, queue), embedder=embed)
+    publish_fn = (
+        publish if publish is not None else publish_adapter(PublicationService(unit_of_work))
+    )
+    handler = IndexingPipelineHandler(service, queue, publish=publish_fn)
+    return PipelineComponents(handler=handler, embedder=embed)

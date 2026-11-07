@@ -40,7 +40,11 @@ from dkms.domain.indexing import ParsedDocument
 from dkms.domain.jobs import JobLease
 from dkms.ports.object_store import ObjectStore
 from dkms.worker.handlers import RetryableJobError
-from dkms.worker.pipeline import PUBLICATION_PENDING_CODE, IndexingPipelineHandler
+from dkms.worker.pipeline import (
+    PUBLICATION_PENDING_CODE,
+    IndexingPipelineHandler,
+    publication_pending,
+)
 from fixtures.tokenizers import WordTokenizer
 
 pytestmark = pytest.mark.integration
@@ -359,7 +363,7 @@ def test_queued_upload_yields_private_generation_and_artifact(h: Harness) -> Non
 def test_handler_default_publish_is_pending_not_success(h: Harness) -> None:
     seed = h.seed()
     lease = h.claim(seed)
-    handler = IndexingPipelineHandler(h.service(), h.queue)
+    handler = IndexingPipelineHandler(h.service(), h.queue, publish=publication_pending)
     try:
         handler.handle(lease, lambda: False)
     except RetryableJobError as exc:
@@ -499,7 +503,7 @@ def test_retry_uses_fresh_ids_and_no_duplicate_ordinals(h: Harness) -> None:
 
 def test_pipeline_cancel_is_forwarded_to_parsing(h: Harness) -> None:
     seed = h.seed()
-    handler = IndexingPipelineHandler(h.service(), h.queue)
+    handler = IndexingPipelineHandler(h.service(), h.queue, publish=publication_pending)
     handler.cancel()
     assert h.parsing.cancelled == 1
     assert h.job_status(seed.job_id) == "PENDING"

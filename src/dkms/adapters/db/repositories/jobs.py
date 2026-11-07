@@ -67,6 +67,15 @@ WHERE id = :job_id
 FOR UPDATE
 """
 
+_IS_SUCCEEDED_SQL: Final = """
+SELECT 1
+FROM processing_jobs
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND claim_generation = :claim_generation
+  AND status = 'SUCCEEDED'
+"""
+
 _SET_STEP_SQL: Final = """
 UPDATE processing_jobs
 SET step = :step,
@@ -242,6 +251,18 @@ class JobRepository:
             text(_LOCK_VERSION_SQL), {"tenant_id": tenant_id, "version_id": version_id}
         ).scalar_one()
         return has_active
+
+    def is_succeeded(self, lease: JobLease) -> bool:
+        """Unlocked read: the job is SUCCEEDED for this exact claim (MVP-022 publication)."""
+        row = self._session.execute(
+            text(_IS_SUCCEEDED_SQL),
+            {
+                "job_id": lease.job_id,
+                "tenant_id": lease.tenant_id,
+                "claim_generation": lease.claim_generation,
+            },
+        ).first()
+        return row is not None
 
     def set_step(self, lease: JobLease, *, step: str) -> int:
         """Fenced update of the pipeline step label. Returns rows changed (0 means lease lost)."""

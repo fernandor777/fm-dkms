@@ -3,8 +3,9 @@
 :class:`IndexingPipelineHandler` runs :meth:`IndexingService.stage` for one leased job and then
 hands the receipt to an injected ``publish`` callable. It never marks a job SUCCEEDED.
 
-The default ``publish`` raises ``RetryableJobError("PUBLICATION_PENDING")``. Nothing becomes
-searchable and the job is never reported successful until MVP-022 supplies the publication step.
+``publish`` is required. The worker passes the fenced publication step (MVP-022), which is the only
+place a job becomes SUCCEEDED. ``publication_pending`` remains for tests that check the
+not-published path; it raises ``RetryableJobError("PUBLICATION_PENDING")``.
 Because a retry claims a fresh generation, the generation of a failed publication attempt is
 marked FAILED here (in its own short transaction) before the failure is re-raised, so that no
 BUILDING output of an abandoned attempt is left behind by this handler.
@@ -39,7 +40,7 @@ PublishFn = Callable[[JobLease, GenerationReceipt], None]
 
 
 def publication_pending(lease: JobLease, receipt: GenerationReceipt) -> None:
-    """Default publish until MVP-022: the staged generation is never made searchable here."""
+    """Explicit not-published path (tests only): the staged generation is never made searchable."""
     raise RetryableJobError(PUBLICATION_PENDING_CODE)
 
 
@@ -51,7 +52,7 @@ class IndexingPipelineHandler:
         service: IndexingService,
         job_queue: LeaseProgress,
         *,
-        publish: PublishFn = publication_pending,
+        publish: PublishFn,
     ) -> None:
         self._service = service
         self._queue = job_queue

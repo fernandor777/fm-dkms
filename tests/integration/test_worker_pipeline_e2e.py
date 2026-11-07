@@ -10,7 +10,9 @@ What is fake, and why it is allowed here: the embedder (``embedding_backend=fake
 unit vectors, relational contract only) and the tokenizer (``WordTokenizer``), because the test
 image carries no BGE-M3 tokenizer. Nothing here proves retrieval quality.
 
-Publication is MVP-022: every job must end RETRY_WAIT with PUBLICATION_PENDING. None may succeed.
+The default ``run.handler()`` injects ``publication_pending``, so the staging tests still end
+RETRY_WAIT with PUBLICATION_PENDING. ``run.handler(published=True)`` runs the real publication
+(MVP-022) and must end SUCCEEDED.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from dkms.domain.embedding_spec import preprocessing_hash
 from dkms.ports.embeddings import EmbeddingUnavailable
 from dkms.ports.object_store import ObjectStore
 from dkms.worker.main import SelectedHandler
+from dkms.worker.pipeline import publication_pending
 from dkms.worker.scheduler import Scheduler
 from dkms.worker.wiring import build_pipeline, build_service
 from fixtures.tokenizers import WordTokenizer
@@ -240,8 +243,14 @@ class WorkerRun:
 
     # -- the real worker --------------------------------------------------------------
 
-    def handler(self, *, embedder: Any = None, parsing: Any = None) -> SelectedHandler:
-        """Real wiring, with only the tokenizer (and optionally the embedder) substituted."""
+    def handler(
+        self, *, embedder: Any = None, parsing: Any = None, published: bool = False
+    ) -> SelectedHandler:
+        """Real wiring, with only the tokenizer (and optionally the embedder) substituted.
+
+        Default: the not-published path (``publication_pending``), which stages privately and
+        never marks the job SUCCEEDED. ``published=True`` runs the real fenced publication.
+        """
         components = build_pipeline(
             self.settings,
             unit_of_work=self.uow,
@@ -250,6 +259,7 @@ class WorkerRun:
             tokenizer=WordTokenizer(),  # type: ignore[arg-type]
             embedder=embedder,
             parsing=parsing,
+            publish=None if published else publication_pending,
         )
         return SelectedHandler(handler=components.handler, model=None)
 
@@ -386,6 +396,36 @@ def test_queued_txt_is_staged_privately_then_held_for_publication(run: WorkerRun
         None,
     )  # job retry state mirrors onto the version
     assert run.read_object(run.original_key()) == original
+
+
+def test_queued_txt_is_published_end_to_end_through_the_real_handler(run: WorkerRun) -> None:
+    """MVP-022: the real handler, with the fenced publication, marks the job SUCCEEDED."""
+    run.upload()
+    assert run.run_once(run.handler(published=True)) is True
+
+    assert run.job() == ("SUCCEEDED", None)
+    index_status, active_gen, search_version = run.version_pointers()
+    assert index_status == "READY"
+    assert search_version == run.version_id
+    gens = run.generations()
+    assert [status for _, _, status in gens] == ["READY"]
+    gen_id = gens[0][0]
+    assert active_gen == gen_id
+    chunks = run.scalar(
+        "SELECT count(*) FROM chunks WHERE tenant_id = :t AND index_generation_id = :g "
+        "AND search_vector IS NOT NULL",
+        {"t": run.tenant, "g": gen_id},
+    )
+    assert chunks > MIN_CHUNKS_FOR_THREE_GROUPS
+    assert (
+        run.scalar(
+            "SELECT count(*) FROM audit_events WHERE tenant_id = :t AND action = 'INDEX_PUBLISHED'",
+            {"t": run.tenant},
+        )
+        == 1
+    )
+    # The scheduler accepted the normal return only because the job is SUCCEEDED: no failure row.
+    assert run.job()[1] is None
 
 
 def test_each_claim_of_the_same_job_gets_fresh_generation_and_extraction_ids(

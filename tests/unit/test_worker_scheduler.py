@@ -52,6 +52,10 @@ class FakeQueue:
         self.fails: list[tuple[str, bool]] = []
         self.fail_error: Exception | None = None
         self.claimed = threading.Event()
+        # What the job row says after a normal handler return (True: publication committed).
+        self.succeeded = False
+        self.succeeded_error: Exception | None = None
+        self.succeeded_checks: list[JobLease] = []
 
     def reap(self, *, limit: int) -> int:
         self.calls.append("reap")
@@ -73,6 +77,13 @@ class FakeQueue:
         if self.fail_error is not None:
             raise self.fail_error
         self.fails.append((code, retryable))
+
+    def is_succeeded(self, lease: JobLease) -> bool:
+        self.calls.append("is_succeeded")
+        self.succeeded_checks.append(lease)
+        if self.succeeded_error is not None:
+            raise self.succeeded_error
+        return self.succeeded
 
 
 class FakeClock:
@@ -342,7 +353,23 @@ def test_clean_return_is_recorded_as_a_retryable_failure_never_a_success() -> No
     queue = FakeQueue([_lease()])
     assert _scheduler(queue, ScriptedHandler(lambda lease, stop: None)).run_once() is True
     assert queue.fails == [(HANDLER_RETURNED_CODE, True)]
-    assert not any("succeed" in call for call in queue.calls)
+    assert "succeed" not in queue.calls
+
+
+def test_clean_return_is_accepted_when_the_job_is_already_succeeded() -> None:
+    queue = FakeQueue([_lease()])
+    queue.succeeded = True
+    assert _scheduler(queue, ScriptedHandler(lambda lease, stop: None)).run_once() is True
+    assert queue.fails == []
+    assert len(queue.succeeded_checks) == 1
+
+
+def test_clean_return_is_not_accepted_when_the_success_read_fails() -> None:
+    queue = FakeQueue([_lease()])
+    queue.succeeded_error = RuntimeError("database unreachable")
+    assert _scheduler(queue, ScriptedHandler(lambda lease, stop: None)).run_once() is True
+    # The lease is left to expire and recovery re-runs the job: nothing is recorded here.
+    assert queue.fails == []
 
 
 def test_lease_lost_on_fail_is_swallowed() -> None:

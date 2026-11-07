@@ -68,6 +68,8 @@ class JobQueuePort(Protocol):
 
     def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None: ...
 
+    def is_succeeded(self, lease: JobLease) -> bool: ...
+
 
 @dataclass
 class _Outcome:
@@ -244,9 +246,24 @@ class Scheduler:
 
     def _record(self, lease: JobLease, outcome: _Outcome) -> None:
         if outcome.error is None:
+            if outcome.returned:
+                # A normal return is accepted only when publication already marked the job
+                # SUCCEEDED for this claim (MVP-022). Any other return is a failure. A failed
+                # read is not a failure: the lease is left to expire and recovery re-runs it.
+                try:
+                    succeeded = self._queue.is_succeeded(lease)
+                except Exception:
+                    logger.exception(
+                        "job %s: could not confirm success; lease expiry will recover it",
+                        lease.job_id,
+                    )
+                    return
+                if succeeded:
+                    logger.info("job %s: succeeded (published)", lease.job_id)
+                    return
             code = HANDLER_RETURNED_CODE if outcome.returned else INTERNAL_ERROR_CODE
             logger.error(
-                "job %s: handler finished without a failure code; success is not recorded",
+                "job %s: handler finished without a failure code or a published job",
                 lease.job_id,
             )
             self._fail(lease, code=code, retryable=True)

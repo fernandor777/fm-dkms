@@ -45,7 +45,11 @@ from dkms.ports.embeddings import (
 )
 from dkms.ports.object_store import StorageNotFound, StorageUnavailable, StoredObject
 from dkms.worker.handlers import RetryableJobError, TerminalJobError
-from dkms.worker.pipeline import PUBLICATION_PENDING_CODE, IndexingPipelineHandler
+from dkms.worker.pipeline import (
+    PUBLICATION_PENDING_CODE,
+    IndexingPipelineHandler,
+    publication_pending,
+)
 from fixtures.tokenizers import WordTokenizer
 
 TENANT = "tenant-a"
@@ -746,7 +750,7 @@ def test_embedding_batch_size_must_be_positive(h: Harness) -> None:
 
 
 def test_handler_default_publish_is_pending_and_fails_generation(h: Harness) -> None:
-    handler = IndexingPipelineHandler(h.service(), h.queue)
+    handler = IndexingPipelineHandler(h.service(), h.queue, publish=publication_pending)
     with pytest.raises(RetryableJobError) as exc:
         handler.handle(h.lease, lambda: False)
     assert _fail_code(exc.value) == PUBLICATION_PENDING_CODE
@@ -770,14 +774,14 @@ def test_handler_passes_receipt_to_injected_publish(h: Harness) -> None:
 
 def test_handler_maps_lease_lost_to_retryable_without_recording_success(h: Harness) -> None:
     h.queue._heartbeats = lambda _n: False
-    handler = IndexingPipelineHandler(h.service(), h.queue)
+    handler = IndexingPipelineHandler(h.service(), h.queue, publish=publication_pending)
     with pytest.raises(RetryableJobError) as exc:
         handler.handle(h.lease, lambda: False)
     assert _fail_code(exc.value) == "LEASE_LOST"
 
 
 def test_handler_cancel_forwards_to_parsing_step(h: Harness) -> None:
-    handler = IndexingPipelineHandler(h.service(), h.queue)
+    handler = IndexingPipelineHandler(h.service(), h.queue, publish=publication_pending)
     handler.cancel()
     assert h.parsing.cancelled == 1
 

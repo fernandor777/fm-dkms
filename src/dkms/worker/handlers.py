@@ -1,8 +1,9 @@
 """Job handler contract for the worker shell (MVP-016c, plan 8.2).
 
-A handler performs the work of one leased job. The worker shell never marks a job successful:
-there is no success path before MVP-022, so a handler that returns normally is recorded as a
-retryable ``HANDLER_RETURNED`` failure and never as ``SUCCEEDED``.
+A handler performs the work of one leased job. Only publication marks a job ``SUCCEEDED`` (MVP-022,
+inside the publication transaction). A handler that returns normally is accepted only when the job
+is already ``SUCCEEDED`` for this claim; otherwise it is recorded as a retryable
+``HANDLER_RETURNED`` failure.
 
 Failure contract: raise :class:`RetryableJobError` or :class:`TerminalJobError` with a typed
 upper-snake code. Any other exception is recorded as retryable ``INTERNAL_ERROR``; its stack trace
@@ -62,9 +63,11 @@ class TerminalJobError(JobFailure):
 class JobHandler(Protocol):
     """Runs one leased job. ``should_stop()`` turns True on shutdown or after a lease loss.
 
-    The handler must not hold a DB transaction and must not call ``succeed``; the scheduler does
-    not provide one. A handler that can be interrupted should poll ``should_stop`` and return or
-    raise. The scheduler never waits past the shutdown deadline for a handler.
+    The handler must not hold a DB transaction and must not record success itself; a successful
+    publication (MVP-022) marks the job SUCCEEDED in its own transaction, and a normal return is
+    accepted only after the scheduler confirms that state. A handler that can be interrupted
+    should poll ``should_stop`` and return or raise. The scheduler never waits past the shutdown
+    deadline for a handler.
     """
 
     def handle(self, lease: JobLease, should_stop: Callable[[], bool]) -> None: ...
