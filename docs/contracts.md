@@ -691,7 +691,8 @@ into the worker here. Stdlib only.
   `main` is refused), `license` (`MIT`), `license_source`, `source_host` (`huggingface.co`). `files`
   lists each required dense-model file with `path`, `size_bytes` and `sha256`, sorted by path with
   no duplicates. Paths are relative POSIX paths without `..`, `.`, empty segments or backslashes.
-  `docling` is reserved for MVP-018 and must stay empty until that issue records its artifacts.
+  `docling` lists the Docling layout and table artifacts (MVP-018a; see the Docling section) and
+  `docling_sources` pins the Hugging Face repositories they come from.
 - **Required files.** `pytorch_model.bin`, `config.json`, `config_sentence_transformers.json`,
   `modules.json`, `sentence_bert_config.json`, `1_Pooling/config.json`, `tokenizer.json`,
   `tokenizer_config.json`, `special_tokens_map.json`, `sentencepiece.bpe.model`. Other files in the
@@ -715,7 +716,8 @@ into the worker here. Stdlib only.
   failure, and 2 on usage, configuration or manifest errors.
 - **Commands.** `make models-fetch` (the only target that may use the network) and
   `make models-verify` (offline). Both call `python -m dkms.cli models {fetch,verify}
-  [--manifest PATH] [--dest DIR]`.
+  [--manifest PATH] [--dest DIR] [--docling-dest DIR]`. The Docling directory defaults to
+  `<DKMS_MODELS_DIR>/docling`.
 - **Loading.** MVP-020b loads `pytorch_model.bin` only after
   `verify_model_dir` passes, with `weights_only=True` and `trust_remote_code=False` (ADR 008).
 
@@ -747,3 +749,91 @@ into the worker here. Stdlib only.
   weights is not free, so call it at startup or on a slow probe cadence.
 - **Settings.** `DKMS_EMBEDDING_MANIFEST_PATH` (default `models/manifest.json`); the production guard already
   rejects `DKMS_EMBEDDING_BACKEND=fake`.
+
+## Docling native parsing (MVP-018a)
+
+Implemented in `adapters/parsing/docling.py` (`DoclingDocumentParser`, an in-process class that
+MVP-018c will run in a child process) with the pure conversion helpers in the same module. Scope:
+native-text PDF and DOCX only. OCR is off (MVP-018b). Decisions: ADR 009.
+
+- **Pins.** `docling==2.147.0` (lock). Parser identity: `parser_id` `docling`, `parser_version` is
+  the installed Docling version. `options_hash` is the SHA-256 of canonical JSON (sorted keys,
+  compact separators) of `adapter` `dkms-docling-native`, `artifacts_manifest_sha256` (SHA-256 of the
+  canonical manifest text), the caps (`max_pdf_pages`, `max_extracted_chars`,
+  `max_docx_uncompressed_bytes`, `max_docx_entries`, `max_compression_ratio`), `do_ocr` (false),
+  `enable_remote_services` (false), the enrichment switches (all false), `docling_version`,
+  `normalization` (`NFC`), `table_structure` (`tableformer-accurate`) and `linearization`.
+- **Artifacts.** `models/manifest.json` lists five files in `docling` (`docling-project--docling-layout-heron`:
+  `config.json`, `model.safetensors`, `preprocessor_config.json`; `docling-project--docling-models`:
+  `model_artifacts/tableformer/accurate/tableformer_accurate.safetensors` and `tm_config.json`). Each
+  `docling` path starts with its repository folder (`<id with "/" replaced by "--">`). `docling_sources`
+  pins each repository's `id`, `revision` (a 40-hex commit), `license`, `license_source` and
+  `source_host`:
+  - `docling-project/docling-layout-heron` at `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8`, license
+    `Apache-2.0` (repository license tag).
+  - `docling-project/docling-models` at `fc0f2d45e2218ea24bce5045f58a389aed16dc23` (tag `v2.3.0`),
+    license `CDLA-Permissive-2.0` (repository license tag).
+  Sizes total 384,428,156 bytes (about 384 MB). Files live under `<DKMS_MODELS_DIR>/docling/` (`models/cache/docling`
+  locally). `make models-fetch` downloads them only from the pinned repository URLs
+  (`<origin>/<repo id>/resolve/<revision>/<path in repo>`), with the same atomic write and SHA-256
+  check as the BGE files. `require_docling_verified` checks them before every parse and never
+  downloads. A manifest without `docling` entries makes the parser fail with `ModelArtifactError`.
+- **Offline conversion.** Each parse first verifies the artifacts (`ModelArtifactError` on missing or
+  corrupt files). Docling receives the explicit local `artifacts_path` for both formats (the
+  `DOCLING_ARTIFACTS_PATH` environment variable is not relied on). OCR, remote services, picture
+  description and code, formula and picture-classification enrichment are off. `HF_HUB_OFFLINE=1` and
+  `TRANSFORMERS_OFFLINE=1` are set during the call and restored afterwards.
+- **Caps before conversion.** For DOCX, the ZIP central directory is checked first: entry count
+  (`max_docx_entries`), encrypted members, declared uncompressed total (`max_docx_uncompressed_bytes`),
+  per-entry and total compression ratio (`max_compression_ratio`). Then every member is streamed and
+  the real decompressed total is held to the same byte cap. Docling never sees a rejected file.
+  For PDF, `max_num_pages` is passed to Docling and the page count is checked after conversion.
+- **Error codes.** Public `ParseErrorCode` values, fixed messages, no content in messages:
+  `ENCRYPTED_DOCUMENT` (Docling reports a password requirement or the ZIP is encrypted),
+  `CORRUPT_DOCUMENT` (unreadable, truncated, not a ZIP, any non-success conversion status, or an
+  unexpected Docling exception), `TOO_MANY_PAGES` (more than `max_pdf_pages` pages),
+  `DOCX_LIMIT_EXCEEDED` (DOCX expansion limits), `TEXT_TOO_LARGE` (canonical text over
+  `max_extracted_chars`), `NO_EXTRACTABLE_TEXT` (no non-empty block; never an empty success) and
+  `UNSUPPORTED_MIME_TYPE`. `timeout_seconds` is accepted for the port and enforced by the child
+  process in MVP-018c.
+- **Blocks.** Headings (Docling section headers, titles), paragraphs, list items and tables become
+  blocks in reading order. Headings use the MVP-017 path rule: a heading at level `n` pops open
+  headings at level `>= n`, then pushes itself, and a heading's `section_path` includes its own title.
+  Body blocks carry the path of the nearest preceding heading. Pictures and groups produce no block.
+- **Table linearization.** Cells are placed by their start row and column (a merged cell appears once,
+  at its start). Each row is its cells in column order joined by `" | "`. Rows are joined by `"\n"`.
+  Empty cells stay empty, a missing grid position is not padded, a newline inside a cell becomes a
+  space, and rows that are entirely empty are dropped. No value is invented.
+- **Normalization and offsets.** Block text goes through the MVP-017 normalization (NFC, CRLF and CR
+  to LF) and is stripped. Any NUL or other control character becomes a space and the warning
+  `control_characters_replaced` is recorded. `canonical_text` is the block texts joined by exactly
+  `\n\n`, and every block has `char_start`/`char_end` with
+  `canonical_text[char_start:char_end] == text`. The offset and assembly code is the shared
+  `assemble_blocks` in `adapters/parsing/text.py`.
+- **Pages.** PDF `page_start` is the first provenance page and `page_end` the largest page
+  (1-based). DOCX pages are `null` (Docling provides no pages for DOCX). `page_count` is the PDF page
+  count and `null` for DOCX. `language` is `language_hint` when it is `en` or `es`, otherwise `und`.
+- **Source locator (schema_version 1, extended).** `char_start` and `char_end` are required.
+  `line_start` and `line_end` (a pair) are present for TXT and Markdown only. PDF blocks also carry
+  `page`, `bbox` and `origin`:
+  - `page` is the first provenance page, and it always equals `page_start`.
+  - `bbox` is `[l, t, r, b]` exactly as Docling reports it, for the first provenance entry.
+  - `origin` is Docling's coordinate origin string, `TOPLEFT` or `BOTTOMLEFT`. Values are not
+    converted, so a consumer must read `origin` to interpret `t` and `b`.
+  The artifact loader (`load_artifact`) accepts these keys, requires `line_start`/`line_end` together
+  or not at all, and requires `page`, `bbox` and `origin` together or not at all. A locator whose
+  `page` differs from `page_start` is `ARTIFACT_SCHEMA_INVALID`. Existing TXT and Markdown artifacts
+  are unchanged.
+- **Artifact round trip.** `build_artifact`/`serialize_artifact` and `load_artifact` reproduce the
+  `ParsedDocument` exactly for PDF and DOCX output (covered by unit and ML tests).
+- **Performance (ML, see the test output).** The 2-page native PDF fixture converts in about 8.6 s wall
+  time on the first call, including the model load, with a peak RSS of about 1.46 GiB for the process.
+  The DOCX fixture converts in about 0.3 s after the model is loaded. Warm timings are printed by the
+  ML test run (`pytest -s`).
+- **Testing.** Pure logic (`tests/unit/test_docling_conversion.py`, `tests/unit/test_docling_caps.py`)
+  runs without Docling. The real conversion, error and artifact tests are in
+  `tests/ml/test_docling_native.py` (marker `ml`, network none). The fixtures are generated by
+  `tests/fixtures/documents/builders.py`: a hand-written two-page native PDF with a heading, two
+  paragraphs (English and Spanish with accents) and a ruled table on page 2; an encrypted-looking PDF
+  (a standard security dictionary with no password); a truncated PDF; a garbage PDF with a PDF header;
+  a blank PDF; a structured DOCX (two heading levels, two paragraphs, one table); and a DOCX zip bomb.

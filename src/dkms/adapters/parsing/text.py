@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -34,9 +35,14 @@ __all__ = [
     "NORMALIZATION_FORM",
     "PARSER_ID",
     "PARSER_VERSION",
+    "TEXT_CONTROL_PATTERN",
+    "BlockPiece",
     "ParseError",
     "ParseErrorCode",
     "TextDocumentParser",
+    "assemble_blocks",
+    "language_from_hint",
+    "normalize_text",
     "parse_text_bytes",
 ]
 
@@ -55,6 +61,8 @@ _MAX_UTF8_BYTES_PER_CHAR: Final = 4
 # adapter does not import the HTTP layer; ``tests/unit/test_text_parser.py`` asserts equality.
 # NUL is rejected on raw bytes before decoding (``NUL_BYTE``).
 _TEXT_CONTROL: Final = re.compile("[\x01-\x08\x0b\x0e-\x1f\x7f-\x84\x86-\x9f]")
+# Public name for the same pattern so the PDF/DOCX adapter (MVP-018a) shares one definition.
+TEXT_CONTROL_PATTERN: Final = _TEXT_CONTROL
 
 _ATX_HEADING: Final = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 _ATX_CLOSING: Final = re.compile(r"(?:^|[ \t]+)#+[ \t]*$")
@@ -73,6 +81,12 @@ class ParseErrorCode(StrEnum):
     CONTROL_CHARACTER = "CONTROL_CHARACTER"
     EMPTY_TEXT = "EMPTY_TEXT"
     TEXT_TOO_LARGE = "TEXT_TOO_LARGE"
+    # Office and PDF parsing (MVP-018a). Public codes only; messages never echo content.
+    ENCRYPTED_DOCUMENT = "ENCRYPTED_DOCUMENT"
+    CORRUPT_DOCUMENT = "CORRUPT_DOCUMENT"
+    TOO_MANY_PAGES = "TOO_MANY_PAGES"
+    DOCX_LIMIT_EXCEEDED = "DOCX_LIMIT_EXCEEDED"
+    NO_EXTRACTABLE_TEXT = "NO_EXTRACTABLE_TEXT"
 
 
 # Fixed messages only: a parse error never echoes document content or offsets.
@@ -83,6 +97,11 @@ _MESSAGES: Final[dict[ParseErrorCode, str]] = {
     ParseErrorCode.CONTROL_CHARACTER: "The text contains a control character.",
     ParseErrorCode.EMPTY_TEXT: "The text contains no non-whitespace characters.",
     ParseErrorCode.TEXT_TOO_LARGE: "The text exceeds the extracted-character limit.",
+    ParseErrorCode.ENCRYPTED_DOCUMENT: "The document is encrypted or password protected.",
+    ParseErrorCode.CORRUPT_DOCUMENT: "The document is corrupt or cannot be read.",
+    ParseErrorCode.TOO_MANY_PAGES: "The document exceeds the page limit.",
+    ParseErrorCode.DOCX_LIMIT_EXCEEDED: "The DOCX package exceeds an expansion limit.",
+    ParseErrorCode.NO_EXTRACTABLE_TEXT: "The document contains no extractable text.",
 }
 
 
@@ -157,14 +176,14 @@ def parse_text_bytes(
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise ParseError(ParseErrorCode.INVALID_UTF8) from None
-    if _TEXT_CONTROL.search(text) is not None:
+    if TEXT_CONTROL_PATTERN.search(text) is not None:
         raise ParseError(ParseErrorCode.CONTROL_CHARACTER)
     if len(text) > max_chars:
         raise ParseError(ParseErrorCode.TEXT_TOO_LARGE)
     if not text.strip():
         raise ParseError(ParseErrorCode.EMPTY_TEXT)
 
-    normalized = _normalize(text)
+    normalized = normalize_text(text)
     if "\r" in text:
         warnings.append("line_endings_normalized")
     # NFC can lengthen a string (for example U+0344 decomposes to two code points).
@@ -190,7 +209,7 @@ def parse_text_bytes(
         blocks=blocks,
         canonical_text=canonical_text,
         page_count=None,
-        language=_language(language_hint),
+        language=language_from_hint(language_hint),
         parser_id=PARSER_ID,
         parser_version=PARSER_VERSION,
         options_hash=options_hash,
@@ -203,12 +222,13 @@ def _byte_limit(max_chars: int) -> int:
     return _MAX_UTF8_BYTES_PER_CHAR * max_chars + len(_BOM_BYTES)
 
 
-def _normalize(text: str) -> str:
+def normalize_text(text: str) -> str:
+    """NFC, then CRLF and lone CR to LF (plan 8.3). Shared by every parser."""
     text = unicodedata.normalize(NORMALIZATION_FORM, text)
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _language(hint: str) -> Literal["en", "es", "und"]:
+def language_from_hint(hint: str) -> Literal["en", "es", "und"]:
     if hint == "en":
         return "en"
     if hint == "es":
@@ -334,31 +354,57 @@ def _make_block(
     return _RawBlock(text=text, section_path=section_path, line_start=first + 1, line_end=last + 1)
 
 
-def _assemble(raw_blocks: list[_RawBlock]) -> tuple[str, tuple[ExtractedBlock, ...]]:
-    """Join block texts with exactly ``\\n\\n`` and record half-open character offsets."""
+@dataclass(frozen=True)
+class BlockPiece:
+    """One block before offsets are assigned. ``locator`` holds the parser's own keys only."""
+
+    text: str
+    section_path: tuple[str, ...]
+    page_start: int | None
+    page_end: int | None
+    locator: dict[str, JsonValue]
+
+
+def assemble_blocks(pieces: Sequence[BlockPiece]) -> tuple[str, tuple[ExtractedBlock, ...]]:
+    """Join block texts with exactly ``\\n\\n`` and record half-open character offsets.
+
+    Each block locator gets ``char_start``/``char_end`` first, then the piece's own keys. Every
+    piece text must be non-empty, already normalized (NFC, LF) and stripped.
+    """
     blocks: list[ExtractedBlock] = []
     parts: list[str] = []
     position = 0
-    for ordinal, raw in enumerate(raw_blocks):
+    for ordinal, piece in enumerate(pieces):
         if ordinal:
             position += 2
         start = position
-        end = start + len(raw.text)
-        locator: dict[str, JsonValue] = {
-            "char_start": start,
-            "char_end": end,
-            "line_start": raw.line_start,
-            "line_end": raw.line_end,
-        }
+        end = start + len(piece.text)
+        locator: dict[str, JsonValue] = {"char_start": start, "char_end": end}
+        locator.update(piece.locator)
         blocks.append(
             ExtractedBlock(
+                text=piece.text,
+                section_path=piece.section_path,
+                page_start=piece.page_start,
+                page_end=piece.page_end,
+                source_locator=locator,
+            )
+        )
+        parts.append(piece.text)
+        position = end
+    return "\n\n".join(parts), tuple(blocks)
+
+
+def _assemble(raw_blocks: list[_RawBlock]) -> tuple[str, tuple[ExtractedBlock, ...]]:
+    return assemble_blocks(
+        [
+            BlockPiece(
                 text=raw.text,
                 section_path=raw.section_path,
                 page_start=None,
                 page_end=None,
-                source_locator=locator,
+                locator={"line_start": raw.line_start, "line_end": raw.line_end},
             )
-        )
-        parts.append(raw.text)
-        position = end
-    return "\n\n".join(parts), tuple(blocks)
+            for raw in raw_blocks
+        ]
+    )

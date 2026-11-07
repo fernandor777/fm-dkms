@@ -16,6 +16,7 @@ REVISION = "c" * 40
 def _write_manifest(path: Path, data: bytes, name: str = "model.bin") -> Path:
     doc = {
         "docling": [],
+        "docling_sources": [],
         "files": [
             {"path": name, "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
         ],

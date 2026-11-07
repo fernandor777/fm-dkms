@@ -12,6 +12,8 @@ this module. Rules:
 - Bytes stream to `<path>.part` in bounded chunks, never past the manifest size. The part file is
   renamed onto the final name only after size and SHA-256 match. Mismatches delete the part file.
 - Files already present with the manifest size and SHA-256 are skipped, never rewritten.
+- Docling entries (MVP-018a) use `<origin>/<repo id>/resolve/<repo revision>/<path in repo>` for
+  their `docling_sources` repository, under the same rules, into `docling_dest`.
 - No credentials are read or sent. Logs contain only file paths, sizes and status.
 """
 
@@ -31,6 +33,7 @@ from dkms.model_artifacts.manifest import (
     ManifestFile,
     ModelManifest,
     check_file,
+    pinned_docling_download_url,
     pinned_download_url,
     sha256_file,
 )
@@ -69,6 +72,14 @@ def check_download_url(
     expected = pinned_download_url(manifest, path, origin)
     if url != expected:
         raise FetchError(f"refusing off-pattern download URL for {path}")
+
+
+def check_docling_download_url(
+    manifest: ModelManifest, entry: ManifestFile, url: str, origin: str
+) -> None:
+    """Refuse any docling URL that is not the exact pinned-revision URL for this entry."""
+    if url != pinned_docling_download_url(manifest, entry, origin):
+        raise FetchError(f"refusing off-pattern download URL for {entry.path}")
 
 
 def check_origin(origin: str, manifest: ModelManifest, allow_loopback_http: bool) -> None:
@@ -125,40 +136,70 @@ def fetch_model(
     manifest: ModelManifest,
     dest: Path,
     *,
+    docling_dest: Path | None = None,
     origin: str = DEFAULT_ORIGIN,
     allow_loopback_http: bool = False,
     opener: urllib.request.OpenerDirector | None = None,
     timeout: float = TIMEOUT_SECONDS,
     on_status: Callable[[FetchedFile], None] | None = None,
 ) -> list[FetchedFile]:
-    """Make every manifest file present and verified under `dest`.
+    """Make every manifest file present and verified under `dest`, and every docling entry under
+    `docling_dest` (required when the manifest lists docling entries).
 
     Stops at the first failure with FetchError; files finished before it stay verified.
     """
+    if manifest.docling and docling_dest is None:
+        raise FetchError("docling_dest is required when the manifest lists docling entries")
     check_origin(origin, manifest, allow_loopback_http)
     active_opener = opener or build_opener(origin, allow_loopback_http)
     results: list[FetchedFile] = []
     for entry in manifest.files:
-        result = _fetch_one(entry, manifest, dest, origin, active_opener, timeout)
+        result = _fetch_one(entry, dest, origin, active_opener, timeout, _bge_url(manifest, origin))
+        results.append(result)
+        if on_status is not None:
+            on_status(result)
+    for entry in manifest.docling:
+        if docling_dest is None:  # pragma: no cover - guarded above
+            raise FetchError("docling_dest is required")
+        result = _fetch_one(
+            entry, docling_dest, origin, active_opener, timeout, _docling_url(manifest, origin)
+        )
         results.append(result)
         if on_status is not None:
             on_status(result)
     return results
 
 
+def _bge_url(manifest: ModelManifest, origin: str) -> Callable[[ManifestFile], str]:
+    def url_for(entry: ManifestFile) -> str:
+        url = pinned_download_url(manifest, entry.path, origin)
+        check_download_url(manifest, entry.path, url, origin)
+        return url
+
+    return url_for
+
+
+def _docling_url(manifest: ModelManifest, origin: str) -> Callable[[ManifestFile], str]:
+    def url_for(entry: ManifestFile) -> str:
+        url = pinned_docling_download_url(manifest, entry, origin)
+        check_docling_download_url(manifest, entry, url, origin)
+        return url
+
+    return url_for
+
+
 def _fetch_one(
     entry: ManifestFile,
-    manifest: ModelManifest,
     dest: Path,
     origin: str,
     opener: urllib.request.OpenerDirector,
     timeout: float,
+    url_for: Callable[[ManifestFile], str],
 ) -> FetchedFile:
     if check_file(dest, entry) is None:
         return FetchedFile(entry.path, "verified", entry.size_bytes)
 
-    url = pinned_download_url(manifest, entry.path, origin)
-    check_download_url(manifest, entry.path, url, origin)
+    url = url_for(entry)
     final = dest / entry.path
     part = dest / (entry.path + PART_SUFFIX)
     final.parent.mkdir(parents=True, exist_ok=True)

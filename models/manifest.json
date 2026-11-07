@@ -1,5 +1,47 @@
 {
-  "docling": [],
+  "docling": [
+    {
+      "path": "docling-project--docling-layout-heron/config.json",
+      "sha256": "fdea30805ce2f5666b147fca941dcdd27ad468e27d6ed21902207d3da056a97d",
+      "size_bytes": 3268
+    },
+    {
+      "path": "docling-project--docling-layout-heron/model.safetensors",
+      "sha256": "00333a43451945aaf89db8ca9c0a17e75d1537c17db60fdb91aa95f4c7929e0c",
+      "size_bytes": 171658996
+    },
+    {
+      "path": "docling-project--docling-layout-heron/preprocessor_config.json",
+      "sha256": "cd38cd59999e7a95d68e487fbe5132df3d4e5c32a0836add57e6126ba0c4eaf1",
+      "size_bytes": 444
+    },
+    {
+      "path": "docling-project--docling-models/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors",
+      "sha256": "2a7d6c924b3cd12fb99a09280ca9c33a89c5d60b93253617d2e088c1a40374d9",
+      "size_bytes": 212758388
+    },
+    {
+      "path": "docling-project--docling-models/model_artifacts/tableformer/accurate/tm_config.json",
+      "sha256": "984e122ceb8ccf84d84c9d2882f6f2302a44b4f1e577babd6289892c36f3cffd",
+      "size_bytes": 7060
+    }
+  ],
+  "docling_sources": [
+    {
+      "id": "docling-project/docling-layout-heron",
+      "license": "Apache-2.0",
+      "license_source": "Hugging Face repository license tag (license:apache-2.0) at the pinned revision",
+      "revision": "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8",
+      "source_host": "huggingface.co"
+    },
+    {
+      "id": "docling-project/docling-models",
+      "license": "CDLA-Permissive-2.0",
+      "license_source": "Hugging Face repository license tag (license:cdla-permissive-2.0) at the pinned revision",
+      "revision": "fc0f2d45e2218ea24bce5045f58a389aed16dc23",
+      "source_host": "huggingface.co"
+    }
+  ],
   "files": [
     {
       "path": "1_Pooling/config.json",

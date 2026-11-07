@@ -6,6 +6,11 @@ performs no network I/O: `verify_model_dir` is safe to call from readiness check
 
 Layout on disk: `<models_dir>/<model id with "/" replaced by "--">/<revision>/<manifest path>`,
 so the directory can be passed to a local loader as-is.
+
+Docling artifacts (MVP-018a) come from one or more Hugging Face repositories, each pinned to its own
+commit revision in `docling_sources`. Each `docling` entry's path starts with its repository folder
+(`<id with "/" replaced by "--">/`) and continues with the path inside that repository. They live
+under `<models_dir>/docling/`, the directory Docling is pointed at with an explicit artifacts path.
 """
 
 from __future__ import annotations
@@ -26,9 +31,13 @@ HASH_CHUNK_BYTES: Final = 1024 * 1024
 _MODEL_ID_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 _REVISION_RE: Final = re.compile(r"^[0-9a-f]{40}$")
 _SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
-_TOP_KEYS: Final = frozenset({"docling", "files", "model", "schema_version"})
+_TOP_KEYS: Final = frozenset({"docling", "docling_sources", "files", "model", "schema_version"})
 _MODEL_KEYS: Final = frozenset({"id", "license", "license_source", "revision", "source_host"})
+_DOCLING_SOURCE_KEYS: Final = frozenset(
+    {"id", "license", "license_source", "revision", "source_host"}
+)
 _FILE_KEYS: Final = frozenset({"path", "sha256", "size_bytes"})
+DOCLING_DIR_NAME: Final = "docling"
 
 
 class ManifestError(ValueError):
@@ -59,11 +68,27 @@ class ModelIdentity:
 
 
 @dataclass(frozen=True)
+class DoclingSource:
+    """One Hugging Face repository that Docling artifacts are taken from, at a pinned revision."""
+
+    id: str
+    revision: str
+    license: str
+    license_source: str
+    source_host: str
+
+    @property
+    def folder(self) -> str:
+        return model_dir_name(self.id)
+
+
+@dataclass(frozen=True)
 class ModelManifest:
     model: ModelIdentity
     files: tuple[ManifestFile, ...]
-    # Reserved for MVP-018 (Docling layout/table/OCR artifacts). Must stay empty until that issue.
+    # Docling artifacts (MVP-018a). Each path starts with a `docling_sources` folder.
     docling: tuple[ManifestFile, ...] = field(default=())
+    docling_sources: tuple[DoclingSource, ...] = field(default=())
 
 
 @dataclass(frozen=True)
@@ -90,9 +115,34 @@ def default_model_dir(models_dir: Path, manifest: ModelManifest) -> Path:
     return models_dir / model_dir_name(manifest.model.id) / manifest.model.revision
 
 
+def default_docling_dir(models_dir: Path) -> Path:
+    """Root of the Docling artifacts tree (`<models_dir>/docling`)."""
+    return models_dir / DOCLING_DIR_NAME
+
+
 def pinned_download_url(manifest: ModelManifest, path: str, origin: str) -> str:
     """The only URL form that may be fetched: `<origin>/<id>/resolve/<revision>/<path>`."""
     return f"{origin}/{manifest.model.id}/resolve/{manifest.model.revision}/{path}"
+
+
+def docling_source_for(manifest: ModelManifest, entry: ManifestFile) -> DoclingSource:
+    """The repository a docling entry belongs to (its first path segment is the folder)."""
+    folder = entry.path.split("/", 1)[0]
+    for source in manifest.docling_sources:
+        if source.folder == folder:
+            return source
+    raise ManifestError("docling entry has no declared source")
+
+
+def docling_repo_path(manifest: ModelManifest, entry: ManifestFile) -> str:
+    """The path of a docling entry inside its Hugging Face repository."""
+    return entry.path.split("/", 1)[1]
+
+
+def pinned_docling_download_url(manifest: ModelManifest, entry: ManifestFile, origin: str) -> str:
+    """`<origin>/<repo id>/resolve/<repo revision>/<path in repo>` for a docling entry."""
+    source = docling_source_for(manifest, entry)
+    return f"{origin}/{source.id}/resolve/{source.revision}/{docling_repo_path(manifest, entry)}"
 
 
 def load_manifest(path: Path) -> ModelManifest:
@@ -134,16 +184,22 @@ def manifest_from_dict(data: Any) -> ModelManifest:
     files = _parse_files(obj["files"], "files")
     if not files:
         raise ManifestError("files must not be empty")
+    sources = _parse_docling_sources(obj["docling_sources"])
     docling = _parse_files(obj["docling"], "docling")
-    if docling:
-        raise ManifestError("docling must stay empty until MVP-018 records its artifacts")
-    return ModelManifest(model=model, files=files, docling=docling)
+    folders = {source.folder for source in sources}
+    for entry in docling:
+        if "/" not in entry.path or entry.path.split("/", 1)[0] not in folders:
+            raise ManifestError("docling entries must sit under a docling_sources folder")
+    if docling and not sources:
+        raise ManifestError("docling entries require docling_sources")
+    return ModelManifest(model=model, files=files, docling=docling, docling_sources=sources)
 
 
 def dump_manifest(manifest: ModelManifest) -> str:
     """Canonical text: sorted keys, two-space indent, trailing newline. Deterministic."""
     doc = {
         "docling": [_file_dict(f) for f in manifest.docling],
+        "docling_sources": [_source_dict(s) for s in manifest.docling_sources],
         "files": [_file_dict(f) for f in manifest.files],
         "model": {
             "id": manifest.model.id,
@@ -185,16 +241,38 @@ def check_file(dest: Path, expected: ManifestFile) -> FileProblem | None:
     return None
 
 
-def verify_model_dir(manifest: ModelManifest, dest: Path) -> VerificationResult:
-    """Verify every manifest file under `dest`. Never downloads; unlisted files are ignored."""
+def verify_model_dir(
+    manifest: ModelManifest, dest: Path, *, docling_dest: Path | None = None
+) -> VerificationResult:
+    """Verify every manifest file under `dest` and, when `docling_dest` is given, every docling
+    entry under it. Never downloads; unlisted files are ignored."""
     problems: list[FileProblem] = []
     for expected in manifest.files:
         problem = check_file(dest, expected)
         if problem is not None:
             problems.append(problem)
+    checked = len(manifest.files)
+    if docling_dest is not None:
+        docling_result = verify_docling_dir(manifest, docling_dest)
+        problems.extend(docling_result.problems)
+        checked += docling_result.files_checked
     return VerificationResult(
         ok=not problems,
-        files_checked=len(manifest.files),
+        files_checked=checked,
+        problems=tuple(problems),
+    )
+
+
+def verify_docling_dir(manifest: ModelManifest, docling_dest: Path) -> VerificationResult:
+    """Verify only the Docling entries under `docling_dest`. Never downloads."""
+    problems: list[FileProblem] = []
+    for expected in manifest.docling:
+        problem = check_file(docling_dest, expected)
+        if problem is not None:
+            problems.append(problem)
+    return VerificationResult(
+        ok=not problems,
+        files_checked=len(manifest.docling),
         problems=tuple(problems),
     )
 
@@ -207,12 +285,23 @@ class ModelArtifactError(RuntimeError):
         self.problems = problems
 
 
-def require_verified(manifest: ModelManifest, dest: Path) -> None:
+def require_verified(
+    manifest: ModelManifest, dest: Path, *, docling_dest: Path | None = None
+) -> None:
     """Raise ModelArtifactError unless every manifest file under `dest` verifies. Never downloads.
 
     Messages name manifest-relative paths and problem kinds only, never absolute paths or bytes.
     """
-    result = verify_model_dir(manifest, dest)
+    result = verify_model_dir(manifest, dest, docling_dest=docling_dest)
+    _raise_unless_ok(result)
+
+
+def require_docling_verified(manifest: ModelManifest, docling_dest: Path) -> None:
+    """Raise ModelArtifactError unless every docling entry verifies. Never downloads."""
+    _raise_unless_ok(verify_docling_dir(manifest, docling_dest))
+
+
+def _raise_unless_ok(result: VerificationResult) -> None:
     if result.ok:
         return
     summary = "; ".join(f"{p.path} ({p.kind.value})" for p in result.problems)
@@ -225,6 +314,45 @@ def require_verified(manifest: ModelManifest, dest: Path) -> None:
 
 def _file_dict(entry: ManifestFile) -> dict[str, Any]:
     return {"path": entry.path, "sha256": entry.sha256, "size_bytes": entry.size_bytes}
+
+
+def _source_dict(source: DoclingSource) -> dict[str, Any]:
+    return {
+        "id": source.id,
+        "license": source.license,
+        "license_source": source.license_source,
+        "revision": source.revision,
+        "source_host": source.source_host,
+    }
+
+
+def _parse_docling_sources(value: Any) -> tuple[DoclingSource, ...]:
+    if not isinstance(value, list):
+        raise ManifestError("docling_sources must be a list")
+    sources: list[DoclingSource] = []
+    for index, item in enumerate(value):
+        label = f"docling_sources[{index}]"
+        obj = _expect_object(item, label)
+        _expect_keys(obj, _DOCLING_SOURCE_KEYS, label)
+        source = DoclingSource(
+            id=_expect_str(obj["id"], f"{label}.id", _MODEL_ID_RE),
+            revision=_expect_str(obj["revision"], f"{label}.revision", _REVISION_RE),
+            license=_expect_nonempty(obj["license"], f"{label}.license"),
+            license_source=_expect_nonempty(obj["license_source"], f"{label}.license_source"),
+            source_host=_expect_nonempty(obj["source_host"], f"{label}.source_host"),
+        )
+        if source.source_host != SOURCE_HOST:
+            raise ManifestError(f"{label}.source_host must be {SOURCE_HOST!r}")
+        sources.append(source)
+    ids = [source.id for source in sources]
+    if len(set(ids)) != len(ids):
+        raise ManifestError("docling_sources contains duplicate ids")
+    if ids != sorted(ids):
+        raise ManifestError("docling_sources must be sorted by id")
+    folders = [source.folder for source in sources]
+    if len(set(folders)) != len(folders):
+        raise ManifestError("docling_sources folders collide")
+    return tuple(sources)
 
 
 def _parse_files(value: Any, field_name: str) -> tuple[ManifestFile, ...]:

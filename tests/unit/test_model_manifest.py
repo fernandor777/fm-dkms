@@ -9,8 +9,10 @@ from pathlib import Path
 import pytest
 
 from dkms.model_artifacts.manifest import (
+    DoclingSource,
     ManifestError,
     ManifestFile,
+    ModelArtifactError,
     ModelIdentity,
     ModelManifest,
     ProblemKind,
@@ -20,12 +22,15 @@ from dkms.model_artifacts.manifest import (
     manifest_from_dict,
     parse_manifest,
     pinned_download_url,
+    require_docling_verified,
     verify_model_dir,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_MANIFEST = REPO_ROOT / "models" / "manifest.json"
 PINNED_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
+HERON_REVISION = "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
+TABLEFORMER_REVISION = "fc0f2d45e2218ea24bce5045f58a389aed16dc23"
 REQUIRED_BGE_FILES = frozenset(
     {
         "1_Pooling/config.json",
@@ -49,6 +54,7 @@ def _sha(data: bytes) -> str:
 def _doc(files: list[dict[str, object]], **overrides: object) -> dict[str, object]:
     doc: dict[str, object] = {
         "docling": [],
+        "docling_sources": [],
         "files": files,
         "model": {
             "id": "test/model",
@@ -218,6 +224,148 @@ def test_committed_manifest_is_valid_pinned_and_canonical() -> None:
     paths = {f.path for f in manifest.files}
     assert {"pytorch_model.bin", "tokenizer.json"} <= paths
     assert paths == REQUIRED_BGE_FILES
-    assert manifest.docling == ()
     assert REAL_MANIFEST.read_text(encoding="utf-8") == dump_manifest(manifest)
+    assert {s.id: s.revision for s in manifest.docling_sources} == {
+        "docling-project/docling-layout-heron": HERON_REVISION,
+        "docling-project/docling-models": TABLEFORMER_REVISION,
+    }
+    assert {s.id: s.license for s in manifest.docling_sources} == {
+        "docling-project/docling-layout-heron": "Apache-2.0",
+        "docling-project/docling-models": "CDLA-Permissive-2.0",
+    }
+    assert {f.path for f in manifest.docling} == {
+        "docling-project--docling-layout-heron/config.json",
+        "docling-project--docling-layout-heron/model.safetensors",
+        "docling-project--docling-layout-heron/preprocessor_config.json",
+        "docling-project--docling-models/model_artifacts/tableformer/accurate/"
+        "tableformer_accurate.safetensors",
+        "docling-project--docling-models/model_artifacts/tableformer/accurate/tm_config.json",
+    }
     assert REAL_MANIFEST.read_text(encoding="utf-8").count(PINNED_REVISION) == 1
+
+
+# Docling artifacts (MVP-018a) ------------------------------------------------------------------
+
+DOCLING_ID = "docling-project/docling-models"
+DOCLING_FOLDER = "docling-project--docling-models"
+
+
+def _source_doc(**overrides: object) -> dict[str, object]:
+    source: dict[str, object] = {
+        "id": DOCLING_ID,
+        "license": "CDLA-Permissive-2.0",
+        "license_source": "unit test",
+        "revision": "c" * 40,
+        "source_host": "huggingface.co",
+    }
+    source.update(overrides)
+    return source
+
+
+def _docling_doc(
+    entries: list[dict[str, object]], sources: list[object] | None = None
+) -> dict[str, object]:
+    return _doc(
+        [_file("a.bin", b"aaa")],
+        docling=entries,
+        docling_sources=[_source_doc()] if sources is None else sources,
+    )
+
+
+def test_docling_entries_parse_round_trip_and_keep_their_source() -> None:
+    entry = _file(f"{DOCLING_FOLDER}/model_artifacts/tm_config.json", b"{}")
+    manifest = manifest_from_dict(_docling_doc([entry]))
+    assert [f.path for f in manifest.docling] == [entry["path"]]
+    assert manifest.docling_sources[0].folder == DOCLING_FOLDER
+    text = dump_manifest(manifest)
+    assert dump_manifest(parse_manifest(text)) == text
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        # entry outside every declared folder
+        lambda: _docling_doc([_file("other--repo/x.bin", b"x")]),
+        # entry without any declared source
+        lambda: _docling_doc([_file(f"{DOCLING_FOLDER}/x.bin", b"x")], sources=[]),
+        # entry with no folder segment at all
+        lambda: _docling_doc([_file("x.bin", b"x")]),
+        # bad revision
+        lambda: _docling_doc(
+            [_file(f"{DOCLING_FOLDER}/x.bin", b"x")], [_source_doc(revision="main")]
+        ),
+        # wrong host
+        lambda: _docling_doc(
+            [_file(f"{DOCLING_FOLDER}/x.bin", b"x")], [_source_doc(source_host="example.com")]
+        ),
+        # unknown source key
+        lambda: _docling_doc([_file(f"{DOCLING_FOLDER}/x.bin", b"x")], [_source_doc(extra=1)]),
+        # duplicate source ids
+        lambda: _docling_doc(
+            [_file(f"{DOCLING_FOLDER}/x.bin", b"x")], [_source_doc(), _source_doc()]
+        ),
+        # sources not sorted by id
+        lambda: _docling_doc(
+            [_file(f"{DOCLING_FOLDER}/x.bin", b"x")],
+            [_source_doc(id="z/z"), _source_doc(id="a/a")],
+        ),
+        # missing docling_sources key entirely
+        lambda: {k: v for k, v in _docling_doc([]).items() if k != "docling_sources"},
+    ],
+)
+def test_docling_section_violations_are_rejected(doc: object) -> None:
+    with pytest.raises(ManifestError):
+        manifest_from_dict(doc() if callable(doc) else doc)
+
+
+def test_verify_covers_docling_entries_only_when_their_directory_is_given(tmp_path: Path) -> None:
+    bge = tmp_path / "bge"
+    bge.mkdir()
+    (bge / "a.bin").write_bytes(b"aaa")
+    docling_root = tmp_path / "docling"
+    manifest = manifest_from_dict(_docling_doc([_file(f"{DOCLING_FOLDER}/x.bin", b"xyz")]))
+    # Without a docling directory the BGE files alone are checked (readiness and provider path).
+    result_without = verify_model_dir(
+        ModelManifest(model=manifest.model, files=(manifest.files[0],)), bge
+    )
+    assert result_without.ok is True
+    # With the docling directory the missing docling file is reported.
+    result_with = verify_model_dir(
+        ModelManifest(
+            model=manifest.model,
+            files=(manifest.files[0],),
+            docling=manifest.docling,
+            docling_sources=manifest.docling_sources,
+        ),
+        bge,
+        docling_dest=docling_root,
+    )
+    assert result_with.ok is False
+    assert [p.path for p in result_with.problems] == [f"{DOCLING_FOLDER}/x.bin"]
+    assert result_with.files_checked == 2
+
+
+def test_require_docling_verified_fails_closed_on_missing_or_corrupt_files(tmp_path: Path) -> None:
+    payload = b"xyz"
+    manifest = manifest_from_dict(_docling_doc([_file(f"{DOCLING_FOLDER}/x.bin", payload)]))
+    with pytest.raises(ModelArtifactError, match="missing|not_a_file|file"):
+        require_docling_verified(manifest, tmp_path)
+    target = tmp_path / DOCLING_FOLDER / "x.bin"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"abc")  # same size, wrong bytes
+    with pytest.raises(ModelArtifactError) as caught:
+        require_docling_verified(manifest, tmp_path)
+    assert "sha256_mismatch" in str(caught.value)
+    target.write_bytes(payload)
+    require_docling_verified(manifest, tmp_path)
+
+
+def test_docling_source_dataclass_derives_its_folder() -> None:
+    source = DoclingSource(
+        id="docling-project/docling-layout-heron",
+        revision="d" * 40,
+        license="Apache-2.0",
+        license_source="unit test",
+        source_host="huggingface.co",
+    )
+    assert source.folder == "docling-project--docling-layout-heron"

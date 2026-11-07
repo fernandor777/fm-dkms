@@ -13,11 +13,17 @@ import pytest
 
 from dkms.model_artifacts.fetch import (
     FetchError,
+    check_docling_download_url,
     check_download_url,
     check_origin,
     fetch_model,
 )
-from dkms.model_artifacts.manifest import ManifestFile, ModelIdentity, ModelManifest
+from dkms.model_artifacts.manifest import (
+    DoclingSource,
+    ManifestFile,
+    ModelIdentity,
+    ModelManifest,
+)
 
 REVISION = "b" * 40
 MODEL_ID = "test/model"
@@ -226,3 +232,73 @@ def test_origin_must_be_the_manifest_host_unless_loopback_test_mode() -> None:
         with pytest.raises(FetchError):
             check_origin(origin, manifest, allow_loopback_http=loopback)
     check_origin("http://127.0.0.1:9", manifest, allow_loopback_http=True)
+
+
+# Docling entries (MVP-018a): URLs come from the entry's own repository and revision. --------
+
+DOCLING_FOLDER = "test--model"
+DOCLING_IN_REPO = "sub/x.bin"
+DOCLING_DATA = b"docling-bytes" * 50
+
+
+def _docling_manifest(path: str = f"{DOCLING_FOLDER}/{DOCLING_IN_REPO}") -> ModelManifest:
+    base = _manifest({"model.bin": b"x"})
+    entry = ManifestFile(
+        path=path, size_bytes=len(DOCLING_DATA), sha256=hashlib.sha256(DOCLING_DATA).hexdigest()
+    )
+    source = DoclingSource(
+        id=MODEL_ID,
+        revision=REVISION,
+        license="MIT",
+        license_source="unit test",
+        source_host="huggingface.co",
+    )
+    return ModelManifest(
+        model=base.model, files=base.files, docling=(entry,), docling_sources=(source,)
+    )
+
+
+def test_docling_entries_download_from_their_repository_into_docling_dest(
+    server: _Server, tmp_path: Path
+) -> None:
+    server.served[DOCLING_IN_REPO] = DOCLING_DATA
+    server.served["model.bin"] = b"x"
+    dest = tmp_path / "bge"
+    docling_dest = tmp_path / "docling"
+    results = fetch_model(
+        _docling_manifest(),
+        dest,
+        docling_dest=docling_dest,
+        origin=server.base_url,
+        allow_loopback_http=True,
+    )
+    statuses = {r.path: r.status for r in results}
+    assert statuses[f"{DOCLING_FOLDER}/{DOCLING_IN_REPO}"] == "downloaded"
+    assert (docling_dest / DOCLING_FOLDER / DOCLING_IN_REPO).read_bytes() == DOCLING_DATA
+    assert not list(docling_dest.rglob("*.part"))
+    assert f"{RESOLVE_PREFIX}{DOCLING_IN_REPO}" in server.requests
+
+
+def test_docling_entries_require_a_docling_destination(server: _Server, tmp_path: Path) -> None:
+    with pytest.raises(FetchError, match="docling_dest is required"):
+        fetch_model(
+            _docling_manifest(),
+            tmp_path / "bge",
+            origin=server.base_url,
+            allow_loopback_http=True,
+        )
+
+
+def test_off_pattern_docling_urls_are_refused() -> None:
+    manifest = _docling_manifest()
+    entry = manifest.docling[0]
+    origin = "https://huggingface.co"
+    good = f"{origin}/{MODEL_ID}/resolve/{REVISION}/{DOCLING_IN_REPO}"
+    check_docling_download_url(manifest, entry, good, origin)
+    for url in (
+        f"{origin}/{MODEL_ID}/resolve/main/{DOCLING_IN_REPO}",
+        f"{origin}/{MODEL_ID}/resolve/{REVISION}/{DOCLING_FOLDER}/{DOCLING_IN_REPO}",
+        f"{origin}/other/resolve/{REVISION}/{DOCLING_IN_REPO}",
+    ):
+        with pytest.raises(FetchError, match="off-pattern"):
+            check_docling_download_url(manifest, entry, url, origin)

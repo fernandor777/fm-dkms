@@ -25,6 +25,13 @@ UTF-8, ``ensure_ascii=False``, no NaN/Infinity)::
       "warnings": ["<str>", ...]
     }
 
+Source locators (MVP-018a extension, still schema_version 1). ``char_start``/``char_end`` are
+required. ``line_start``/``line_end`` (1-based, a pair) are present for TXT and Markdown blocks
+only. ``page``, ``bbox`` and ``origin`` (a triple) are present for PDF blocks only: ``page`` is the
+1-based page of the first provenance entry, ``bbox`` is ``[l, t, r, b]`` as Docling reports it and
+``origin`` is the coordinate origin string (``TOPLEFT`` or ``BOTTOMLEFT``). When ``page`` is
+present it equals ``page_start``.
+
 Invariants checked by ``load_artifact``: ``ordinal`` equals the block index; ``canonical_text``
 is NFC with no CR characters and equals the blocks' texts joined by exactly ``\\n\\n``; each block
 satisfies ``canonical_text[char_start:char_end] == text`` with ``0 <= char_start < char_end``;
@@ -73,7 +80,9 @@ _PARSER_KEYS: Final = frozenset({"id", "version", "options_hash"})
 _BLOCK_KEYS: Final = frozenset(
     {"ordinal", "text", "section_path", "page_start", "page_end", "source_locator"}
 )
-_LOCATOR_KEYS: Final = frozenset({"char_start", "char_end", "line_start", "line_end"})
+_LOCATOR_REQUIRED: Final = frozenset({"char_start", "char_end"})
+_LOCATOR_OPTIONAL: Final = frozenset({"line_start", "line_end", "page", "bbox", "origin"})
+_COORD_ORIGINS: Final = frozenset({"TOPLEFT", "BOTTOMLEFT"})
 _LANGUAGES: Final = frozenset({"en", "es", "und"})
 
 
@@ -227,29 +236,39 @@ def _load_block(item: object, ordinal: int, canonical_text: str) -> ExtractedBlo
         _string(part, f"blocks[{ordinal}].section_path")
         for part in _list(block["section_path"], f"blocks[{ordinal}].section_path")
     )
-    locator = _mapping(block["source_locator"], f"blocks[{ordinal}].source_locator", _LOCATOR_KEYS)
+    locator = _locator(block["source_locator"], ordinal)
     start = _int(locator["char_start"], f"blocks[{ordinal}].char_start")
     end = _int(locator["char_end"], f"blocks[{ordinal}].char_end")
-    line_start = _int(locator["line_start"], f"blocks[{ordinal}].line_start")
-    line_end = _int(locator["line_end"], f"blocks[{ordinal}].line_end")
     if not 0 <= start < end <= len(canonical_text) or canonical_text[start:end] != text:
         raise ArtifactError(
             "ARTIFACT_OFFSET_MISMATCH",
             f"blocks[{ordinal}]: canonical_text[char_start:char_end] does not match text",
         )
-    if not 1 <= line_start <= line_end:
-        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"blocks[{ordinal}]: invalid line range")
     page_start = block["page_start"]
     page_end = block["page_end"]
     for name, value in (("page_start", page_start), ("page_end", page_end)):
         if value is not None and (type(value) is not int or value < 1):
             raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"blocks[{ordinal}].{name} invalid")
-    locator_json: dict[str, JsonValue] = {
-        "char_start": start,
-        "char_end": end,
-        "line_start": line_start,
-        "line_end": line_end,
-    }
+    locator_json: dict[str, JsonValue] = {"char_start": start, "char_end": end}
+    if "line_start" in locator:
+        line_start = _int(locator["line_start"], f"blocks[{ordinal}].line_start")
+        line_end = _int(locator["line_end"], f"blocks[{ordinal}].line_end")
+        if not 1 <= line_start <= line_end:
+            raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"blocks[{ordinal}]: invalid line range")
+        locator_json["line_start"] = line_start
+        locator_json["line_end"] = line_end
+    if "page" in locator:
+        page = _int(locator["page"], f"blocks[{ordinal}].page")
+        if page < 1 or page != page_start:
+            raise ArtifactError(
+                "ARTIFACT_SCHEMA_INVALID", f"blocks[{ordinal}].page must equal page_start"
+            )
+        locator_json["page"] = page
+        locator_json["bbox"] = _bbox(locator["bbox"], ordinal)
+        origin = _string(locator["origin"], f"blocks[{ordinal}].origin")
+        if origin not in _COORD_ORIGINS:
+            raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"blocks[{ordinal}].origin invalid")
+        locator_json["origin"] = origin
     try:
         return ExtractedBlock(
             text=text,
@@ -260,6 +279,36 @@ def _load_block(item: object, ordinal: int, canonical_text: str) -> ExtractedBlo
         )
     except ValidationError as exc:
         raise ArtifactError("ARTIFACT_SCHEMA_INVALID", exc.message) from None
+
+
+def _locator(value: object, ordinal: int) -> dict[str, object]:
+    where = f"blocks[{ordinal}].source_locator"
+    if not isinstance(value, dict):
+        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} must be an object")
+    keys = set(value)
+    line_keys = keys & {"line_start", "line_end"}
+    spatial_keys = keys & {"page", "bbox", "origin"}
+    allowed = _LOCATOR_REQUIRED | _LOCATOR_OPTIONAL
+    if not _LOCATOR_REQUIRED <= keys <= allowed:
+        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} has missing or unknown keys")
+    if line_keys not in (set(), {"line_start", "line_end"}):
+        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} needs both line keys or neither")
+    if spatial_keys not in (set(), {"page", "bbox", "origin"}):
+        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} needs page, bbox and origin")
+    return cast(dict[str, object], value)
+
+
+def _bbox(value: object, ordinal: int) -> list[JsonValue]:
+    where = f"blocks[{ordinal}].bbox"
+    items = _list(value, where)
+    if len(items) != 4:
+        raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} must have four numbers")
+    result: list[JsonValue] = []
+    for item in items:
+        if type(item) is not float and type(item) is not int:
+            raise ArtifactError("ARTIFACT_SCHEMA_INVALID", f"{where} must hold numbers")
+        result.append(item)
+    return result
 
 
 def _reject_constant(name: str) -> JsonValue:
