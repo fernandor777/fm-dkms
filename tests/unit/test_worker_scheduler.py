@@ -200,6 +200,101 @@ def test_lease_loss_sets_should_stop_stops_heartbeats_and_suppresses_fail() -> N
     assert queue.fails == []
 
 
+def test_heartbeat_errors_past_the_lease_set_lost_stop_heartbeats_and_suppress_fail(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    queue = FakeQueue([_lease()])
+    clock = FakeClock(step=0.0)
+
+    def beat(count: int) -> bool:
+        # Every beat raises (DB outage). Each costs 60 s, so the 120 s lease ends by the second.
+        clock.now += 60.0
+        raise ConnectionError("database unreachable")
+
+    queue.heartbeat_result = beat
+    observed_stop: list[bool] = []
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        for _ in range(10_000):
+            if should_stop():
+                observed_stop.append(True)
+                raise RetryableJobError("OBJECT_STORE_UNAVAILABLE")
+            threading.Event().wait(0.001)
+        observed_stop.append(False)
+
+    caplog.set_level(logging.WARNING, logger="dkms.worker")
+    scheduler = _scheduler(
+        queue, ScriptedHandler(body), clock=clock, heartbeat_seconds=0.001, lease_seconds=120
+    )
+    assert scheduler.run_once() is True
+    assert observed_stop == [True]
+    assert queue.heartbeats == 2
+    assert "fail" not in queue.calls
+    assert queue.fails == []
+    expired = [r for r in caplog.records if "expired locally" in r.getMessage()]
+    assert len(expired) == 1, "exactly one local-expiry warning is expected"
+
+
+def test_heartbeat_errors_within_the_lease_do_not_set_lost() -> None:
+    queue = FakeQueue([_lease()])
+    clock = FakeClock(step=0.0)
+    succeed_now = threading.Event()
+
+    def beat(count: int) -> bool:
+        if count <= 2:  # two failures, 30 s each, then a success, all before the 120 s lease ends
+            clock.now += 30.0
+            raise ConnectionError("database unreachable")
+        if count == 3:
+            return True
+        succeed_now.set()
+        return True
+
+    queue.heartbeat_result = beat
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        assert succeed_now.wait(BOUND), "heartbeats did not continue after the failures"
+        assert not should_stop(), "a lease within its term must not be marked lost"
+        raise TerminalJobError("UNSUPPORTED_FORMAT")
+
+    scheduler = _scheduler(
+        queue, ScriptedHandler(body), clock=clock, heartbeat_seconds=0.001, lease_seconds=120
+    )
+    assert scheduler.run_once() is True
+    assert queue.fails == [("UNSUPPORTED_FORMAT", False)]
+
+
+def test_successful_heartbeat_resets_the_local_lease_timer() -> None:
+    queue = FakeQueue([_lease()])
+    clock = FakeClock(step=0.0)
+    recovered = threading.Event()
+    # fail (100 s), succeed at t=100, fail (100 s) at t=100 -> 200 s since the claim but only
+    # 100 s since the last success, so the lease must still count as held.
+    script = {1: "fail", 2: "ok", 3: "fail"}
+
+    def beat(count: int) -> bool:
+        step = script.get(count)
+        if step == "fail":
+            clock.now += 100.0
+            raise ConnectionError("database unreachable")
+        if step == "ok":
+            return True
+        recovered.set()
+        return True
+
+    queue.heartbeat_result = beat
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        assert recovered.wait(BOUND), "heartbeats did not continue after the reset"
+        assert not should_stop(), "a success must reset the local lease timer"
+        raise TerminalJobError("UNSUPPORTED_FORMAT")
+
+    scheduler = _scheduler(
+        queue, ScriptedHandler(body), clock=clock, heartbeat_seconds=0.001, lease_seconds=120
+    )
+    assert scheduler.run_once() is True
+    assert queue.fails == [("UNSUPPORTED_FORMAT", False)]
+
+
 def test_fail_after_lease_loss_is_never_attempted_even_for_a_clean_return() -> None:
     queue = FakeQueue([_lease()])
     queue.heartbeat_result = lambda count: False

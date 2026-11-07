@@ -7,6 +7,11 @@ No DB transaction is open while the handler runs: every queue call owns one shor
 Lease rules:
 - A failed heartbeat (fence mismatch) sets ``lost``: ``should_stop()`` turns True, heartbeats stop
   and ``fail`` is never called afterwards.
+- A heartbeat that raises (for example a DB outage) is retried at the next interval. The lease is
+  considered extended at the claim, or at the last successful heartbeat, timed from just before
+  the call that succeeded (conservative). When a failing heartbeat finds ``lease_seconds`` elapsed
+  since then, the lease counts as expired locally: ``lost`` is set as for a fence mismatch, one
+  warning is logged and heartbeats stop. A successful heartbeat resets the timer.
 - ``LeaseLost`` from ``fail`` is swallowed and logged. Other errors from ``fail`` are logged; the
   lease then expires and the reaper or a later claim recovers the job.
 
@@ -115,11 +120,12 @@ class Scheduler:
         if self._stop.is_set():
             return False
         self._reap()
+        claimed_at = self._clock()
         lease = self._queue.claim(self._worker_id, lease_seconds=self._lease_seconds)
         if lease is None:
             return False
         logger.info("claimed job %s attempt %d", lease.job_id, lease.attempt)
-        if self._execute(lease):
+        if self._execute(lease, claimed_at):
             # The abandoned handler may still run in its daemon thread, and its parser stays
             # cancelled. This process must not claim again; the orchestrator restarts it.
             self._stop.set()
@@ -146,7 +152,7 @@ class Scheduler:
         if reaped:
             logger.warning("terminalized %d expired job(s) at the attempt cap", reaped)
 
-    def _execute(self, lease: JobLease) -> bool:
+    def _execute(self, lease: JobLease, claimed_at: float) -> bool:
         """Run one leased job. True when the job was abandoned at the shutdown deadline."""
         lost = threading.Event()
         halt = threading.Event()
@@ -158,7 +164,7 @@ class Scheduler:
 
         heartbeat = threading.Thread(
             target=self._heartbeat_loop,
-            args=(lease, lost, halt),
+            args=(lease, lost, halt, claimed_at),
             name="dkms-heartbeat",
             daemon=True,
         )
@@ -192,16 +198,30 @@ class Scheduler:
         return False
 
     def _heartbeat_loop(
-        self, lease: JobLease, lost: threading.Event, halt: threading.Event
+        self, lease: JobLease, lost: threading.Event, halt: threading.Event, claimed_at: float
     ) -> None:
+        # Start of the last call that extended the lease (the claim, then each successful beat).
+        extended_at = claimed_at
         while not halt.wait(self._heartbeat_seconds):
+            sent_at = self._clock()
             try:
                 alive = self._queue.heartbeat(lease, lease_seconds=self._lease_seconds)
             except Exception:
+                now = self._clock()
+                if now - extended_at >= self._lease_seconds:
+                    lost.set()
+                    logger.warning(
+                        "job %s: heartbeats failed for %.0f s, so the lease expired locally; "
+                        "treating it as lost",
+                        lease.job_id,
+                        now - extended_at,
+                    )
+                    return
                 logger.exception(
                     "job %s: heartbeat failed; retrying at the next interval", lease.job_id
                 )
                 continue
+            extended_at = sent_at
             if not alive:
                 lost.set()
                 logger.warning("job %s: heartbeat fence mismatch; lease lost", lease.job_id)

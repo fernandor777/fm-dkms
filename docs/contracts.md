@@ -612,8 +612,13 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   transaction and never touches `processing_jobs`. The placeholder `UnimplementedHandler` raises
   `TerminalJobError('PIPELINE_NOT_IMPLEMENTED')`, so jobs fail visibly until MVP-021.
 - **Lease and shutdown rules:** a fenced heartbeat that returns `False` sets `should_stop()` to true,
-  stops heartbeating and suppresses any `fail` (a `LeaseLost` from `fail` is logged and ignored). A
-  stop request, or a lost lease, starts the shutdown deadline. A handler still running at the deadline
+  stops heartbeating and suppresses any `fail` (a `LeaseLost` from `fail` is logged and ignored).
+  A heartbeat that raises (for example a DB outage) is retried at the next interval. The scheduler
+  keeps a local timer from the claim (or the last successful heartbeat, timed from just before its
+  call). When a failing heartbeat finds `lease_seconds` elapsed on that timer, the lease counts as
+  expired: the scheduler sets `lost` exactly as for a fence mismatch, logs one warning and stops
+  heartbeating. A successful heartbeat resets the timer. A stop request, or a lost lease, starts the
+  shutdown deadline. A handler still running at the deadline
   gets `cancel()` if it implements the optional `AbandonableJobHandler` protocol (the MVP-018 hook to
   kill the OCR child process). The job is then abandoned: the fenced lease is left as it is for
   recovery, with no failure and no success. After any abandon (shutdown deadline or lost lease) the
