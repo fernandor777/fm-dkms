@@ -40,7 +40,10 @@ __all__ = [
     "ParseError",
     "ParseErrorCode",
     "TextDocumentParser",
+    "ALLOCATION_FAILURE_MARKERS",
     "assemble_blocks",
+    "is_allocation_failure",
+    "is_allocation_failure_text",
     "language_from_hint",
     "normalize_text",
     "parse_text_bytes",
@@ -89,6 +92,11 @@ class ParseErrorCode(StrEnum):
     NO_EXTRACTABLE_TEXT = "NO_EXTRACTABLE_TEXT"
     # OCR (MVP-018b). Retryable only when the Tesseract process failed at run time.
     OCR_UNAVAILABLE = "OCR_UNAVAILABLE"
+    # Isolated parsing (MVP-018c). Produced by the parent around the child process only.
+    PARSE_TIMEOUT = "PARSE_TIMEOUT"
+    PARSE_RESOURCE_LIMIT = "PARSE_RESOURCE_LIMIT"
+    PARSE_CHILD_FAILED = "PARSE_CHILD_FAILED"
+    MODEL_ARTIFACT_UNAVAILABLE = "MODEL_ARTIFACT_UNAVAILABLE"
 
 
 # Fixed messages only: a parse error never echoes document content or offsets.
@@ -105,6 +113,10 @@ _MESSAGES: Final[dict[ParseErrorCode, str]] = {
     ParseErrorCode.DOCX_LIMIT_EXCEEDED: "The DOCX package exceeds an expansion limit.",
     ParseErrorCode.NO_EXTRACTABLE_TEXT: "The document contains no extractable text.",
     ParseErrorCode.OCR_UNAVAILABLE: "Optical character recognition is unavailable.",
+    ParseErrorCode.PARSE_TIMEOUT: "Parsing exceeded the time limit.",
+    ParseErrorCode.PARSE_RESOURCE_LIMIT: "Parsing exceeded a resource limit.",
+    ParseErrorCode.PARSE_CHILD_FAILED: "The parsing process failed.",
+    ParseErrorCode.MODEL_ARTIFACT_UNAVAILABLE: "Required model artifacts are unavailable.",
 }
 
 
@@ -119,6 +131,36 @@ class ParseError(Exception):
         super().__init__(_MESSAGES[code])
         self.code = code
         self.retryable = retryable
+
+
+# Allocator messages from the Python and torch stacks. Used to classify a failure as a resource
+# limit (MVP-018c); shared here so the child can check it without importing Docling.
+ALLOCATION_FAILURE_MARKERS: Final = (
+    "can't allocate memory",
+    "cannot allocate memory",
+    "out of memory",
+    "memoryerror",
+)
+
+
+def is_allocation_failure_text(text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in ALLOCATION_FAILURE_MARKERS)
+
+
+def is_allocation_failure(exc: BaseException) -> bool:
+    """True for MemoryError, or when the exception or any chained cause/context carries an
+    allocator message. Torch often wraps the allocator error in a generic RuntimeError."""
+    if isinstance(exc, MemoryError):
+        return True
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen and len(seen) < 8:
+        seen.add(id(current))
+        if is_allocation_failure_text(f"{type(current).__name__}: {current}"):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 @dataclass(frozen=True)

@@ -237,6 +237,10 @@ def test_pdf_page_range_across_provenance_uses_first_page_for_bbox() -> None:
             ["Document has 300 pages, exceeding the max_num_pages limit of 200."],
             ParseErrorCode.TOO_MANY_PAGES,
         ),
+        (
+            ["DefaultCPUAllocator: can't allocate memory: Error code 12 (Cannot allocate memory)"],
+            ParseErrorCode.PARSE_RESOURCE_LIMIT,
+        ),
         (["Page 1 failed to parse."], ParseErrorCode.CORRUPT_DOCUMENT),
         (["something unexpected"], ParseErrorCode.CORRUPT_DOCUMENT),
         ([], ParseErrorCode.CORRUPT_DOCUMENT),

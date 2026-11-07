@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     worker_max_attempts: int = Field(default=3, gt=0)
     worker_concurrency: int = Field(default=1, ge=1, le=1)
 
+    # Isolated parsing child (MVP-018c): wall-clock timeout and address-space cap.
+    parser_timeout_seconds: int = Field(default=300, gt=0, le=3600)
+    parser_memory_limit_mb: int = Field(default=6144, gt=0)
+
     # Pluggable backends (fake adapters are test/local only) -------------
     embedding_backend: Literal["bge_m3", "fake"] = "bge_m3"
     parser_backend: Literal["docling", "text_only", "fake"] = "docling"

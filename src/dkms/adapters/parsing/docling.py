@@ -57,6 +57,8 @@ from dkms.adapters.parsing.text import (
     ParseError,
     ParseErrorCode,
     assemble_blocks,
+    is_allocation_failure,
+    is_allocation_failure_text,
     language_from_hint,
     normalize_text,
 )
@@ -151,6 +153,10 @@ def classify_conversion_failure(messages: Sequence[str]) -> ParseErrorCode:
         return ParseErrorCode.TOO_MANY_PAGES
     if "encrypted" in text or "password" in text:
         return ParseErrorCode.ENCRYPTED_DOCUMENT
+    # Docling catches MemoryError inside its pipeline and reports a failed conversion. Under the
+    # isolated child's address-space cap that is a resource limit, not a corrupt file (MVP-018c).
+    if is_allocation_failure_text(text):
+        return ParseErrorCode.PARSE_RESOURCE_LIMIT
     return ParseErrorCode.CORRUPT_DOCUMENT
 
 
@@ -452,11 +458,14 @@ class DoclingDocumentParser:
         status_module = importlib.import_module("docling.datamodel.base_models")
 
         failures = _TesseractFailureCounter()
+        allocations = _AllocationFailureWatcher()
         tesseract_logger = logging.getLogger(_TESSERACT_CLI_LOGGER)
+        docling_logger = logging.getLogger("docling")
         with _offline_scope(self._artifacts_dir):
             converter = self._get_converter()
             if mime_type == MIME_PDF:
                 tesseract_logger.addHandler(failures)
+            docling_logger.addHandler(allocations)
             try:
                 if mime_type == MIME_PDF:
                     result = converter.convert(
@@ -466,11 +475,18 @@ class DoclingDocumentParser:
                     )
                 else:
                     result = converter.convert(input_file, raises_on_error=False)
-            except Exception:
-                # Docling raised instead of returning a status: treat the input as unreadable.
+            except Exception as exc:
+                # Allocation failure under the isolated child's address-space cap (MVP-018c), or
+                # Docling raised instead of returning a status: the input is treated as unreadable.
+                if is_allocation_failure(exc):
+                    raise ParseError(ParseErrorCode.PARSE_RESOURCE_LIMIT) from None
                 raise ParseError(ParseErrorCode.CORRUPT_DOCUMENT) from None
             finally:
                 tesseract_logger.removeHandler(failures)
+                docling_logger.removeHandler(allocations)
+        if allocations.seen:
+            # Partial output after an allocation failure is never indexed (MVP-018c).
+            raise ParseError(ParseErrorCode.PARSE_RESOURCE_LIMIT)
         if result.status != status_module.ConversionStatus.SUCCESS or result.document is None:
             messages = [str(error.error_message) for error in result.errors]
             raise ParseError(classify_conversion_failure(messages))
@@ -499,12 +515,35 @@ class DoclingDocumentParser:
                 self._converter = _build_converter(self._artifacts_dir, self._tessdata_dir)
             except ParseError:
                 raise
-            except Exception:
+            except Exception as exc:
+                if is_allocation_failure(exc):
+                    raise ParseError(ParseErrorCode.PARSE_RESOURCE_LIMIT) from None
                 # Docling refuses to build a pipeline when Tesseract cannot run. The reason is
                 # logged privately and never surfaced; the configuration is not retryable.
                 _log.exception("document converter could not be built")
                 raise ParseError(ParseErrorCode.OCR_UNAVAILABLE, retryable=False) from None
         return self._converter
+
+
+class _AllocationFailureWatcher(logging.Handler):
+    """Notices allocation failures Docling logs (MemoryError or the torch CPU allocator).
+
+    Docling catches them inside its pipeline and reports a failed or partial conversion, so the
+    message never reaches ``result.errors``. The record text is inspected and never kept.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.seen = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self.seen:
+            return
+        exc = record.exc_info[1] if record.exc_info else None
+        if isinstance(exc, MemoryError) or is_allocation_failure_text(str(exc)):
+            self.seen = True
+        elif is_allocation_failure_text(record.getMessage()):
+            self.seen = True
 
 
 class _TesseractFailureCounter(logging.Handler):

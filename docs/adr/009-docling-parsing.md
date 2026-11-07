@@ -105,3 +105,44 @@ replace it. Where it conflicts with the text above, this addendum applies.
   still applies.
 - **Still deferred.** Subprocess isolation with timeouts and memory limits (MVP-018c). Per-region
   confidence, if a later decision needs it, would require a Docling-level hook and its own ADR.
+
+## Addendum: isolated parsing (MVP-018c)
+
+Status: accepted (MVP-018c). Date: 2026-11-06. This addendum extends the decisions above; where it
+conflicts with them, this addendum applies. The contract is in `docs/contracts.md` (Isolated parsing).
+
+- **Process boundary.** Docling and Tesseract run only in `python -m dkms.worker.parse_child`, started
+  by `SubprocessDocumentParser` in its own session (process group). The parent (the worker handler
+  thread) waits, polls for `should_stop` and `cancel()`, and heartbeats from its own thread. The
+  parent reads only the result file the child writes, never child stdout.
+- **Limits and why.** Wall-clock timeout (`DKMS_PARSER_TIMEOUT_SECONDS`, default 300): SIGTERM, then
+  SIGKILL after 2 s, for the whole group. CPU: `RLIMIT_CPU` = timeout x min(cpu_count, 4) + 30 s.
+  Memory: `RLIMIT_AS` = `DKMS_PARSER_MEMORY_LIMIT_MB` (default 6144 MiB). `RLIMIT_AS` was chosen after a
+  measurement, not assumed (below). `RLIMIT_NOFILE` 1024, `RLIMIT_FSIZE` 256 MiB, `RLIMIT_CORE` 0.
+- **Measurements (dkms/test-ml:dev, bind-mounted sources, network none).** Virtual memory peak
+  (`VmPeak`) of the native 2-page PDF about 4.8 GiB (in-process run); RSS peak about 1.4 GiB. Scanned
+  Spanish PDF `VmPeak` about 4.3 GiB (in-process run, RSS about 1.2 GiB). Through the child at the
+  default cap: native PDF 9.6 s cold, scanned PDF 8.4 s cold, DOCX 4.4 s. Cap sweep through the child:
+  6144 MiB passes all three fixtures; the native and scanned PDFs fail as `PARSE_RESOURCE_LIMIT` at
+  4096, 3584, 3072 and 2048 MiB (2048 MiB fails within 2.5 s). The DOCX passes at 3072 MiB and fails
+  at 2048 MiB. Any PDF cap of 4 GiB or less is therefore unusable, and 6144 MiB leaves about 1.2 GiB of
+  headroom over the measured native peak. `RLIMIT_DATA` was measured in-process and also worked for the
+  native PDF, but it is not used: `RLIMIT_AS` is the simpler and stricter bound.
+- **Allocation failures are resource limits.** Under the cap Docling reports allocator failures in
+  three ways: a raised `MemoryError`, a raised torch `RuntimeError` whose allocator text sits in the
+  cause chain (the outer message was `Resource temporarily unavailable`), or a logged error. All three
+  now map to `PARSE_RESOURCE_LIMIT` (terminal). Before the fix the native PDF at 3072 MiB was reported
+  as `CORRUPT_DOCUMENT`, which is wrong. Partial output after an allocation failure is never indexed.
+- **Child crash mapping.** A child killed by a signal the parent did not send (SIGKILL/OOM,
+  SIGXCPU, SIGXFSZ, or a crash signal) is `PARSE_RESOURCE_LIMIT` (terminal). Any other unexpected
+  exit or unreadable output is `PARSE_CHILD_FAILED`, retryable. The retry is bounded by the queue's
+  `max_attempts`, never by a loop in the parser.
+- **Environment.** Allowlist only: `PATH`, `HOME`/`TMPDIR` inside the per-call directory, `LANG`,
+  `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `DKMS_MODELS_DIR`, `DKMS_EMBEDDING_MANIFEST_PATH`. The child
+  reads no settings; database, migration and S3 credentials are never in its environment.
+- **Not changed.** The in-process `DoclingDocumentParser` keeps its behavior apart from the
+  allocation classification above. `uv.lock`, migrations, the Dockerfile and the manifest are unchanged.
+- **Known limits.** If the worker itself is SIGKILLed, the child is not reaped by anyone; its
+  `RLIMIT_CPU` bounds that orphan. Below the working set the failure class is the best available
+  signal, not a guarantee: a failure deep inside Docling that surfaces only as a generic error with no
+  allocator text in its cause chain still maps to `CORRUPT_DOCUMENT` or `PARSE_CHILD_FAILED`.

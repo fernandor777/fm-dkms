@@ -912,3 +912,81 @@ addendum. Scope: PDF only. DOCX is unchanged.
 - **Measured (test-ml image, single scanned page, `pytest -s`).** Cold: about 7.4 s wall, including
   the first Docling converter build and layout model load. Warm: about 1.6 s wall. Peak RSS of the
   test process: about 1.37 GiB. The MVP-018a native PDF and DOCX tests still pass with OCR enabled.
+
+## Isolated parsing (MVP-018c)
+
+Implemented in `worker/subprocess_parser.py` (`SubprocessDocumentParser`), `worker/parse_child.py`
+(the child, `python -m dkms.worker.parse_child`) and `worker/parsing_step.py` (`ParsingStep`, the
+reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-018c).
+
+- **Port.** `SubprocessDocumentParser.parse(input_file, mime_type, *, language_hint, timeout_seconds,
+  should_stop=None) -> ParsedDocument` satisfies `DocumentParser`; `should_stop` is an optional extra
+  keyword. `cancel()` is thread-safe and idempotent; it SIGKILLs the running process group and makes
+  every later `parse` raise `ParseInterrupted` (cancel is sticky for the instance). Supported MIME types
+  are `text/plain`, `text/markdown`, `application/pdf` and DOCX; others raise `UNSUPPORTED_MIME_TYPE`
+  before any child starts.
+- **Process.** `sys.executable -m dkms.worker.parse_child` with `start_new_session=True` (its own process
+  group), `cwd` and `HOME` in a private directory, `stdin` closed, stdout and stderr captured by bounded
+  pipe readers (16 KiB each, private debug log only, never in errors). The input is passed by absolute
+  path and only read; it is never modified or deleted.
+- **Environment allowlist.** Exactly: `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME`, `TMPDIR`, `TMP`,
+  `TEMP` (the private `home/tmp`), `MPLCONFIGDIR` (the private home), `LANG` and `LC_ALL` (`C.UTF-8`),
+  `PYTHONDONTWRITEBYTECODE=1`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and when configured
+  `DKMS_MODELS_DIR` and `DKMS_EMBEDDING_MANIFEST_PATH`. Nothing is inherited from the parent.
+  `DKMS_DATABASE_URL`, `DKMS_MIGRATION_*`, S3 keys and any other variable are never passed (tested).
+- **Per-call directory.** `tempfile.mkdtemp(prefix="dkms-parse-", dir=temp_base_dir)` (mode 0700;
+  `temp_base_dir` defaults to the system temp directory, a constructor argument). It holds `out/`
+  (result files), `home/` and `home/tmp`. It is removed in a `finally` after the group is dead, on
+  success, typed failure, crash, timeout, cancel and `should_stop`.
+- **Child command contract.** Arguments: `--input`, `--mime`, `--language`, `--out-dir`,
+  `--timeout-seconds`, `--max-chars`, `--max-pdf-pages`, `--max-docx-bytes`, `--max-docx-entries`,
+  `--max-ratio`, `--cpu-seconds`, `--memory-bytes`, `--nofile`, `--fsize-bytes`. The child applies the
+  resource limits first, then parses. Results:
+  - exit 0 and `out/artifact.json`: the MVP-017 canonical artifact (schema 1), with placeholder IDs
+    (`version_id`, `generation_id`, `extraction_id` = the nil UUID) and the SHA-256 of the bytes it read.
+    The parent ignores the IDs, checks `source_sha256` against its own hash of the input, and returns
+    `artifact.document` through `load_artifact`.
+  - exit 3 and `out/error.json` = `{"code": <ParseErrorCode>, "retryable": <bool>}` (exactly these keys).
+  - any other exit, a missing or invalid file, or a spawn failure is `PARSE_CHILD_FAILED`.
+  The child writes nothing to stdout on success and reads no settings and no secrets.
+- **Limits and defaults.** Wall clock: `timeout_seconds` (`DKMS_PARSER_TIMEOUT_SECONDS`, default 300,
+  1..3600). On expiry: SIGTERM to the group, then SIGKILL after 2 s, then `PARSE_TIMEOUT`. CPU:
+  `RLIMIT_CPU` = `timeout_seconds * min(cpu_count, 4) + 30`. Memory: `RLIMIT_AS` =
+  `DKMS_PARSER_MEMORY_LIMIT_MB` MiB (default 6144; measurements in ADR 009). `RLIMIT_NOFILE` 1024,
+  `RLIMIT_FSIZE` 256 MiB (also bounds the artifact), `RLIMIT_CORE` 0. The parent refuses an artifact
+  over 64 MiB and an error file over 4 KiB.
+- **Polling.** The parent checks the child every 0.2 s: it calls `should_stop()` and checks `cancel()`.
+  A stop or cancel kills the group with SIGKILL and raises `ParseInterrupted`, which `ParsingStep`
+  maps to a retryable `PARSE_INTERRUPTED` job failure (a worker-side code, not a `ParseErrorCode`).
+- **No orphans.** The parent does not reap the leader before the group is killed: it polls with
+  `waitid(WNOWAIT)`, so the zombie keeps the process group id valid. After every outcome it SIGKILLs the
+  group, reaps the leader and waits up to 1 s for the group to disappear. Grandchildren (Tesseract)
+  are covered by the group kill. Tests check for live, non-zombie processes.
+- **Error codes added to `ParseErrorCode`** (fixed messages, no content):
+
+  | Code | Source | Retryable |
+  |---|---|---|
+  | `PARSE_TIMEOUT` | parent, wall-clock expiry | no |
+  | `PARSE_RESOURCE_LIMIT` | parent: child killed by a signal it did not send (OOM, SIGXCPU, SIGXFSZ, crash); child: `MemoryError` or allocator text in the cause chain; adapter: the same allocation classification | no |
+  | `PARSE_CHILD_FAILED` | parent: crash exit, missing or invalid output, spawn failure | yes |
+  | `MODEL_ARTIFACT_UNAVAILABLE` | child: missing model locations, manifest or artifacts (`ModelArtifactError`, `ManifestError`) | yes |
+
+  Retryability of every other code is unchanged: child-reported errors keep the `retryable` value the
+  parser set (`OCR_UNAVAILABLE` is retryable only for a Tesseract run failure, as in MVP-018b).
+- **Mapping to job failures (`worker/parsing_step.py`).** `ParseError` with `retryable` true becomes
+  `RetryableJobError(code)`; otherwise `TerminalJobError(code)`. `ParseInterrupted` becomes
+  `RetryableJobError("PARSE_INTERRUPTED")`. The failure carries only the code. Tested per code
+  (`tests/unit/test_parsing_step.py`; `EXPECTED_RETRYABLE` covers every `ParseErrorCode`).
+- **Retry wording.** `PARSE_CHILD_FAILED` is retryable, and the retries are bounded by the queue's
+  `max_attempts`. There is no loop inside the parser, so a crash costs one child per attempt.
+- **Settings added.** `parser_timeout_seconds` (`DKMS_PARSER_TIMEOUT_SECONDS`, default 300) and
+  `parser_memory_limit_mb` (`DKMS_PARSER_MEMORY_LIMIT_MB`, default 6144). No existing default changed.
+- **Testing.** Unit (`tests/unit/test_subprocess_parser.py`, `tests/unit/test_parsing_step.py`): fake
+  children written as `python -c` scripts for timeout, SIGTERM-ignoring children, grandchildren, typed
+  and malformed errors, signals, crashes, missing output, cancel from another thread, `should_stop`,
+  env scrubbing, limit values and the in-child rlimit application. The real text child is compared with
+  the in-process parser. A Scheduler test with a fake queue shows heartbeats arriving while a real child
+  runs. ML (`tests/ml/test_subprocess_parser.py`, marker `ml`): native PDF and DOCX equal the in-process
+  parser's output, scanned Spanish PDF OCR through the child, bad inputs mapped to their codes, a
+  1-second timeout on a real parse and a cancel on a real parse with no leftover `parse_child` or
+  `tesseract`, and a 3 GiB cap giving `PARSE_RESOURCE_LIMIT`.
