@@ -31,7 +31,7 @@ from dkms.application.search_service import (
 from dkms.domain.fusion import RRF_K, fuse_rrf
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import ScoreType, SearchCommand, SearchFilters
-from dkms.ports.embeddings import EmbeddingError, EmbeddingUnavailable
+from dkms.ports.embeddings import EmbeddingUnavailable
 
 pytestmark = [pytest.mark.security]
 
@@ -310,11 +310,12 @@ def test_base_exception_in_provider_is_not_captured_as_unavailable(
             raise KeyboardInterrupt
 
     service = SearchService(_no_db(), embedder=_Interrupting())
-    with pytest.raises(EmbeddingError) as info:
+    # The slot stays empty, so the caller takes the fixed no-result branch: EmbeddingUnavailable
+    # with the standard message. The interrupt itself is never stored or re-raised in the caller.
+    with pytest.raises(EmbeddingUnavailable) as info:
         service.search(_identity(), _command("semantic"))
-    # Not wrapped as EmbeddingUnavailable: the slot is empty, so the caller hits the no-vector
-    # branch (InvalidQueryVector, still an EmbeddingError). The interrupt itself is never re-raised.
-    assert not isinstance(info.value, EmbeddingUnavailable)
+    assert str(info.value) == "query embedding failed"
+    assert info.value.__cause__ is None
     assert not isinstance(info.value, KeyboardInterrupt)
     assert thread_done.wait(5)
     assert seen == [KeyboardInterrupt]

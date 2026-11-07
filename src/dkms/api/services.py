@@ -333,11 +333,15 @@ def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:
 def _build_search_service(
     settings: Settings, get_backend: Callable[[], _UploadBackend]
 ) -> Searcher:
-    from dkms.application.search_service import SearchService
+    from dkms.application.search_service import SearchService, service_embedding_timeout
 
     backend = get_backend()
     return SearchService(
         backend.session_factory,
         embedder=build_query_embedder(settings),
-        embedding_timeout_seconds=settings.embedding_query_timeout_seconds,
+        # The service waits a margin longer than the provider's own query timeout (derived).
+        embedding_timeout_seconds=service_embedding_timeout(
+            settings.embedding_query_timeout_seconds
+        ),
+        embedding_max_inflight=settings.embedding_query_max_inflight,
     )

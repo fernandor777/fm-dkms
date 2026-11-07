@@ -287,6 +287,11 @@ Responses:
 - `503 EMBEDDING_UNAVAILABLE`: `semantic` or `hybrid` could not obtain a valid query embedding (model
   not configured or not loadable, query timeout, profile mismatch, or a provider failure). There is no fallback to another
   mode and no fake vector. `keyword` is unaffected.
+- The query embedding runs under a bounded in-flight limit (`DKMS_EMBEDDING_QUERY_MAX_INFLIGHT`, default
+  2). When every slot is busy, including slots held by calls that already timed out and are still running,
+  a semantic or hybrid request returns this 503 immediately instead of waiting. Retry later. Keyword is not
+  affected. A query waits up to `DKMS_EMBEDDING_QUERY_TIMEOUT_SECONDS` (default 10) for the model plus a
+  1-second margin before the 503.
 
 Authorization is applied before any candidate is selected: the caller's tenant, document read policy
 (owner, `TENANT` visibility or tenant admin), active documents, the searchable version and the

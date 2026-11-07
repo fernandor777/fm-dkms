@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     embedding_torch_threads: int | None = Field(default=None, ge=1, le=64)
     # Max wait for the single model slot before a query fails with EMBEDDING_UNAVAILABLE.
     embedding_query_timeout_seconds: float = Field(default=10.0, gt=0, le=300)
+    # Max query embedding calls in flight per API process (running or abandoned after a timeout).
+    # A semantic/hybrid request beyond this fails at once with EMBEDDING_UNAVAILABLE.
+    embedding_query_max_inflight: int = Field(default=2, ge=1)
     # Worker startup: max wait for the BGE-M3 load before the worker exits without claiming jobs.
     embedding_load_timeout_seconds: float = Field(default=600.0, gt=0)
 

@@ -1522,12 +1522,27 @@ Modules: `src/dkms/adapters/db/postgres_vector.py` (vector candidates, active pr
 ranking). No route, DTO or hydration here (MVP-027). No ANN index, no reranker, no cache.
 
 - **Flow.** `SearchService.search(identity, command)`: `validate_search_command` first. Semantic and
-  hybrid embed the query before any DB transaction, through a bounded wait
-  (`embedding_timeout_seconds`, default 10). The embedder runs on a daemon thread, so a timeout raises
-  `EmbeddingUnavailable` and the request stops. The provider cannot be interrupted, and its own lock
-  still bounds the work. Then ONE `search_read_transaction` (REPEATABLE READ, READ ONLY) runs
+  hybrid embed the query before any DB transaction, through a bounded wait. Then ONE
+  `search_read_transaction` (REPEATABLE READ, READ ONLY) runs
   `resolve_scope`, the lexical branch (keyword/hybrid), the active-profile check and the vector branch
   (semantic/hybrid). Ranking runs after the transaction closes.
+- **Bounded query embedding (review-fix group 2).** Each `SearchService` owns ONE small pool
+  (`_QueryEmbeddingPool`), not a thread per request. At most `embedding_max_inflight` calls
+  (`DKMS_EMBEDDING_QUERY_MAX_INFLIGHT`, default 2, minimum 1) are admitted at once. A call holds its
+  slot until the provider call really returns or raises, so a call whose requester timed out keeps
+  counting while it runs. When every slot is busy, a new semantic or hybrid request fails IMMEDIATELY
+  with `EmbeddingUnavailable("query embedding capacity is busy; retry later")` (503
+  `EMBEDDING_UNAVAILABLE`), without waiting and without starting work. Workers are daemon threads,
+  started lazily, at most `embedding_max_inflight` alive and reused. `ThreadPoolExecutor` is not used
+  because its workers are joined at interpreter exit, so a call blocked on a cold model load could hang
+  shutdown. Daemon workers never block exit. Keyword mode never touches the pool or the counter.
+- **Timeout relation.** The service wait is DERIVED from the provider's query timeout:
+  `service_embedding_timeout(provider_query_timeout) = provider_query_timeout + 1.0` second
+  (`EMBEDDING_TIMEOUT_MARGIN_SECONDS`). `api/services.py` passes
+  `DKMS_EMBEDDING_QUERY_TIMEOUT_SECONDS` (default 10) through it, so the service waits 11 s. The margin
+  lets the provider's own "embedding model is busy; query timed out" arrive before the service's generic
+  `query embedding timed out`. The provider's query timeout bounds only the wait for the model lock. The
+  model load (`_load_lock`) is not bounded by it, so a cold load can hold a slot until the load ends.
 - **Open-session entry point.** `select_candidates(session, identity, command, *, provider,
   query_vector) -> CandidateSet` takes an open snapshot session and returns the scope plus both ordered
   candidate lists. MVP-027 hydrates under the same session. `fuse_candidates(mode, candidates, *,
@@ -1551,13 +1566,15 @@ ranking). No route, DTO or hydration here (MVP-027). No ANN index, no reranker, 
   ASC, and the user limit applies last. Each `SearchHit` carries its `score_type`, `rank` and `score`.
   Scores are never returned without their type. Default mode is `hybrid` (set by the command
   consumer, MVP-027).
-- **Failures.** Semantic or hybrid with no provider, or a timeout, raises `EmbeddingUnavailable`
-  (mapped to 503 `EMBEDDING_UNAVAILABLE` in MVP-027). The embedder runs on a daemon thread that catches
+- **Failures.** Semantic or hybrid with no provider, all slots busy, or a timeout, raises
+  `EmbeddingUnavailable` (mapped to 503 `EMBEDDING_UNAVAILABLE` in MVP-027). The job catches
   `Exception` only: an `EmbeddingError` from the provider is re-raised as is, and any other provider
   exception (torch, OOM, loader) is raised as `EmbeddingUnavailable("query embedding failed")` with the
   original exception chained as `__cause__`. Only the exception class name is logged, never the query
-  or the provider text. `BaseException` (`KeyboardInterrupt`, `SystemExit`) is not captured. Keyword
-  mode never calls the provider and is unaffected. No hidden fallback between modes.
+  or the provider text. A job that ends without a vector (a `BaseException` ended it) raises the same
+  fixed `EmbeddingUnavailable("query embedding failed")`, with no chained cause. `BaseException`
+  (`KeyboardInterrupt`, `SystemExit`) is never re-raised in the caller. Keyword mode never calls the
+  provider and is unaffected. No hidden fallback between modes.
 - **Limits.** `KEYWORD_CANDIDATE_LIMIT` and `VECTOR_CANDIDATE_LIMIT` are both 50. `command.limit` is
   1..50 (validated). No total counts are computed.
 - **Tests.** `tests/unit/test_rrf_fusion.py` (hand-calculated RRF, tie-break, dedup, limit, query-vector

@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import logging
 import math
+import queue
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Final, cast
 from uuid import UUID
@@ -67,7 +68,28 @@ __all__ = [
     "validate_query_vector",
 ]
 
-DEFAULT_EMBEDDING_TIMEOUT_SECONDS: Final = 10.0
+# Mirrors ``Settings.embedding_query_timeout_seconds`` (the provider's own query wait).
+DEFAULT_PROVIDER_QUERY_TIMEOUT_SECONDS: Final = 10.0
+# Extra time the service waits beyond the provider's query timeout, so the provider's own
+# ``EmbeddingUnavailable`` (lock busy) arrives before the service's generic timeout fires.
+EMBEDDING_TIMEOUT_MARGIN_SECONDS: Final = 1.0
+DEFAULT_EMBEDDING_MAX_INFLIGHT: Final = 2
+
+
+def service_embedding_timeout(provider_query_timeout_seconds: float) -> float:
+    """Service wait for one query embedding: the provider's query timeout plus a small margin.
+
+    Derived, never a second independent constant: callers pass the provider timeout from settings.
+    The service timeout is therefore always strictly greater than the provider timeout.
+    """
+    if provider_query_timeout_seconds <= 0:
+        raise ValueError("provider query timeout must be positive")
+    return provider_query_timeout_seconds + EMBEDDING_TIMEOUT_MARGIN_SECONDS
+
+
+DEFAULT_EMBEDDING_TIMEOUT_SECONDS: Final = service_embedding_timeout(
+    DEFAULT_PROVIDER_QUERY_TIMEOUT_SECONDS
+)
 
 
 class InvalidQueryVector(EmbeddingError):
@@ -203,17 +225,79 @@ def fuse_candidates(mode: str, candidates: CandidateSet, *, limit: int) -> list[
 
 
 QUERY_EMBEDDING_FAILED_MESSAGE: Final = "query embedding failed"
+QUERY_EMBEDDING_BUSY_MESSAGE: Final = "query embedding capacity is busy; retry later"
 
 logger = logging.getLogger("dkms.application.search")
 
 
 class _QueryEmbedding:
-    """Outcome slot shared with the embedding thread."""
+    """Outcome slot shared between the requester and its embedding job."""
 
     def __init__(self) -> None:
         self.done = threading.Event()
         self.vector: list[float] | None = None
         self.error: Exception | None = None
+
+
+class _QueryEmbeddingPool:
+    """Bounded, shared runner for query embedding calls (one per ``SearchService``).
+
+    At most ``max_inflight`` calls are admitted at once; a call beyond that fails at once with
+    ``EmbeddingUnavailable``. A call keeps its slot until the provider call really returns or
+    raises, not when its requester stops waiting, so abandoned calls keep counting until they end.
+
+    Workers are daemon threads, started lazily, never more than ``max_inflight`` alive, and reused.
+    ``ThreadPoolExecutor`` is deliberately not used: its workers are joined at interpreter exit,
+    so a call blocked on a cold model load could hang shutdown. Daemon workers never block exit.
+    """
+
+    def __init__(self, max_inflight: int) -> None:
+        if max_inflight < 1:
+            raise ValueError("embedding_max_inflight must be at least 1")
+        self._max = max_inflight
+        self._lock = threading.Lock()
+        self._jobs: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._inflight = 0  # admitted and not yet released (queued or running)
+        self._workers = 0  # live worker threads
+
+    @property
+    def max_inflight(self) -> int:
+        return self._max
+
+    @property
+    def inflight(self) -> int:
+        with self._lock:
+            return self._inflight
+
+    def submit(self, job: Callable[[], None]) -> None:
+        """Admit ``job`` or raise ``EmbeddingUnavailable`` immediately when every slot is busy."""
+        with self._lock:
+            if self._inflight >= self._max:
+                raise EmbeddingUnavailable(QUERY_EMBEDDING_BUSY_MESSAGE)
+            self._inflight += 1
+            self._jobs.put(job)
+            self._ensure_workers_locked()
+
+    def release(self) -> None:
+        """Free one slot. Called by the job itself when the provider call has ended."""
+        with self._lock:
+            self._inflight -= 1
+
+    def _ensure_workers_locked(self) -> None:
+        if self._workers < self._inflight:
+            self._workers += 1
+            threading.Thread(target=self._work, name="dkms-query-embed", daemon=True).start()
+
+    def _work(self) -> None:
+        try:
+            while True:
+                job = self._jobs.get()
+                job()
+        finally:
+            # Reached only when a BaseException ends this worker. Replace it if work is queued.
+            with self._lock:
+                self._workers -= 1
+                self._ensure_workers_locked()
 
 
 class SearchService:
@@ -223,12 +307,26 @@ class SearchService:
         *,
         embedder: EmbeddingProvider | None,
         embedding_timeout_seconds: float = DEFAULT_EMBEDDING_TIMEOUT_SECONDS,
+        embedding_max_inflight: int = DEFAULT_EMBEDDING_MAX_INFLIGHT,
     ) -> None:
+        """``embedding_timeout_seconds`` is the SERVICE wait; build it with
+        :func:`service_embedding_timeout` from the provider's query timeout so it always exceeds it.
+        """
         if embedding_timeout_seconds <= 0:
             raise ValueError("embedding_timeout_seconds must be positive")
         self._sessions = session_factory
         self._embedder = embedder
         self._timeout = embedding_timeout_seconds
+        self._pool = _QueryEmbeddingPool(embedding_max_inflight)
+
+    @property
+    def embedding_timeout_seconds(self) -> float:
+        return self._timeout
+
+    @property
+    def embedding_inflight(self) -> int:
+        """Query embedding calls admitted and not yet finished (abandoned calls included)."""
+        return self._pool.inflight
 
     def search(self, identity: IdentityContext, command: SearchCommand) -> list[SearchHit]:
         """Ranked hits only (MVP-026 surface). The API uses :meth:`search_cited`."""
@@ -308,19 +406,23 @@ class SearchService:
         if provider is None:  # pragma: no cover - guarded by search()
             raise EmbeddingUnavailable("semantic search has no embedding provider")
         slot = _QueryEmbedding()
+        pool = self._pool
 
-        def run() -> None:
+        def job() -> None:
             # Exception only: BaseException (KeyboardInterrupt, SystemExit) is never captured here.
+            # The slot is released before the requester is woken, and also when a BaseException
+            # ends this worker, so the in-flight count is exact even if the requester gave up.
             try:
                 slot.vector = list(provider.embed_query(query))
             except Exception as exc:
                 slot.error = exc
             finally:
+                pool.release()
                 slot.done.set()
 
-        threading.Thread(target=run, name="dkms-query-embed", daemon=True).start()
+        pool.submit(job)  # raises EmbeddingUnavailable at once when all slots are busy
         if not slot.done.wait(self._timeout):
-            # The provider cannot be interrupted; its own lock bounds the work. The request stops.
+            # The provider cannot be interrupted. The job keeps its slot until it really ends.
             raise EmbeddingUnavailable("query embedding timed out")
         if slot.error is not None:
             if isinstance(slot.error, EmbeddingError):
@@ -329,6 +431,6 @@ class SearchService:
             # The message is fixed; only the exception class name is logged, never the query.
             logger.warning("query embedding failed: %s", type(slot.error).__name__)
             raise EmbeddingUnavailable(QUERY_EMBEDDING_FAILED_MESSAGE) from slot.error
-        if slot.vector is None:  # pragma: no cover - set on success
-            raise InvalidQueryVector("query embedding returned no vector")
+        if slot.vector is None:  # the job ended without a result (BaseException): fixed failure
+            raise EmbeddingUnavailable(QUERY_EMBEDDING_FAILED_MESSAGE)
         return validate_query_vector(slot.vector)
