@@ -716,5 +716,34 @@ into the worker here. Stdlib only.
 - **Commands.** `make models-fetch` (the only target that may use the network) and
   `make models-verify` (offline). Both call `python -m dkms.cli models {fetch,verify}
   [--manifest PATH] [--dest DIR]`.
-- **Loading.** Runtime loading is not in this issue. MVP-020b loads `pytorch_model.bin` only after
+- **Loading.** MVP-020b loads `pytorch_model.bin` only after
   `verify_model_dir` passes, with `weights_only=True` and `trust_remote_code=False` (ADR 008).
+
+## Embedding provider (MVP-020b)
+
+- **Module.** `dkms.adapters.embeddings.bge_m3`: `BgeM3EmbeddingProvider` (satisfies the
+  `EmbeddingProvider` port), `provider_from_settings(settings)`, `readiness(...)` and
+  `prepare_texts`/`validate_vectors`. Import is ML-free; torch and sentence_transformers load only in
+  `default_loader`.
+- **Load.** `load()` (idempotent, implied by the first embed call) runs `require_verified` on the
+  manifest first; a failure raises `ModelArtifactError` and the loader is never called. The loader uses
+  the local directory with `local_files_only=True`, `trust_remote_code=False`, CPU, and
+  `weights_only=True`, and sets `max_seq_length` 512. No download is ever attempted.
+- **Threads.** `DKMS_EMBEDDING_TORCH_THREADS` (1-64) or `min(os.cpu_count(), 4)`; process-wide, applied at load.
+- **Preprocessing.** One path for documents and queries: `normalize_embedding_text` (NFC, whitespace runs to
+  one space, trimmed; `domain/embedding_spec.py`), then `encode` with batch 4, `normalize_embeddings=True`,
+  float32, sentence embedding (CLS pooling from the model). No prefixes. Tokenizer truncation at 512 tokens
+  including special tokens (the spec's stated behavior); longer inputs are truncated, not rejected.
+- **Errors.** `EmbeddingInputError` (non-string, or empty after normalization; nothing is dropped),
+  `EmbeddingError` (count, dimension, finite, or unit-norm within 1e-3 violated; no repair),
+  `EmbeddingUnavailable` (query lock not acquired within `DKMS_EMBEDDING_QUERY_TIMEOUT_SECONDS`, default 10,
+  or artifacts unusable on the query path). API maps the last to 503 EMBEDDING_UNAVAILABLE (MVP-027).
+  `ProfileMismatchError` for `check_profile_matches(provider, profile)`, which compares model id,
+  revision, dimensions and preprocessing_hash; messages name fields, not values.
+- **Concurrency.** One process-wide lock serializes all model calls. A running forward pass is not
+  interrupted, so the query timeout bounds waiting, not compute.
+- **Readiness.** `readiness(manifest=, model_dir=, profile=)` verifies files and optional profile values and
+  returns `ReadinessReport(ok, problems)`. It never imports torch or loads weights. Hashing the 2.27 GB
+  weights is not free, so call it at startup or on a slow probe cadence.
+- **Settings.** `DKMS_EMBEDDING_MANIFEST_PATH` (default `models/manifest.json`); the production guard already
+  rejects `DKMS_EMBEDDING_BACKEND=fake`.

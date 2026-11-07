@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     embedding_model_id: str = EMBEDDING_MODEL_ID
     embedding_model_revision: str = EMBEDDING_MODEL_REVISION
     models_dir: Path = Path("models/cache")
+    embedding_manifest_path: Path = Path("models/manifest.json")
+    # Bounded CPU threads for torch (None = min(os.cpu_count(), 4)). See adapters/embeddings.
+    embedding_torch_threads: int | None = Field(default=None, ge=1, le=64)
+    # Max wait for the single model slot before a query fails with EMBEDDING_UNAVAILABLE.
+    embedding_query_timeout_seconds: float = Field(default=10.0, gt=0, le=300)
 
     @model_validator(mode="after")
     def _check_production_safety(self) -> Self:

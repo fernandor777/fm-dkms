@@ -108,10 +108,11 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
-  # ML test runner (MVP-004b). Profile `ml`: never started by `make test-integration`
+  # ML test runner (MVP-004b, MVP-020b). Profile `ml`: never started by `make test-integration`
   # (scripts/ci.sh names its services explicitly). Run explicitly with
   # `docker compose -p <unique> -f compose.test.yaml --profile ml run --rm test-ml`.
-  # Models are read-only from ./models-cache. `make test-ml-smoke` is the image smoke, not this.
+  # ./models (manifest.json + cache/) is mounted read-only at /models; the network is disabled.
+  # `make test-ml-smoke` is the image smoke, not this.
   test-ml:
     build:
       context: .
@@ -119,11 +120,15 @@ services:
     image: dkms/test-ml:dev
     profiles: ["ml"]
     command: ["pytest", "-m", "ml", "-v"]
+    network_mode: none
+    environment:
+      DKMS_MODELS_DIR: /models/cache
+      DKMS_EMBEDDING_MANIFEST_PATH: /models/manifest.json
     read_only: true
     volumes:
       - type: tmpfs
         target: /tmp
         tmpfs:
           size: 536870912
-      - ./models-cache:/models:ro
+      - ./models:/models:ro
     restart: "no"

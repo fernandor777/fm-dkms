@@ -7,6 +7,7 @@ definition. It must not import third-party packages or adapters (checked by impo
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
 from typing import Final
 
@@ -28,3 +29,15 @@ def preprocessing_hash() -> str:
     """Lowercase hex SHA-256 of PREPROCESSING_SPEC (UTF-8, NFC-normalized)."""
     normalized_spec = unicodedata.normalize("NFC", PREPROCESSING_SPEC)
     return hashlib.sha256(normalized_spec.encode("utf-8")).hexdigest()
+
+
+_WHITESPACE_RUN: Final = re.compile(r"\s+")
+
+
+def normalize_embedding_text(text: str) -> str:
+    """Apply the PREPROCESSING_SPEC text rules (NFC; whitespace runs to one space; trimmed).
+
+    Pure and shared by documents and queries. The result may be empty; callers reject that.
+    """
+    nfc = unicodedata.normalize("NFC", text)
+    return _WHITESPACE_RUN.sub(" ", nfc).strip(" ")

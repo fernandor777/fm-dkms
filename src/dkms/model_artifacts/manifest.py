@@ -199,6 +199,30 @@ def verify_model_dir(manifest: ModelManifest, dest: Path) -> VerificationResult:
     )
 
 
+class ModelArtifactError(RuntimeError):
+    """Pinned model files are missing or do not match the manifest; nothing may be loaded."""
+
+    def __init__(self, message: str, problems: tuple[FileProblem, ...] = ()) -> None:
+        super().__init__(message)
+        self.problems = problems
+
+
+def require_verified(manifest: ModelManifest, dest: Path) -> None:
+    """Raise ModelArtifactError unless every manifest file under `dest` verifies. Never downloads.
+
+    Messages name manifest-relative paths and problem kinds only, never absolute paths or bytes.
+    """
+    result = verify_model_dir(manifest, dest)
+    if result.ok:
+        return
+    summary = "; ".join(f"{p.path} ({p.kind.value})" for p in result.problems)
+    raise ModelArtifactError(
+        f"model artifacts failed verification ({len(result.problems)} of "
+        f"{result.files_checked} files): {summary}",
+        result.problems,
+    )
+
+
 def _file_dict(entry: ManifestFile) -> dict[str, Any]:
     return {"path": entry.path, "sha256": entry.sha256, "size_bytes": entry.size_bytes}
 
