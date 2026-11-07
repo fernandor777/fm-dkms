@@ -624,3 +624,62 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   is read by the API.
 - **Compose:** the `worker` service in `compose.yaml` remains the placeholder entrypoint until MVP-021
   wires the real pipeline. This issue changes neither `compose.yaml` nor the Dockerfile.
+
+## Canonical text artifacts (MVP-017)
+
+Implemented in `adapters/parsing/text.py` (parser) and `adapters/parsing/artifact.py` (schema,
+serializer, loader). Plan sections 6, 8.3 and 7.2. Storage is MVP-021; the parser is not wired
+into the worker here. Stdlib only.
+
+- **Scope.** `TextDocumentParser` implements `DocumentParser` for `text/plain` and `text/markdown`
+  only (other MIME types raise `ParseError` `UNSUPPORTED_MIME_TYPE`). `timeout_seconds` is accepted
+  for the port signature and not used: the work is bounded by `max_chars`. `page_count` is always
+  `null` and every block has `page_start`/`page_end` `null`. The language is `language_hint` when it
+  is `en` or `es`, otherwise `und`; there is no language detection.
+- **Decoding and rejection.** Read at most `4 * max_chars + 3` bytes (larger files are
+  `TEXT_TOO_LARGE`; every character needs at most 4 bytes). One leading UTF-8 BOM is stripped and
+  reported as warning `bom_stripped`. Then, in order: a NUL byte is `NUL_BYTE`; strict UTF-8 failure
+  is `INVALID_UTF8`; C0 controls other than TAB, LF, FF and CR, DEL and C1 controls other than NEL
+  are `CONTROL_CHARACTER` (the same pattern as the upload validator `_TEXT_CONTROL`, asserted equal
+  in `tests/unit/test_text_parser.py`); more than `max_chars` code points is `TEXT_TOO_LARGE`; no
+  non-whitespace character is `EMPTY_TEXT`. `ParseError.code` is a `ParseErrorCode` value. Messages
+  are fixed strings and never include content or offsets. `max_chars` defaults to 1,000,000 (the
+  `DKMS_MAX_EXTRACTED_CHARS` default).
+- **Normalization (plan 8.3), in this order.** NFC; then CRLF and lone CR become LF. Lines are split
+  on `\n` only (not `str.splitlines`, which would also split on NEL, FF, VT and U+2028/9). The length
+  limit is checked again after NFC because NFC can lengthen text (for example U+0344). A
+  `line_endings_normalized` warning is recorded when the input contained CR.
+- **Blocks and canonical text.** `canonical_text` is the block texts joined by exactly `\n\n`. Block
+  text is never empty, has no leading or trailing whitespace, and keeps internal line breaks.
+- **Offset rule.** Offsets are half-open Unicode code point indices into the normalized
+  `canonical_text`. For every block, `canonical_text[char_start:char_end] == text`. Offsets are
+  computed after normalization. `line_start`/`line_end` are 1-based line numbers in the normalized
+  source (CRLF and CR already converted). They are emitted for both formats.
+- **TXT blocks.** A paragraph is a maximal run of non-blank lines, where a blank line is empty or
+  whitespace-only. `section_path` is `()`.
+- **Markdown blocks.** Headings are ATX (`#` to `######`, up to 3 leading spaces, optional closing
+  `#` run) and setext (`===` for level 1, `---` for level 2, when a paragraph is open). A heading
+  block's `text` is its source line (or the paragraph lines plus the underline for setext), so the
+  `#` markers and underline are literal. Heading path rule: a heading at level `n` pops every open
+  heading at level `>= n` and then pushes itself. The heading block's `section_path` includes its own
+  title. A body block (paragraph or fenced code) carries the path of the nearest preceding heading,
+  including that heading. An empty heading title is `""`. Fenced code (``` or ~~~, closed by a
+  matching fence of at least the same length, or running to end of document if unclosed) is one
+  block, including its fence lines and internal blank lines; `#` lines inside a fence are not
+  headings. Indented code, lists, tables, block quotes, HTML, links and images are ordinary paragraph
+  text, kept literal. There is no front-matter handling, no fetching and no includes.
+- **Options hash and parser identity.** `parser_id` is `dkms-text`, `parser_version` is `1`, and
+  `options_hash` is the SHA-256 hex of canonical JSON (sorted keys, compact separators) of
+  `{"markdown", "max_chars", "normalization": "NFC", "parser_version": "1"}`.
+- **Artifact JSON (`schema_version` 1).** Canonical JSON: sorted keys, compact separators, UTF-8,
+  `ensure_ascii=False`, `allow_nan=False`. Top-level keys, exactly: `schema_version` (1),
+  `version_id`, `source_sha256`, `generation_id`, `extraction_id` (UUID strings and SHA-256 hex; the
+  IDs and hash are supplied by the caller), `parser` (`id`, `version`, `options_hash`), `language`,
+  `page_count` (null), `canonical_text`, `blocks`, `warnings`. Each block: `ordinal` (0-based index),
+  `text`, `section_path` (list of strings), `page_start`, `page_end` (null for text), and
+  `source_locator` (`char_start`, `char_end`, `line_start`, `line_end`). Unknown keys are rejected.
+- **Loader.** `load_artifact(bytes)` rejects with `ArtifactError` (`code`):
+  `ARTIFACT_JSON_INVALID` (not UTF-8 JSON, or NaN/Infinity), `ARTIFACT_SCHEMA_VERSION` (not the
+  integer 1), `ARTIFACT_SCHEMA_INVALID` (wrong keys, types, UUIDs, hashes, languages, ordinals, line
+  ranges, or domain validation), and `ARTIFACT_OFFSET_MISMATCH` (`canonical_text` not NFC, or
+  not equal to the blocks joined by `\n\n`, or any block offset mismatch). Messages name fields only.
