@@ -300,6 +300,9 @@ class SubprocessDocumentParser:
         """Stop the parse for good and SIGKILL the running child group. Idempotent, thread-safe.
 
         The flag is sticky: once cancelled, every later ``parse`` raises :class:`ParseInterrupted`.
+        It is deliberately not per call: the scheduler calls it only when abandoning a job, and the
+        worker process exits after that, so the flag never outlives the process. A worker that
+        kept claiming jobs would fail each of them with ``PARSE_INTERRUPTED``.
         """
         with self._lock:
             self._cancelled.set()

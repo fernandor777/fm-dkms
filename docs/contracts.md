@@ -616,8 +616,11 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   stop request, or a lost lease, starts the shutdown deadline. A handler still running at the deadline
   gets `cancel()` if it implements the optional `AbandonableJobHandler` protocol (the MVP-018 hook to
   kill the OCR child process). The job is then abandoned: the fenced lease is left as it is for
-  recovery, with no failure and no success. Idle shutdown returns at once. A stop request before a
-  cycle claims nothing.
+  recovery, with no failure and no success. After any abandon (shutdown deadline or lost lease) the
+  worker exits: the scheduler sets the stop event, `run_forever` returns without claiming another job,
+  and `main` exits with code 0 (the orchestrator restarts the process). `cancel()` is permanent for
+  the process, so a cancelled parser never serves another job. Idle shutdown returns at once. A stop
+  request before a cycle claims nothing.
 - **Test seams** (honored only when `DKMS_ENVIRONMENT` is not `production`; ignored otherwise):
   `DKMS_WORKER_TEST_HANDLER=block` selects `BlockingTestHandler`, which ignores `should_stop` and
   blocks until killed. `DKMS_WORKER_TEST_SHUTDOWN_SECONDS=<float>` replaces the 30 s deadline. Neither

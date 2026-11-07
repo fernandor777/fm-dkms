@@ -12,7 +12,9 @@ Lease rules:
 
 Shutdown rules: a stop request (or a lost lease) starts the shutdown deadline. A handler still
 running at the deadline gets ``cancel()`` if it implements :class:`AbandonableJobHandler`. The job
-is then abandoned: the fenced lease is left untouched (no failure, no success) for recovery.
+is then abandoned: the fenced lease is left untouched (no failure, no success) for recovery. An
+abandoned job stops the loop: ``run_forever`` returns and claims nothing more, because the
+abandoned handler may still be running and its cancel is permanent. The process then exits.
 
 Time and waiting are injected (``clock``, ``stop``); the only waits are Event timeouts.
 """
@@ -117,7 +119,10 @@ class Scheduler:
         if lease is None:
             return False
         logger.info("claimed job %s attempt %d", lease.job_id, lease.attempt)
-        self._execute(lease)
+        if self._execute(lease):
+            # The abandoned handler may still run in its daemon thread, and its parser stays
+            # cancelled. This process must not claim again; the orchestrator restarts it.
+            self._stop.set()
         return True
 
     def run_forever(self) -> None:
@@ -141,7 +146,8 @@ class Scheduler:
         if reaped:
             logger.warning("terminalized %d expired job(s) at the attempt cap", reaped)
 
-    def _execute(self, lease: JobLease) -> None:
+    def _execute(self, lease: JobLease) -> bool:
+        """Run one leased job. True when the job was abandoned at the shutdown deadline."""
         lost = threading.Event()
         halt = threading.Event()
         done = threading.Event()
@@ -175,14 +181,15 @@ class Scheduler:
             if deadline is not None and self._clock() >= deadline:
                 halt.set()
                 self._abandon(lease, lease_lost=lost.is_set())
-                return
+                return True
 
         halt.set()
         heartbeat.join(timeout=_HEARTBEAT_JOIN_SECONDS)
         if lost.is_set():
             logger.warning("job %s: lease lost; no failure recorded (fenced)", lease.job_id)
-            return
+            return False
         self._record(lease, outcome)
+        return False
 
     def _heartbeat_loop(
         self, lease: JobLease, lost: threading.Event, halt: threading.Event
@@ -262,7 +269,8 @@ class Scheduler:
                 logger.exception("job %s: handler cancel hook failed", lease.job_id)
         reason = "lease lost" if lease_lost else "shutdown deadline reached"
         logger.warning(
-            "job %s abandoned (%s): fenced lease left for recovery; no failure or success recorded",
+            "job %s abandoned (%s): fenced lease left for recovery; no failure or success "
+            "recorded; the worker exits without claiming another job",
             lease.job_id,
             reason,
         )

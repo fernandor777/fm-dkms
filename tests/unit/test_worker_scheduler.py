@@ -316,3 +316,113 @@ def test_shutdown_within_deadline_lets_a_cooperative_handler_finish_and_record_f
 def test_constructor_rejects_inconsistent_intervals(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         _scheduler(FakeQueue(), UnimplementedHandler(), **overrides)
+
+
+def test_shutdown_abandon_at_the_deadline_stops_run_forever_without_another_claim() -> None:
+    # Pre-fix this passes only because the stop event that starts the deadline also ends the
+    # loop; the lease-lost case below is the one that keeps claiming without the fix.
+    first, second = _lease(), _lease()
+    queue = FakeQueue([first, second])
+    stop = threading.Event()
+    release = threading.Event()
+    handled: list[JobLease] = []
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        handled.append(lease)
+        stop.set()  # the SIGTERM equivalent, raised while the handler is in flight
+        release.wait(BOUND)
+
+    handler = ScriptedHandler(body)
+    scheduler = _scheduler(
+        queue,
+        handler,
+        stop=stop,
+        clock=FakeClock(step=10.0),
+        shutdown_deadline_seconds=30.0,
+    )
+    worker = threading.Thread(target=scheduler.run_forever, daemon=True)
+    try:
+        worker.start()
+        worker.join(BOUND)
+        assert not worker.is_alive(), "run_forever did not return after the abandon"
+        assert handler.cancelled is True
+        assert handled == [first]
+        assert queue.calls.count("claim") == 1
+        assert queue.fails == []
+    finally:
+        release.set()
+        scheduler.request_stop()
+        worker.join(BOUND)
+
+
+def test_lease_lost_then_abandon_at_the_deadline_stops_run_forever_without_another_claim(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    first, second = _lease(), _lease()
+    queue = FakeQueue([first, second])
+    queue.heartbeat_result = lambda count: False
+    release = threading.Event()
+    handled: list[JobLease] = []
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        handled.append(lease)
+        release.wait(BOUND)  # ignores should_stop: the handler outlives the deadline
+
+    handler = ScriptedHandler(body)
+    scheduler = _scheduler(
+        queue,
+        handler,
+        clock=FakeClock(step=10.0),
+        shutdown_deadline_seconds=30.0,
+        heartbeat_seconds=0.001,
+        poll_seconds=0.001,
+    )
+    caplog.set_level(logging.WARNING, logger="dkms.worker")
+    worker = threading.Thread(target=scheduler.run_forever, daemon=True)
+    try:
+        worker.start()
+        worker.join(BOUND)
+        assert not worker.is_alive(), "run_forever kept claiming after an abandon"
+        assert handler.cancelled is True
+        assert handled == [first]
+        assert queue.calls.count("claim") == 1
+        assert "fail" not in queue.calls
+        abandoned = [r for r in caplog.records if "abandoned" in r.getMessage()]
+        assert len(abandoned) == 1, "exactly one abandon warning is expected"
+        assert "exits without claiming" in abandoned[0].getMessage()
+    finally:
+        release.set()
+        scheduler.request_stop()
+        worker.join(BOUND)
+
+
+def test_job_finishing_normally_does_not_stop_the_loop() -> None:
+    first, second = _lease(), _lease()
+    queue = FakeQueue([first, second])
+    both_done = threading.Event()
+    handled: list[JobLease] = []
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        handled.append(lease)
+        if len(handled) == 2:
+            both_done.set()
+        raise TerminalJobError("UNSUPPORTED_FORMAT")
+
+    handler = ScriptedHandler(body)
+    scheduler = _scheduler(queue, handler, poll_seconds=0.001)
+    worker = threading.Thread(target=scheduler.run_forever, daemon=True)
+    try:
+        worker.start()
+        assert both_done.wait(BOUND), "the loop did not claim the second job"
+        # The failure is recorded just after the handler returns, so wait for it.
+        for _ in range(int(BOUND / 0.001)):
+            if len(queue.fails) == 2:
+                break
+            threading.Event().wait(0.001)
+        assert handled == [first, second]
+        assert queue.fails == [("UNSUPPORTED_FORMAT", False)] * 2
+        assert handler.cancelled is False
+    finally:
+        scheduler.request_stop()
+        worker.join(BOUND)
+    assert not worker.is_alive()

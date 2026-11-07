@@ -75,7 +75,9 @@ class AbandonableJobHandler(Protocol):
     """Optional hook: ``cancel()`` is called once when the shutdown deadline passes.
 
     MVP-018 uses it to kill the OCR child process. It must return promptly and must not record
-    job state; the scheduler leaves the fenced lease for recovery.
+    job state; the scheduler leaves the fenced lease for recovery. Cancellation is permanent: the
+    worker process exits after cancel() (the scheduler stops claiming), so a cancelled handler
+    never runs another job.
     """
 
     def cancel(self) -> None: ...
