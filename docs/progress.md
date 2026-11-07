@@ -192,6 +192,18 @@ Acceptance: deterministic output, accents preserved, headings nested, no invente
 Not run / blockers: not wired into the worker (MVP-021). The control-character pattern is copied from api/upload/validation.py (a test asserts equality) because that module imports the HTTP layer.
 Next: MVP-020 (pulled ahead of 018/019 by user decision: models manifest and BGE-M3 provider, needs one network prefetch)
 
+Issue: MVP-020 Prefetch model artifacts and implement BGE-M3 provider (020a, 020b; pulled ahead of 018/019 by user decision)
+Status: ACCEPTED for the BGE-M3 scope (the Docling artifact entries remain reserved for MVP-018)
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agents following dkms-implementer.md)
+Commit: f7f5ddd feat(MVP-020a); see git log feat(MVP-020b)
+Dependencies: MVP-002, MVP-004, MVP-005
+Files: models/manifest.json, src/dkms/model_artifacts/*, src/dkms/cli/artifacts.py, src/dkms/adapters/embeddings/bge_m3.py, src/dkms/ports/embeddings.py, src/dkms/domain/embedding_spec.py, src/dkms/config.py, compose.yaml, compose.test.yaml, tests/unit/test_embedding_*.py, tests/ml/test_bge_m3_real.py, docs/adr/008-bge-m3-weights.md, docs/contracts.md
+Contracts changed: ADR 008 (the pinned BAAI/bge-m3 revision has no safetensors; verified pytorch_model.bin is loaded weights-only, offline; user decision). docs/contracts.md "Model artifacts" and "Embedding provider". New optional Settings: embedding_manifest_path, embedding_torch_threads, embedding_query_timeout_seconds. Compose mounts ./models read-only at /models for the ml services.
+Validation: driver re-ran unit 1045 passed, make check green, and the real-model ml tests in the test-ml image with network none: 6 passed (agent run: load 7.9 s offline, ru_maxrss about 966 MiB after load and about 2.1 GiB peak after the first embed, doc batch of 3 in 0.31 s, query 0.155 s, cos(es,en) 0.91 vs 0.44-0.46 unrelated). Hashes cross-checked against Hugging Face LFS sha256 for the 3 LFS files. make test-ml-smoke exit 0.
+Acceptance: finite unit-norm 1024-dim vectors; same preprocessing on document and query paths; missing or corrupt artifacts raise ModelArtifactError and never download; profile mismatch raises; production rejects the fake backend (existing guard, now tested).
+Not run / blockers: `make test-ml` is still the MVP-031 placeholder (the exact compose command was run instead); make test-integration was not re-run for 020b (Settings additions have defaults). Not wired into any pipeline or API yet (MVP-021/027/028). Docling artifacts not pinned (MVP-018). Redirect allowlist for the fetch is limited to hosts observed in a real fetch (huggingface.co, us.aws.cdn.hf.co); the 7 non-LFS manifest files have local-only hashes (the HF API gives no sha256 for them).
+Next: MVP-018 (split 018a native PDF/DOCX parsing, 018b OCR, 018c subprocess isolation), then MVP-019
+
 Open items (carried forward)
 - MVP-015 (for user review): archived document attach returns 404 DOCUMENT_NOT_FOUND; no DOCUMENT_ARCHIVED code exists in the plan.
 - MVP-015 (for user review): CollectionHooks test seam lives in production code.
