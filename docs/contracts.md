@@ -1203,3 +1203,37 @@ the document search pointer, or marks a generation READY.
   is MVP-021c and is not changed here. The unit and integration suites use a deterministic word
   tokenizer and a deterministic 1024-dim embedder, which prove relational behavior only, not retrieval
   quality or real BGE-M3 output.
+
+## Worker wiring (MVP-021c)
+
+Implemented in `worker/wiring.py` (factory), `worker/main.py` (selection, startup load, exit codes),
+`adapters/embeddings/fake.py` and `adapters/embeddings/bge_m3.py`. Publication is still MVP-022: the
+default publish raises `PUBLICATION_PENDING`, so no job reaches SUCCEEDED.
+
+- **Selection.** `select_handler(settings, unit_of_work=, queue=)` returns `SelectedHandler(handler,
+  model)`. Without the test seam it builds the real `IndexingPipelineHandler` through
+  `build_pipeline`. `model` is the `BgeM3EmbeddingProvider` when `embedding_backend=bge_m3`, otherwise
+  `None`. `DKMS_WORKER_TEST_HANDLER=block` (test environment only) still selects `BlockingTestHandler`.
+  `UnimplementedHandler` is no longer selected by the worker.
+- **Collaborators** (`build_pipeline`/`build_service`, keyword overrides for tests only):
+  `S3ObjectStore` (`storage_backend=s3` only; any other value is a configuration error, since the worker
+  has no fake store), `ParsingStep.from_settings` (isolated child), `load_tokenizer_from_settings` with
+  `TokenAwareChunker(tokenizer, max_chunks=Settings.max_chunks)`, and the embedder:
+  `provider_from_settings` for `bge_m3`, `FakeEmbeddingProvider` for `fake`. `tokenizer_identity` is
+  `tokenizer.identity`. Building opens no DB connection and reads no weights.
+- **Fake embedder.** `FakeEmbeddingProvider` has the seeded profile identity (BAAI/bge-m3 at the pinned
+  revision, the current preprocessing hash, 1024 dimensions). It returns deterministic unit vectors. It
+  refuses construction when `DKMS_ENVIRONMENT=production`. It proves relational contracts only.
+- **Startup load (bounded).** Before the scheduler is built, `load_embedding_model` runs
+  `BgeM3EmbeddingProvider.load()` in a daemon thread and joins it for
+  `DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS` (default 600). A timeout, a loader exception or a verification
+  failure logs the exception type or a fixed message only, and the process exits with `EXIT_RUNTIME_ERROR`
+  (1) without claiming a job. Missing or unreadable manifest, tokenizer or model config, or an unusable
+  store, exits with `EXIT_CONFIG_ERROR` (2), and the message names no path, DSN or secret.
+- **Load failure memory (bge_m3).** The first failed load is remembered. Each later `load()`,
+  `embed_documents` or `embed_query` raises `EmbeddingUnavailable` at once: no re-hash of the 2.27 GB
+  weights and no second loader call, until the process restarts. Artifact (`ModelArtifactError`) and
+  loader exceptions are mapped to `EmbeddingUnavailable` on the document and query paths.
+- **Exit codes.** Unchanged: 0 clean, 1 runtime (including startup load failure), 2 configuration.
+- **Not in this issue.** Publication (MVP-022), the compose `ml`-profile run against a real model in
+  this repository, and any change to the staging or handler contracts above.

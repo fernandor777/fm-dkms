@@ -271,3 +271,15 @@ Validation: driver re-ran make check (0), make test-unit (1339 passed), make tes
 Acceptance: private generation staged with counts/vectors/artifact; no READY/active/search pointer/SUCCEEDED written; failure marks generation FAILED; lost lease stops staging; no txn during IO/parse/embed.
 Not run / blockers: real parser/BGE smoke (021c); no barrier race test for double staging; default publish raises PUBLICATION_PENDING until MVP-022; tokenizer_identity must be wired in 021c; EMBED_BATCH_SIZE is a constant.
 Next: MVP-021c
+
+Issue: MVP-021c Worker wiring and pipeline proof
+Status: ACCEPTED (MVP-021 complete: a, b, c)
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md; one fix packet)
+Commit: feat(MVP-021c) (see git log)
+Dependencies: MVP-021b
+Files: src/dkms/worker/{main,wiring}.py, adapters/embeddings/{bge_m3,fake}.py, config.py (embedding_load_timeout_seconds), compose.yaml, Dockerfile, .env.example, docs/{contracts,environment}.md, tests (unit, integration e2e + worker shell, ml)
+Contracts changed: docs/contracts.md "Worker wiring (MVP-021c)"; worker loads BGE-M3 at startup with bounded wait (exit 1, no claims on failure); a failed load is remembered (fail fast, restart to retry); document/query paths map artifact/loader errors to EmbeddingUnavailable.
+Validation: driver re-ran make check (0), make test-unit (1365 passed), make test-integration (513 passed, exit 0). Agent ran ML smoke, network none: 48 passed (real parser, tokenizer, chunker, BGE-M3).
+Acceptance: real handler selected by default; queued TXT staged privately (295 chunks over 3 groups), never SUCCEEDED, generation FAILED after PUBLICATION_PENDING; injected outage after group 1 leaves no READY rows; retry uses fresh IDs; terminal parse failure -> DEAD with original untouched.
+Not run / blockers: ML smoke does not exercise IndexingService/Postgres with the real model; docker `up worker` end to end and worker image build with new CMD not verified; worker has no fake object store.
+Next: MVP-022 (parent-reviewed)

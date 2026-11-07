@@ -120,7 +120,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # Worker: locked `ml` extra (CPU-only torch, see docs/adr/002-cpu-torch.md) on top of OCR packages.
 # Runtime is offline and read-only: model weights come only from the read-only /models mount
 # (no download is ever triggered from this image), and /tmp is the only writable location.
-# The worker entrypoint arrives in MVP-016/021; this CMD is a placeholder that fails on purpose.
+# The worker entrypoint is `python -m dkms.worker` (MVP-021c); compose sets the command explicitly.
 FROM ocr AS worker
 COPY src ./src
 COPY alembic.ini ./
@@ -135,7 +135,7 @@ ENV HOME=/tmp \
     TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata \
     MPLCONFIGDIR=/tmp/matplotlib
 USER dkms
-CMD ["python", "-c", "raise SystemExit('worker entrypoint arrives in MVP-016/021')"]
+CMD ["python", "-m", "dkms.worker"]
 
 # ML test runner: worker image + dev group + tests. Only `pytest -m ml`; real ML tests arrive
 # in MVP-020/031. Built on the worker stage so the ML wheels are installed once.

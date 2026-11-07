@@ -196,20 +196,31 @@ class _WorkerProcess:
         self.proc.wait(timeout=BOUND)
 
 
-def test_once_claims_pending_job_and_dead_letters_it_as_not_implemented(worker_db: str) -> None:
+class _TypedFailureHandler:
+    """Stands in for any handler that fails a claimed job with a typed terminal code."""
+
+    def handle(self, lease: JobLease, should_stop: Any) -> None:
+        raise TerminalJobError("UNSUPPORTED_TEST_FILE")
+
+
+def test_claimed_job_with_a_terminal_typed_failure_is_dead_lettered(worker_db: str) -> None:
+    """Claim -> typed terminal failure -> DEAD job and FAILED version, through the real queue.
+
+    The real pipeline's own terminal failure path is covered end to end in
+    tests/integration/test_worker_pipeline_e2e.py (INVALID_UTF8 -> DEAD).
+    """
     engine = create_engine(_driver(worker_db))
     try:
         job_id, version_id = _seed_pending(engine)
-        result = subprocess.run(
-            [sys.executable, "-m", "dkms.worker", "--once"],
-            cwd=REPO_ROOT,
-            env=_worker_env(worker_db),
-            capture_output=True,
-            text=True,
-            timeout=BOUND,
-            check=False,
+        queue = JobQueue(UnitOfWork(build_sessionmaker(engine)))
+        scheduler = Scheduler(
+            queue,
+            _TypedFailureHandler(),
+            worker_id="typed-failure-worker",
+            lease_seconds=120,
+            heartbeat_seconds=30.0,
         )
-        assert result.returncode == 0, result.stderr
+        assert scheduler.run_once() is True
 
         job = _job_row(engine, job_id)
         assert job == {
@@ -217,13 +228,12 @@ def test_once_claims_pending_job_and_dead_letters_it_as_not_implemented(worker_d
             "attempts": 1,
             "claim_generation": 1,
             "lease_owner": None,
-            "last_error_code": "PIPELINE_NOT_IMPLEMENTED",
+            "last_error_code": "UNSUPPORTED_TEST_FILE",
         }
         assert _version_row(engine, version_id) == {
             "index_status": "FAILED",
-            "error_code": "PIPELINE_NOT_IMPLEMENTED",
+            "error_code": "UNSUPPORTED_TEST_FILE",
         }
-        assert "Traceback" not in result.stderr
     finally:
         engine.dispose()
 
@@ -299,7 +309,8 @@ def test_no_worker_connection_is_in_a_transaction_while_the_handler_runs(worker_
 
 
 def test_sigterm_on_an_idle_worker_exits_zero_promptly(worker_db: str) -> None:
-    worker = _WorkerProcess(worker_db, [])
+    # The block seam keeps startup free of model and S3 configuration; this worker never claims.
+    worker = _WorkerProcess(worker_db, [], DKMS_WORKER_TEST_HANDLER="block")
     try:
         worker.wait_for(r"worker started worker_id=\S+ mode=continuous")
         started = time.monotonic()

@@ -52,6 +52,10 @@ MAX_TOKENS: Final = 512  # PREPROCESSING_SPEC: tokenizer max_length 512 includin
 BATCH_SIZE: Final = 4  # plan 8.3: batch initially 4 on CPU
 NORM_TOLERANCE: Final = 1e-3
 MAX_DEFAULT_THREADS: Final = 4
+_ARTIFACTS_FAILED_MESSAGE: Final = (
+    "embedding model artifacts are unavailable; restart the process after repairing them"
+)
+_LOADER_FAILED_MESSAGE: Final = "embedding model failed to load; restart the process to retry"
 
 
 class EncoderModel(Protocol):
@@ -164,6 +168,9 @@ class BgeM3EmbeddingProvider:
         self._query_timeout = query_timeout_seconds
         self._loader: EncoderLoader = loader or default_loader
         self._encoder: LoadedEncoder | None = None
+        # Set by the first failed load. Later calls fail fast with this fixed message instead of
+        # hashing the 2.27 GB weights again; only a process restart clears it (MVP-021c).
+        self._load_failure: str | None = None
         self._load_lock = threading.Lock()
         self._model_lock = threading.Lock()
         self._preprocessing_hash = preprocessing_hash()
@@ -189,27 +196,47 @@ class BgeM3EmbeddingProvider:
         return self._encoder is not None
 
     def load(self) -> None:
-        """Verify artifacts, then load the model once per process. Idempotent."""
+        """Verify artifacts, then load the model once per process. Idempotent once loaded.
+
+        The first failure is raised to the caller: :class:`ModelArtifactError` for verification,
+        :class:`EmbeddingUnavailable` (chained) for a loader exception. A failed load is remembered
+        and every later call raises :class:`EmbeddingUnavailable` at once, with no re-hash and no
+        second loader attempt, until the process restarts.
+        """
         with self._load_lock:
             if self._encoder is not None:
                 return
-            require_verified(self._manifest, self._model_dir)  # raises before any loader call
-            self._encoder = self._loader(self._model_dir, self._torch_threads)
+            if self._load_failure is not None:
+                raise EmbeddingUnavailable(self._load_failure)
+            try:
+                require_verified(self._manifest, self._model_dir)  # raises before any loader call
+            except ModelArtifactError:
+                self._load_failure = _ARTIFACTS_FAILED_MESSAGE
+                raise
+            try:
+                self._encoder = self._loader(self._model_dir, self._torch_threads)
+            except Exception as exc:
+                self._load_failure = _LOADER_FAILED_MESSAGE
+                raise EmbeddingUnavailable(_LOADER_FAILED_MESSAGE) from exc
+
+    def _ensure_loaded(self) -> None:
+        """Every artifact or loader failure surfaces as EmbeddingUnavailable on the call paths."""
+        try:
+            self.load()
+        except ModelArtifactError as exc:
+            raise EmbeddingUnavailable(_ARTIFACTS_FAILED_MESSAGE) from exc
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         if len(texts) == 0:
             return []
         prepared = prepare_texts(texts)
-        self.load()
+        self._ensure_loaded()
         with self._model_lock:
             return self._encode(prepared)
 
     def embed_query(self, query: str) -> list[float]:
         prepared = prepare_texts([query])
-        try:
-            self.load()
-        except ModelArtifactError as exc:
-            raise EmbeddingUnavailable("embedding model artifacts are unavailable") from exc
+        self._ensure_loaded()
         if not self._model_lock.acquire(timeout=self._query_timeout):
             raise EmbeddingUnavailable("embedding model is busy; query timed out")
         try:

@@ -135,9 +135,15 @@ extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
   No model weights are downloaded by the image.
 - The `worker` service is in Compose profile `ml`, so `make infra-up` does not start it.
   `test-ml` is in profile `ml` in `compose.test.yaml`, so `make test-integration` does not run it.
+- The `worker` service runs `python -m dkms.worker` (MVP-021c) as the `dkms_runtime` role, with the
+  same S3 emulator as the API. It depends on healthy Postgres and S3, completed `storage-init` and
+  `migrate`, and it never migrates. Before claiming any job it loads the pinned BGE-M3 model from
+  `/models` within `DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS` (default 600, `.env.example`). A missing or
+  slow model exits non-zero and claims nothing. Run it with
+  `docker compose -p dkms-dev -f compose.yaml --profile ml up worker` after `make build-ml`.
 - `make test-ml-smoke` runs the container smoke (Tesseract languages, CPU torch, offline imports,
   OCR of an English and a Spanish PNG). It is not the ML gate. Real ML tests arrive in MVP-020/031.
-  `pytest -m ml` currently collects zero tests and exits 5.
+  `pytest -m ml` collects the real-model tests (BGE-M3, Docling, chunker) from MVP-020 onward.
 
 ## Migrations and runtime roles (MVP-006)
 

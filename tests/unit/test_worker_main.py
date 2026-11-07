@@ -3,24 +3,36 @@
 from __future__ import annotations
 
 import logging
+import threading
+from pathlib import Path
+from typing import Any
 
 import pytest
 
+from dkms.adapters.embeddings.bge_m3 import BgeM3EmbeddingProvider, provider_from_settings
+from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
 from dkms.config import Settings
 from dkms.domain import validate_opaque_id
 from dkms.worker import main as worker_main
-from dkms.worker.handlers import BlockingTestHandler, UnimplementedHandler
+from dkms.worker.handlers import BlockingTestHandler
 from dkms.worker.main import (
     EXIT_CONFIG_ERROR,
     EXIT_OK,
+    EXIT_RUNTIME_ERROR,
     TEST_HANDLER_ENV,
     TEST_SHUTDOWN_ENV,
+    SelectedHandler,
+    load_embedding_model,
     main,
     make_worker_id,
     select_handler,
     shutdown_deadline,
 )
+from dkms.worker.pipeline import IndexingPipelineHandler
 from dkms.worker.scheduler import SHUTDOWN_DEADLINE_SECONDS
+from dkms.worker.wiring import PipelineComponents, WiringError
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_worker_id_is_a_valid_opaque_id_without_control_characters() -> None:
@@ -30,8 +42,222 @@ def test_worker_id_is_a_valid_opaque_id_without_control_characters() -> None:
     assert worker_id != make_worker_id()
 
 
-def test_default_handler_is_the_unimplemented_placeholder() -> None:
-    assert isinstance(select_handler(Settings(_env_file=None)), UnimplementedHandler)
+@pytest.fixture(autouse=True)
+def _stub_pipeline_builder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Seam and config tests never build real collaborators; tests that need one patch it again."""
+
+    def stub(settings: Settings, **kwargs: Any) -> PipelineComponents:
+        sentinel = IndexingPipelineHandler.__new__(IndexingPipelineHandler)
+        del settings
+        embedder = FakeEmbeddingProvider.__new__(FakeEmbeddingProvider)  # never a live model
+        return PipelineComponents(handler=sentinel, embedder=embedder)
+
+    monkeypatch.setattr(worker_main, "build_pipeline", stub)
+
+
+def _select(settings: Settings) -> SelectedHandler:
+    """select_handler with dummy queue collaborators; only the pipeline path touches them."""
+    return select_handler(settings, unit_of_work=Any, queue=Any)  # type: ignore[arg-type]
+
+
+def _bge_provider(tmp_path: Path) -> BgeM3EmbeddingProvider:
+    """The real provider over the pinned manifest. Constructed only; no weights are read."""
+    return provider_from_settings(
+        Settings(
+            _env_file=None,
+            embedding_manifest_path=REPO_ROOT / "models" / "manifest.json",
+            models_dir=tmp_path,
+        )
+    )
+
+
+def test_default_selection_builds_the_real_pipeline_and_no_model_for_fake_embeddings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sentinel = IndexingPipelineHandler.__new__(IndexingPipelineHandler)
+    seen: dict[str, Any] = {}
+
+    def fake_build(settings: Settings, **kwargs: Any) -> PipelineComponents:
+        seen.update(kwargs)
+        return PipelineComponents(handler=sentinel, embedder=FakeEmbeddingProvider(settings))
+
+    monkeypatch.setattr(worker_main, "build_pipeline", fake_build)
+    selected = _select(
+        Settings(_env_file=None, environment="development", embedding_backend="fake")
+    )
+    assert selected.handler is sentinel
+    assert selected.model is None
+    assert seen["unit_of_work"] is Any and seen["queue"] is Any
+
+
+def test_bge_selection_returns_the_provider_that_must_load_before_claiming(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    provider = _bge_provider(tmp_path)
+    sentinel = IndexingPipelineHandler.__new__(IndexingPipelineHandler)
+    monkeypatch.setattr(
+        worker_main,
+        "build_pipeline",
+        lambda settings, **kwargs: PipelineComponents(handler=sentinel, embedder=provider),
+    )
+    selected = _select(Settings(_env_file=None, environment="development"))
+    assert selected.model is provider
+    assert selected.handler is sentinel
+    assert not provider.is_loaded  # selection loads nothing
+
+
+def test_wiring_errors_propagate_from_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(settings: Settings, **kwargs: Any) -> PipelineComponents:
+        raise WiringError("object storage configuration is invalid")
+
+    monkeypatch.setattr(worker_main, "build_pipeline", refuse)
+    with pytest.raises(WiringError, match="object storage"):
+        _select(Settings(_env_file=None))
+
+
+class _StubModel:
+    model_id = "stub/model"
+
+    def __init__(self, behaviour: str, gate: threading.Event | None = None) -> None:
+        self._behaviour = behaviour
+        self._gate = gate
+        self.calls = 0
+
+    def load(self) -> None:
+        self.calls += 1
+        if self._behaviour == "fail":
+            raise RuntimeError("weights path /secret/location is unreadable")
+        if self._behaviour == "hang" and self._gate is not None:
+            self._gate.wait(timeout=10)
+
+
+def test_successful_startup_load_returns_true(caplog: pytest.LogCaptureFixture) -> None:
+    model = _StubModel("ok")
+    with caplog.at_level(logging.INFO, logger="dkms.worker"):
+        assert load_embedding_model(model, 5.0) is True  # type: ignore[arg-type]
+    assert model.calls == 1
+    assert "embedding model loaded model_id=stub/model" in caplog.text
+
+
+def test_failed_startup_load_logs_only_the_exception_type(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.ERROR, logger="dkms.worker"):
+        assert load_embedding_model(_StubModel("fail"), 5.0) is False  # type: ignore[arg-type]
+    assert "RuntimeError" in caplog.text
+    assert "/secret/location" not in caplog.text
+
+
+def test_startup_load_timeout_returns_false_without_waiting_for_the_load(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    gate = threading.Event()
+    try:
+        with caplog.at_level(logging.ERROR, logger="dkms.worker"):
+            assert load_embedding_model(_StubModel("hang", gate), 0.05) is False  # type: ignore[arg-type]
+        assert "did not load within" in caplog.text
+    finally:
+        gate.set()
+
+
+class _RecordingScheduler:
+    instances: list[_RecordingScheduler] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.run_calls = 0
+        _RecordingScheduler.instances.append(self)
+
+    def run_once(self) -> None:
+        self.run_calls += 1
+
+
+class _FakeEngine:
+    def __init__(self) -> None:
+        self.disposed = 0
+
+    def dispose(self) -> None:
+        self.disposed += 1
+
+
+def _install_main_fakes(
+    monkeypatch: pytest.MonkeyPatch, selected: SelectedHandler | Exception
+) -> _FakeEngine:
+    engine = _FakeEngine()
+    _RecordingScheduler.instances = []
+
+    def select(settings: Settings, **kwargs: Any) -> SelectedHandler:
+        if isinstance(selected, Exception):
+            raise selected
+        return selected
+
+    monkeypatch.setenv("DKMS_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/dkms")
+    monkeypatch.setattr(worker_main, "_install_signal_handlers", lambda stop: None)
+    monkeypatch.setattr(worker_main, "build_engine", lambda settings: engine)
+    monkeypatch.setattr(worker_main, "build_sessionmaker", lambda engine: None)
+    monkeypatch.setattr(worker_main, "UnitOfWork", lambda sessionmaker: None)
+    monkeypatch.setattr(worker_main, "JobQueue", lambda uow: None)
+    monkeypatch.setattr(worker_main, "select_handler", select)
+    monkeypatch.setattr(worker_main, "sweep_stale_parse_dirs", lambda *a, **k: 0)
+    monkeypatch.setattr(worker_main, "Scheduler", _RecordingScheduler)
+    return engine
+
+
+def test_startup_load_failure_exits_non_zero_and_never_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = _install_main_fakes(
+        monkeypatch,
+        SelectedHandler(handler=BlockingTestHandler(), model=_StubModel("fail")),  # type: ignore[arg-type]
+    )
+    assert main(["--once"]) == EXIT_RUNTIME_ERROR
+    assert (
+        _RecordingScheduler.instances == []
+    )  # the scheduler is never built, so nothing is claimed
+    assert engine.disposed == 1
+
+
+def test_startup_load_timeout_exits_non_zero_and_never_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gate = threading.Event()
+    engine = _install_main_fakes(
+        monkeypatch,
+        SelectedHandler(handler=BlockingTestHandler(), model=_StubModel("hang", gate)),  # type: ignore[arg-type]
+    )
+    monkeypatch.setenv("DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS", "0.05")
+    try:
+        assert main(["--once"]) == EXIT_RUNTIME_ERROR
+    finally:
+        gate.set()
+    assert _RecordingScheduler.instances == []
+    assert engine.disposed == 1
+
+
+def test_successful_startup_load_runs_one_claim_cycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = _StubModel("ok")
+    engine = _install_main_fakes(
+        monkeypatch,
+        SelectedHandler(handler=BlockingTestHandler(), model=model),  # type: ignore[arg-type]
+    )
+    assert main(["--once"]) == EXIT_OK
+    assert model.calls == 1
+    assert [s.run_calls for s in _RecordingScheduler.instances] == [1]
+    assert engine.disposed == 1
+
+
+def test_wiring_error_at_startup_is_a_configuration_exit_without_leaking_values(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine = _install_main_fakes(
+        monkeypatch, WiringError("object storage configuration is invalid")
+    )
+    assert main(["--once"]) == EXIT_CONFIG_ERROR
+    err = capsys.readouterr().err
+    assert "object storage configuration is invalid" in err
+    assert "127.0.0.1" not in err and "u:p" not in err
+    assert engine.disposed == 1
+
+
+def test_embedding_load_timeout_defaults_to_ten_minutes() -> None:
+    assert Settings(_env_file=None).embedding_load_timeout_seconds == 600.0
 
 
 def _settings_for(environment: str) -> Settings:
@@ -50,7 +276,9 @@ def test_test_seam_selects_the_blocking_handler_in_test_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(TEST_HANDLER_ENV, "block")
-    assert isinstance(select_handler(_settings_for("test")), BlockingTestHandler)
+    selected = _select(_settings_for("test"))
+    assert isinstance(selected.handler, BlockingTestHandler)
+    assert selected.model is None
 
 
 @pytest.mark.parametrize("environment", ["development", "production"])
@@ -59,7 +287,7 @@ def test_test_handler_seam_is_ignored_outside_test_with_a_warning(
 ) -> None:
     monkeypatch.setenv(TEST_HANDLER_ENV, "block")
     with caplog.at_level(logging.WARNING, logger="dkms.worker"):
-        assert isinstance(select_handler(_settings_for(environment)), UnimplementedHandler)
+        assert not isinstance(_select(_settings_for(environment)).handler, BlockingTestHandler)
     assert f"{TEST_HANDLER_ENV} is ignored when DKMS_ENVIRONMENT={environment}" in caplog.text
 
 
@@ -80,7 +308,7 @@ def test_unknown_or_invalid_seam_values_are_not_errors_outside_test(
     monkeypatch.setenv(TEST_HANDLER_ENV, "surprise")
     monkeypatch.setenv(TEST_SHUTDOWN_ENV, "not-a-number")
     settings = _settings_for(environment)
-    assert isinstance(select_handler(settings), UnimplementedHandler)
+    assert not isinstance(_select(settings).handler, BlockingTestHandler)
     assert shutdown_deadline(settings) == SHUTDOWN_DEADLINE_SECONDS
 
 
@@ -90,7 +318,6 @@ def test_unset_seams_are_silent_and_unchanged_in_every_environment(
 ) -> None:
     settings = _settings_for(environment)
     with caplog.at_level(logging.WARNING, logger="dkms.worker"):
-        assert isinstance(select_handler(settings), UnimplementedHandler)
         assert shutdown_deadline(settings) == SHUTDOWN_DEADLINE_SECONDS
     assert caplog.text == ""
 
@@ -108,7 +335,7 @@ def test_unknown_test_seam_value_is_a_configuration_error_in_test_environment(
 ) -> None:
     monkeypatch.setenv(TEST_HANDLER_ENV, "surprise")
     with pytest.raises(Exception, match=TEST_HANDLER_ENV):
-        select_handler(_settings_for("test"))
+        _select(_settings_for("test"))
 
 
 def test_invalid_shutdown_seam_value_is_a_configuration_error_in_test_environment(
@@ -163,6 +390,11 @@ def test_startup_survives_a_stale_parse_directory_sweep_failure(
     monkeypatch.setattr(worker_main, "UnitOfWork", lambda sessionmaker: None)
     monkeypatch.setattr(worker_main, "JobQueue", lambda uow: None)
     monkeypatch.setattr(worker_main, "Scheduler", FakeScheduler)
+    monkeypatch.setattr(
+        worker_main,
+        "select_handler",
+        lambda settings, **kwargs: SelectedHandler(handler=BlockingTestHandler(), model=None),
+    )
 
     with caplog.at_level(logging.WARNING, logger="dkms.worker"):
         assert main(["--once"]) == EXIT_OK

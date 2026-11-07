@@ -184,7 +184,7 @@ def test_missing_weights_raise_before_loading(artifacts: tuple[ModelManifest, Pa
     provider = BgeM3EmbeddingProvider(
         manifest=manifest, model_dir=model_dir, loader=_loader_for(StubEncoder(), calls)
     )
-    with pytest.raises(ModelArtifactError):
+    with pytest.raises(EmbeddingUnavailable):
         provider.embed_documents(["texto de prueba"])
     assert calls == []
     with pytest.raises(EmbeddingUnavailable):
@@ -405,3 +405,81 @@ def test_check_profile_matches_raises_on_mismatch(artifacts: tuple[ModelManifest
     assert "model_revision" in str(info.value)
     assert "preprocessing_hash" in str(info.value)
     assert "f" * 40 not in str(info.value)  # values are never echoed
+
+
+# -- startup and call-path failures (MVP-021c) -------------------------------------------
+
+
+def _counting_loader(calls: list[Path], error: BaseException | None) -> Any:
+    def loader(model_dir: Path, threads: int | None) -> LoadedEncoder:
+        calls.append(model_dir)
+        if error is not None:
+            raise error
+        return LoadedEncoder(model=StubEncoder(), inference_mode=lambda: nullcontext())
+
+    return loader
+
+
+def test_loader_exception_maps_to_embedding_unavailable_on_every_call_path(
+    artifacts: tuple[ModelManifest, Path],
+) -> None:
+    manifest, model_dir = artifacts
+    calls: list[Path] = []
+    provider = BgeM3EmbeddingProvider(
+        manifest=manifest,
+        model_dir=model_dir,
+        loader=_counting_loader(calls, OSError("weights could not be mapped")),
+    )
+    with pytest.raises(EmbeddingUnavailable):
+        provider.load()
+    with pytest.raises(EmbeddingUnavailable):
+        provider.embed_documents(["texto de prueba"])
+    with pytest.raises(EmbeddingUnavailable):
+        provider.embed_query("consulta")
+    assert len(calls) == 1  # the failure is remembered: no second loader attempt
+
+
+def test_failed_verification_fails_fast_without_rehashing_on_later_calls(
+    artifacts: tuple[ModelManifest, Path],
+) -> None:
+    manifest, model_dir = artifacts
+    (model_dir / "pytorch_model.bin").write_bytes(b"tampered-bytes")
+    calls: list[Path] = []
+    provider = BgeM3EmbeddingProvider(
+        manifest=manifest, model_dir=model_dir, loader=_counting_loader(calls, None)
+    )
+    with pytest.raises(ModelArtifactError):
+        provider.load()  # the first failure keeps its typed cause for the startup log
+    # Repairing the file does not help until the process restarts: no re-hash, no load.
+    (model_dir / "pytorch_model.bin").write_bytes(b"weights-bytes")
+    with pytest.raises(EmbeddingUnavailable):
+        provider.embed_documents(["texto de prueba"])
+    with pytest.raises(EmbeddingUnavailable):
+        provider.embed_query("consulta")
+    assert calls == []
+
+
+def test_document_path_maps_artifact_errors_to_embedding_unavailable(
+    artifacts: tuple[ModelManifest, Path],
+) -> None:
+    manifest, model_dir = artifacts
+    (model_dir / "config.json").unlink()
+    provider = BgeM3EmbeddingProvider(
+        manifest=manifest, model_dir=model_dir, loader=_counting_loader([], None)
+    )
+    with pytest.raises(EmbeddingUnavailable):
+        provider.embed_documents(["texto de prueba"])
+
+
+def test_successful_load_is_not_affected_by_the_failure_memory(
+    artifacts: tuple[ModelManifest, Path],
+) -> None:
+    manifest, model_dir = artifacts
+    calls: list[Path] = []
+    provider = BgeM3EmbeddingProvider(
+        manifest=manifest, model_dir=model_dir, loader=_counting_loader(calls, None)
+    )
+    provider.load()
+    provider.load()
+    assert len(calls) == 1
+    assert provider.embed_documents(["texto"])[0] == _unit_vector("texto")

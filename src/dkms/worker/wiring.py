@@ -1,0 +1,137 @@
+"""Collaborator factory for the worker's real indexing pipeline (MVP-021c).
+
+:func:`build_pipeline` turns :class:`Settings` into an :class:`IndexingPipelineHandler`:
+
+- object store: ``S3ObjectStore`` (``storage_backend=s3``; the fake store is not in the worker);
+- parsing: ``ParsingStep.from_settings`` (isolated child process);
+- tokenizer: the pinned BGE-M3 ``tokenizer.json`` via ``load_tokenizer_from_settings``;
+- chunker: ``TokenAwareChunker`` with ``Settings.max_chunks``;
+- embeddings: ``provider_from_settings`` (BGE-M3), or ``FakeEmbeddingProvider`` when
+  ``embedding_backend=fake`` (refused in production by Settings and by the provider itself).
+
+The keyword overrides exist for tests that inject fakes. The worker entry point passes none.
+Building opens no database connection and loads no model weights; the caller loads the BGE-M3
+model at startup (``worker/main.py``).
+
+Configuration problems raise :class:`WiringError` with fixed text; no path, DSN or secret is echoed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from dkms.adapters.embeddings.bge_m3 import provider_from_settings
+from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
+from dkms.adapters.indexing.chunker import TokenAwareChunker
+from dkms.adapters.indexing.hf_tokenizer import load_tokenizer_from_settings
+from dkms.adapters.storage.s3 import S3ObjectStore
+from dkms.application.indexing_service import IndexingService
+from dkms.application.job_queue import JobQueue
+from dkms.application.unit_of_work import UnitOfWork
+from dkms.config import Settings
+from dkms.model_artifacts.manifest import ManifestError, ModelArtifactError
+from dkms.ports.chunker import Chunker
+from dkms.ports.embeddings import EmbeddingProvider
+from dkms.ports.object_store import ObjectStore
+from dkms.ports.tokenizer import TokenizerPort
+from dkms.worker.parsing_step import ParsingStep
+from dkms.worker.pipeline import IndexingPipelineHandler
+
+__all__ = ["PipelineComponents", "WiringError", "build_pipeline", "build_service"]
+
+
+class WiringError(Exception):
+    """A required collaborator cannot be built from the configuration. The message is fixed text."""
+
+
+@dataclass(frozen=True)
+class PipelineComponents:
+    handler: IndexingPipelineHandler
+    embedder: EmbeddingProvider
+
+
+def build_object_store(settings: Settings) -> ObjectStore:
+    if settings.storage_backend != "s3":
+        raise WiringError("object storage backend is not configured for the worker")
+    try:
+        return S3ObjectStore(settings)
+    except ValueError:
+        raise WiringError("object storage configuration is invalid") from None
+
+
+def build_tokenizer(settings: Settings) -> TokenizerPort:
+    try:
+        return load_tokenizer_from_settings(settings)
+    except (ModelArtifactError, ManifestError):
+        raise WiringError("tokenizer artifacts are missing or invalid") from None
+    except ImportError:
+        raise WiringError("the tokenizer package is not installed in this image") from None
+
+
+def build_embedder(settings: Settings) -> EmbeddingProvider:
+    if settings.embedding_backend == "fake":
+        try:
+            return FakeEmbeddingProvider(settings)
+        except ValueError:
+            raise WiringError("the fake embedding backend is not allowed here") from None
+    try:
+        return provider_from_settings(settings)
+    except (ModelArtifactError, ManifestError):
+        raise WiringError("embedding model configuration is invalid") from None
+
+
+def build_service(
+    settings: Settings,
+    *,
+    unit_of_work: UnitOfWork,
+    queue: JobQueue,
+    object_store: ObjectStore | None = None,
+    tokenizer: TokenizerPort | None = None,
+    embedder: EmbeddingProvider | None = None,
+    chunker: Chunker | None = None,
+    parsing: ParsingStep | None = None,
+) -> IndexingService:
+    """The staging service (stage only, no publication). Each keyword replaces one collaborator."""
+    store = object_store if object_store is not None else build_object_store(settings)
+    tok = tokenizer if tokenizer is not None else build_tokenizer(settings)
+    embed = embedder if embedder is not None else build_embedder(settings)
+    chunk = (
+        chunker if chunker is not None else TokenAwareChunker(tok, max_chunks=settings.max_chunks)
+    )
+    parse = parsing if parsing is not None else ParsingStep.from_settings(settings)
+    return IndexingService(
+        unit_of_work,
+        store,
+        parse,
+        chunk,
+        embed,
+        queue,
+        settings,
+        tokenizer_identity=tok.identity,
+    )
+
+
+def build_pipeline(
+    settings: Settings,
+    *,
+    unit_of_work: UnitOfWork,
+    queue: JobQueue,
+    object_store: ObjectStore | None = None,
+    tokenizer: TokenizerPort | None = None,
+    embedder: EmbeddingProvider | None = None,
+    chunker: Chunker | None = None,
+    parsing: ParsingStep | None = None,
+) -> PipelineComponents:
+    """The real job handler (stage, then publish). Each keyword replaces one collaborator."""
+    embed = embedder if embedder is not None else build_embedder(settings)
+    service = build_service(
+        settings,
+        unit_of_work=unit_of_work,
+        queue=queue,
+        object_store=object_store,
+        tokenizer=tokenizer,
+        embedder=embed,
+        chunker=chunker,
+        parsing=parsing,
+    )
+    return PipelineComponents(handler=IndexingPipelineHandler(service, queue), embedder=embed)

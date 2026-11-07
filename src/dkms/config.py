@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     embedding_torch_threads: int | None = Field(default=None, ge=1, le=64)
     # Max wait for the single model slot before a query fails with EMBEDDING_UNAVAILABLE.
     embedding_query_timeout_seconds: float = Field(default=10.0, gt=0, le=300)
+    # Worker startup: max wait for the BGE-M3 load before the worker exits without claiming jobs.
+    embedding_load_timeout_seconds: float = Field(default=600.0, gt=0)
 
     @model_validator(mode="after")
     def _check_production_safety(self) -> Self:

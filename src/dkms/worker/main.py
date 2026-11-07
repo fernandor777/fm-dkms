@@ -1,7 +1,9 @@
 """Worker process entry point: ``python -m dkms.worker [--once]`` (MVP-016c).
 
 Exit codes: 0 clean exit (including a shutdown that abandons a job at the deadline, and ``--once``
-with no job), 1 runtime failure (for example the database is unreachable), 2 configuration error.
+with no job), 1 runtime failure (for example the database is unreachable, or the BGE-M3 model does
+not load within ``DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS``; no job is claimed then), 2 configuration
+error (including missing model artifacts or an unbuildable collaborator).
 
 Test seams (honored only when ``DKMS_ENVIRONMENT=test``; ignored with a warning in ``development``
 and ``production``, so a deployment that forgets ``production`` never gets them):
@@ -22,17 +24,20 @@ import socket
 import sys
 import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Final
 
 from pydantic import ValidationError
 
 from dkms.adapters.db.session import DatabaseNotConfiguredError, build_engine, build_sessionmaker
+from dkms.adapters.embeddings.bge_m3 import BgeM3EmbeddingProvider
 from dkms.application.job_queue import JobQueue
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
-from dkms.worker.handlers import BlockingTestHandler, JobHandler, UnimplementedHandler
+from dkms.worker.handlers import BlockingTestHandler, JobHandler
 from dkms.worker.scheduler import SHUTDOWN_DEADLINE_SECONDS, Scheduler
 from dkms.worker.subprocess_parser import sweep_stale_parse_dirs
+from dkms.worker.wiring import WiringError, build_pipeline
 
 EXIT_OK: Final = 0
 EXIT_RUNTIME_ERROR: Final = 1
@@ -48,6 +53,14 @@ logger = logging.getLogger("dkms.worker")
 
 class _ConfigError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class SelectedHandler:
+    """The job handler, plus the BGE-M3 provider that must be loaded before claiming (or None)."""
+
+    handler: JobHandler
+    model: BgeM3EmbeddingProvider | None
 
 
 def make_worker_id() -> str:
@@ -81,14 +94,56 @@ def _test_seam_value(settings: Settings, env_name: str) -> str | None:
     return raw
 
 
-def select_handler(settings: Settings) -> JobHandler:
-    """The placeholder handler, or the test-only blocking handler when ``DKMS_ENVIRONMENT=test``."""
+def select_handler(
+    settings: Settings, *, unit_of_work: UnitOfWork, queue: JobQueue
+) -> SelectedHandler:
+    """The real indexing pipeline, or the test-only blocking handler when ``DKMS_ENVIRONMENT=test``.
+
+    Raises :class:`WiringError` when a collaborator cannot be built from the configuration.
+    """
     mode = _test_seam_value(settings, TEST_HANDLER_ENV)
     if mode is None:
-        return UnimplementedHandler()
+        components = build_pipeline(settings, unit_of_work=unit_of_work, queue=queue)
+        model = (
+            components.embedder if isinstance(components.embedder, BgeM3EmbeddingProvider) else None
+        )
+        return SelectedHandler(handler=components.handler, model=model)
     if mode == "block":
-        return BlockingTestHandler()
+        return SelectedHandler(handler=BlockingTestHandler(), model=None)
     raise _ConfigError(f"{TEST_HANDLER_ENV} has an unknown value")
+
+
+def load_embedding_model(provider: BgeM3EmbeddingProvider, timeout_seconds: float) -> bool:
+    """Load the model in a helper thread, waiting at most ``timeout_seconds``. True when loaded.
+
+    On timeout or failure the caller must not claim jobs. The helper thread is a daemon, so a
+    load that hangs cannot keep the process alive. Only exception types are logged, never text.
+    """
+    failures: list[BaseException] = []
+
+    def _load() -> None:
+        try:
+            provider.load()
+        except BaseException as exc:  # reported below; the thread must never raise
+            failures.append(exc)
+
+    thread = threading.Thread(target=_load, name="embedding-load", daemon=True)
+    thread.start()
+    thread.join(timeout_seconds)
+    if thread.is_alive():
+        logger.error(
+            "embedding model did not load within %s seconds; no jobs will be claimed",
+            timeout_seconds,
+        )
+        return False
+    if failures:
+        logger.error(
+            "embedding model failed to load error=%s; no jobs will be claimed",
+            type(failures[0]).__name__,
+        )
+        return False
+    logger.info("embedding model loaded model_id=%s", provider.model_id)
+    return True
 
 
 def shutdown_deadline(settings: Settings) -> float:
@@ -146,7 +201,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = Settings()
         engine = build_engine(settings)
-        handler = select_handler(settings)
         deadline = shutdown_deadline(settings)
     except ValidationError as exc:
         print(f"error: invalid configuration: {_describe_validation_error(exc)}", file=sys.stderr)
@@ -159,10 +213,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     _install_signal_handlers(stop)
     worker_id = make_worker_id()
     try:
-        queue = JobQueue(UnitOfWork(build_sessionmaker(engine)))
+        unit_of_work = UnitOfWork(build_sessionmaker(engine))
+        queue = JobQueue(unit_of_work)
+        selected = select_handler(settings, unit_of_work=unit_of_work, queue=queue)
+    except WiringError as exc:
+        print(f"error: invalid configuration: {exc}", file=sys.stderr)
+        engine.dispose()
+        return EXIT_CONFIG_ERROR
+    except Exception:
+        logger.exception("worker could not build its pipeline")
+        engine.dispose()
+        return EXIT_RUNTIME_ERROR
+
+    try:
+        if selected.model is not None and not load_embedding_model(
+            selected.model, settings.embedding_load_timeout_seconds
+        ):
+            return EXIT_RUNTIME_ERROR
         scheduler = Scheduler(
             queue,
-            handler,
+            selected.handler,
             worker_id=worker_id,
             lease_seconds=settings.worker_lease_seconds,
             heartbeat_seconds=float(settings.worker_heartbeat_seconds),
