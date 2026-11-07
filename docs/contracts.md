@@ -683,3 +683,38 @@ into the worker here. Stdlib only.
   integer 1), `ARTIFACT_SCHEMA_INVALID` (wrong keys, types, UUIDs, hashes, languages, ordinals, line
   ranges, or domain validation), and `ARTIFACT_OFFSET_MISMATCH` (`canonical_text` not NFC, or
   not equal to the blocks joined by `\n\n`, or any block offset mismatch). Messages name fields only.
+
+## Model artifacts (MVP-020a)
+
+- **Manifest.** `models/manifest.json` (committed, canonical: sorted keys, two-space indent, trailing
+  newline). `schema_version` 1. `model` holds `id` (`BAAI/bge-m3`), `revision` (a 40-hex commit;
+  `main` is refused), `license` (`MIT`), `license_source`, `source_host` (`huggingface.co`). `files`
+  lists each required dense-model file with `path`, `size_bytes` and `sha256`, sorted by path with
+  no duplicates. Paths are relative POSIX paths without `..`, `.`, empty segments or backslashes.
+  `docling` is reserved for MVP-018 and must stay empty until that issue records its artifacts.
+- **Required files.** `pytorch_model.bin`, `config.json`, `config_sentence_transformers.json`,
+  `modules.json`, `sentence_bert_config.json`, `1_Pooling/config.json`, `tokenizer.json`,
+  `tokenizer_config.json`, `special_tokens_map.json`, `sentencepiece.bpe.model`. Other files in the
+  repository are not listed.
+- **Layout.** `<DKMS_MODELS_DIR>/<model id with "/" replaced by "--">/<revision>/<path>`, default
+  `models/cache/BAAI--bge-m3/<revision>/` (gitignored, mounted read-only at `/models` by compose).
+- **Python API.** `dkms.model_artifacts.manifest`: `load_manifest(path)`, `parse_manifest`,
+  `dump_manifest`, `default_model_dir(models_dir, manifest)`, and the pure function
+  `verify_model_dir(manifest, dest) -> VerificationResult` (`ok`, `files_checked`, `problems`, each
+  problem a `FileProblem(path, kind, detail)` with kind `missing`, `not_a_file`, `size_mismatch` or
+  `sha256_mismatch`). Verification checks presence, size, then SHA-256, never downloads, and ignores
+  unlisted files. Providers and readiness checks (MVP-020b) import it.
+- **Fetch (network, explicit only).** `dkms.model_artifacts.fetch.fetch_model`, reached only through
+  `make models-fetch`. URLs must equal `https://huggingface.co/<id>/resolve/<revision>/<path>`.
+  Redirects are followed only to `https` hosts in the allowlist `huggingface.co` and
+  `us.aws.cdn.hf.co` (the hosts observed in a real fetch of the pinned revision; add another host
+  only after observing it; up to 5 hops). Connect and read timeout 60 s. Data streams in 1 MiB
+  chunks to `<path>.part`; the part file is renamed onto the final name only after size and SHA-256
+  match, and a failed part is deleted. Verified files are skipped; no credentials are read or sent.
+  Exit codes: `models fetch` and `models verify` exit 0 on success, 1 on verification or download
+  failure, and 2 on usage, configuration or manifest errors.
+- **Commands.** `make models-fetch` (the only target that may use the network) and
+  `make models-verify` (offline). Both call `python -m dkms.cli models {fetch,verify}
+  [--manifest PATH] [--dest DIR]`.
+- **Loading.** Runtime loading is not in this issue. MVP-020b loads `pytorch_model.bin` only after
+  `verify_model_dir` passes, with `weights_only=True` and `trust_remote_code=False` (ADR 008).

@@ -8,7 +8,7 @@ UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
-        test-e2e models-fetch test-ml build build-ml test-ml-smoke demo verify seed-profiles
+        test-e2e models-fetch models-verify test-ml build build-ml test-ml-smoke demo verify seed-profiles
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -77,8 +77,14 @@ test-integration: ## Disposable Compose integration tests (MVP-004)
 test-e2e: ## Separate API + worker process E2E (MVP-030)
 	@echo "test-e2e: not implemented until MVP-030"; exit 1
 
-models-fetch: ## Download and hash-verify pinned model artifacts (MVP-020)
-	@echo "models-fetch: not implemented until MVP-020"; exit 1
+# The only target that may use the network. Downloads only missing or mismatching files of
+# models/manifest.json into DKMS_MODELS_DIR (default models/cache), verifying size and SHA-256.
+models-fetch: ## Download and hash-verify pinned model artifacts (MVP-020a; network)
+	$(UV_RUN) python -m dkms.cli models fetch
+
+# Offline: presence, size and SHA-256 of every manifest file. Never downloads.
+models-verify: ## Verify pinned model artifacts offline (MVP-020a)
+	$(UV_RUN) python -m dkms.cli models verify
 
 test-ml: ## Real Docling/Tesseract + BGE-M3 gate (MVP-031)
 	@echo "test-ml: not implemented until MVP-031"; exit 1

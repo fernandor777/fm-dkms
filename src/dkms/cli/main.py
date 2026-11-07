@@ -4,7 +4,10 @@ Commands:
   seed-profile --tenant-id T [--model-revision R]
       Requires DKMS_MIGRATION_DATABASE_URL (migrator DSN, postgresql+psycopg://). The runtime DSN
       is never read. Without --model-revision the revision is Settings.embedding_model_revision.
-Exit codes: 0 success or no-op, 1 conflict or database error, 2 usage or configuration error.
+  models fetch|verify [--manifest PATH] [--dest DIR]
+      Pinned model artifacts (MVP-020a). Only `fetch` uses the network; see dkms.cli.artifacts.
+Exit codes: 0 success or no-op, 1 conflict, database, verification or download error,
+2 usage or configuration error.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from dkms.cli.artifacts import add_models_parser, run_models_command
 from dkms.cli.models import ProfileConflictError, seed_profile
 from dkms.config import Settings
 from dkms.domain import ValidationError
@@ -29,6 +33,7 @@ REQUIRED_DRIVER_PREFIX = "postgresql+psycopg://"
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m dkms.cli")
     commands = parser.add_subparsers(dest="command", required=True)
+    add_models_parser(commands)
     seed = commands.add_parser(
         "seed-profile", help="insert the initial embedding profile for one tenant (idempotent)"
     )
@@ -43,6 +48,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    if args.command == "models":
+        return run_models_command(args)
     url = os.environ.get(MIGRATION_URL_ENV, "").strip()
     if not url.startswith(REQUIRED_DRIVER_PREFIX):
         print(
