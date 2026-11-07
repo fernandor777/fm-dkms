@@ -30,10 +30,14 @@ Imports: no FastAPI, no ``dkms.api``, no boto3.
 from __future__ import annotations
 
 import logging
+import sys
+import threading
 import uuid
-from collections.abc import Iterator, Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from typing import Any, BinaryIO, Final
 from uuid import UUID
@@ -111,6 +115,9 @@ JOB_LIST_LIMIT: Final = 20
 ARTIFACT_READ_CHUNK_BYTES: Final = 64 * 1024
 # Canonical artifacts are bounded by the 1,000,000-character extraction cap; this is a safety net.
 MAX_ARTIFACT_BYTES: Final = 64 * 1024 * 1024
+ARTIFACT_CACHE_MAX_ENTRIES: Final = 4
+ARTIFACT_CACHE_MAX_BYTES: Final = 32 * 1024 * 1024
+ARTIFACT_CACHE_ENTRY_OVERHEAD_BYTES: Final = 1024
 
 
 class ReadError(Exception):
@@ -252,6 +259,7 @@ class ReadService:
         self._session_factory = session_factory
         self._store = store
         self._settings = settings
+        self._artifact_cache = _ArtifactCache()
 
     # ------------------------------------------------------------------ helpers
 
@@ -462,7 +470,7 @@ class ReadService:
         """
         evidence = self._active_evidence(identity, document_id, version_id, action="extraction")
         self._check_cursor_generation(after, evidence.generation_id)
-        artifact = self._load_artifact(evidence)
+        artifact = self._load_artifact(identity.tenant_id, evidence)
         start = 0 if after is None else after[1] + 1
         selected = artifact.document.blocks[start : start + limit + 1]
         blocks = tuple(
@@ -565,8 +573,18 @@ class ReadService:
         if after is not None and after[0] != generation_id:
             raise ReadError("VALIDATION_ERROR", 422, _CURSOR_INVALID_DETAIL)
 
-    def _load_artifact(self, evidence: ActiveEvidence) -> CanonicalArtifact:
+    def _load_artifact(self, tenant_id: str, evidence: ActiveEvidence) -> CanonicalArtifact:
         """Read and validate the canonical artifact. Keys and parser text never reach a message."""
+        key = (
+            tenant_id,
+            evidence.version_id,
+            evidence.generation_id,
+            evidence.extraction_id,
+        )
+        return self._artifact_cache.get_or_load(key, lambda: self._load_artifact_uncached(evidence))
+
+    def _load_artifact_uncached(self, evidence: ActiveEvidence) -> CanonicalArtifact:
+        """Read and validate the canonical artifact without consulting the process cache."""
         try:
             with self._store.open_stream(evidence.structured_json_object_key) as stream:
                 data = _read_bounded(stream)
@@ -791,3 +809,94 @@ def _chunk_record(row: ChunkRow) -> ChunkRecord:
         token_count=row.token_count,
         source_locator=dict(row.source_locator),
     )
+
+
+class _ArtifactCache:
+    """Small process-local LRU of validated immutable-generation artifacts.
+
+    A per-key event coalesces concurrent cold reads without serializing unrelated keys. Entries
+    are limited by a recursive ``sys.getsizeof`` estimate, not serialized object bytes.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple[object, ...], tuple[CanonicalArtifact, int]] = (
+            OrderedDict()
+        )
+        self._inflight: dict[tuple[object, ...], _ArtifactLoad] = {}
+        self._size = 0
+
+    def get_or_load(
+        self, key: tuple[object, ...], loader: Callable[[], CanonicalArtifact]
+    ) -> CanonicalArtifact:
+        while True:
+            with self._lock:
+                cached = self._entries.get(key)
+                if cached is not None:
+                    self._entries.move_to_end(key)
+                    return cached[0]
+                flight = self._inflight.get(key)
+                if flight is None:
+                    flight = _ArtifactLoad()
+                    self._inflight[key] = flight
+                    owner = True
+                else:
+                    owner = False
+            if owner:
+                break
+            flight.event.wait()
+            if flight.error is not None:
+                raise flight.error
+            if flight.result is not None:
+                return flight.result
+
+        try:
+            artifact = loader()
+            flight.result = artifact
+            # Include the key and a conservative allowance for OrderedDict/tuple bookkeeping.
+            size = _deep_size((key, artifact)) + ARTIFACT_CACHE_ENTRY_OVERHEAD_BYTES
+            if size <= ARTIFACT_CACHE_MAX_BYTES:
+                with self._lock:
+                    while self._entries and (
+                        len(self._entries) >= ARTIFACT_CACHE_MAX_ENTRIES
+                        or self._size + size > ARTIFACT_CACHE_MAX_BYTES
+                    ):
+                        _, (_, evicted_size) = self._entries.popitem(last=False)
+                        self._size -= evicted_size
+                    self._entries[key] = (artifact, size)
+                    self._size += size
+            return artifact
+        except BaseException as exc:
+            flight.error = exc
+            raise
+        finally:
+            with self._lock:
+                self._inflight.pop(key).event.set()
+
+
+@dataclass
+class _ArtifactLoad:
+    event: threading.Event = dataclass_field(default_factory=threading.Event)
+    result: CanonicalArtifact | None = None
+    error: BaseException | None = None
+
+
+def _deep_size(value: Any, seen: set[int] | None = None) -> int:
+    """Estimate retained Python object size, counting shared objects once."""
+    if seen is None:
+        seen = set()
+    identity = id(value)
+    if identity in seen:
+        return 0
+    seen.add(identity)
+    total = sys.getsizeof(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        attributes = getattr(value, "__dict__", None)
+        if attributes is not None:
+            return total + _deep_size(attributes, seen)
+        return total + sum(_deep_size(getattr(value, item.name), seen) for item in fields(value))
+    if isinstance(value, dict):
+        return total + sum(_deep_size(k, seen) + _deep_size(v, seen) for k, v in value.items())
+    if isinstance(value, (tuple, list, set, frozenset)):
+        return total + sum(_deep_size(item, seen) for item in value)
+    return total

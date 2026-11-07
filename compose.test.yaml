@@ -132,3 +132,93 @@ services:
           size: 536870912
       - ./models:/models:ro
     restart: "no"
+
+  # Real worker-process + PostgreSQL/S3 proof. Built from the worker image so it has the exact
+  # runtime model/parser dependencies plus test tooling. Unlike test-ml, it needs the internal
+  # Postgres and S3 services, but has no external network route and mounts pinned models read-only.
+  test-ml-integration:
+    build:
+      context: .
+      target: test-ml
+    image: dkms/test-ml:dev
+    profiles: ["ml-integration"]
+    command: ["pytest", "-m", "ml", "-v", "tests/integration/test_real_worker_process.py"]
+    environment:
+      DKMS_TEST_RUN_ID: ${DKMS_TEST_RUN_ID:-unset}
+      DKMS_TEST_DATABASE_URL: postgresql://dkms:dkms-test-only@postgres:5432/dkms
+      DKMS_TEST_RUNTIME_DATABASE_URL: postgresql://dkms_runtime:dkms-test-only@postgres:5432/dkms
+      DKMS_TEST_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_TEST_S3_BUCKET: dkms-test
+      DKMS_TEST_S3_REGION: us-east-1
+      DKMS_TEST_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_TEST_S3_SECRET_ACCESS_KEY: dkms-test-only
+      DKMS_MODELS_DIR: /models/cache
+      DKMS_EMBEDDING_MANIFEST_PATH: /models/manifest.json
+      DKMS_EMBEDDING_BACKEND: bge_m3
+      HF_HOME: /models/huggingface
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      DOCLING_ARTIFACTS_PATH: /models/docling
+    read_only: true
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 536870912
+      - ./models:/models:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3dev:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # The actual production worker target processes the test runner's queued upload and reindex.
+  # Its profile is started only by ci-ml-integration.sh after Postgres/S3/migrations are ready.
+  worker-real:
+    build:
+      context: .
+      target: worker
+    image: dkms/worker:dev
+    profiles: ["ml-integration"]
+    command: ["python", "-m", "dkms.worker"]
+    environment:
+      DKMS_ENVIRONMENT: development
+      DKMS_DATABASE_URL: postgresql+psycopg://dkms_runtime:dkms-test-only@postgres:5432/dkms
+      DKMS_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_S3_BUCKET: dkms-test
+      DKMS_S3_REGION: us-east-1
+      DKMS_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_S3_SECRET_ACCESS_KEY: dkms-test-only
+      DKMS_MODELS_DIR: /models/cache
+      DKMS_EMBEDDING_MANIFEST_PATH: /models/manifest.json
+      DKMS_EMBEDDING_BACKEND: bge_m3
+      HF_HOME: /models/huggingface
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      DOCLING_ARTIFACTS_PATH: /models/docling
+    read_only: true
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 536870912
+      - ./models:/models:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3dev:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+networks:
+  default:
+    internal: true

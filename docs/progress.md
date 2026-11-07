@@ -331,3 +331,9 @@ Validation: driver re-ran make check (0), make test-unit (1424 passed), make tes
 Acceptance: exact eligible chunk-ID sets for owner, other user, same-tenant admin and other tenant; published vs explicit (SUPERSEDED) scope; staging, FAILED, archived-document and other-tenant chunks excluded; mixed valid+invalid collection or version ids fail the whole request; membership changes apply on the next call without reindex; shared chunk appears once under OR across collections; hydration re-applies the scope; injection strings stay bound values; snapshot stays consistent across a concurrent detach/archive.
 Not run / blockers: no embeddings/profile join yet (MVP-026); resolve_scope takes a SearchCommand, not bare SearchFilters; EXISTS subqueries use correlate_except so callers must not expect collection tables in an outer FROM.
 Next: MVP-025 (lexical and exact-identifier candidates)
+
+Issue: MVP-021–024 review follow-up (uncommitted)
+Status: IMPLEMENTED
+Changes: bounded per-process validated-artifact LRU (four entries, estimated 32 MiB); per-request authorization and generation-bound cursors retained. Added a real-worker offline CPU model integration smoke and deferred integrity rollback and extraction storage-error tests. No schema, API or model change.
+Validation: `make check` passed; `make test-unit` passed 1,432 tests (including 8 cache tests). `make test-integration` passed 598 tests after one earlier run failed an existing heartbeat timing probe under concurrent benchmarking; the isolated rerun passed. Real worker/model publication and reindex smoke passed (one test, 48.82 s).
+Limitations: cache budget is estimated per process; cold reads, oversized cache bypass and cross-process requests can still read and parse the whole artifact. Performance benchmarking deferred by request.

@@ -1349,8 +1349,15 @@ Three read-only routes (`src/dkms/api/v1/processing.py`, `ReadService.processing
   kind is `422`.
 - **Errors.** `404 DOCUMENT_NOT_FOUND`, `409 INDEX_NOT_READY`, `422 VALIDATION_ERROR`,
   `503 STORAGE_UNAVAILABLE`, `500 INTERNAL_ERROR`. Bodies are sanitized.
-- **Known limit.** The whole artifact is loaded for each extraction page request (bounded by the
-  MVP-018/019 limits, 1,000,000 extracted characters). No caching is in place.
+- **Artifact cache.** After authorization and active-generation resolution on every request, the
+  API process may reuse a fully validated parsed artifact keyed by tenant, version, generation and
+  extraction IDs. The process-local LRU holds at most four entries and an estimated 32 MiB of
+  Python object graph; larger artifacts are served but not retained. Concurrent cold reads for
+  the same key are coalesced. Failed reads and validation failures are never cached. Cache eviction,
+  a cold read, or a separate API process can still require a full object read and parse.
+- **Known limit.** A cold extraction page still loads and validates the whole artifact (up to the
+  64 MiB read safety cap). The cache reduces repeated object I/O and parsing for later pages handled
+  by the same API process; it does not reduce cold-read peak memory.
 
 
 ## Reindex (MVP-023b)

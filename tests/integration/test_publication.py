@@ -16,9 +16,11 @@ import threading
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
+from psycopg import sql
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 
 from dkms.adapters.db.repositories.audit import AuditRepository
 from dkms.application.publication_service import (
@@ -213,6 +215,67 @@ def test_failure_before_commit_rolls_everything_back(
     assert env.pointers(doc) == (None, 1)
     # The lease is still ours, so the same publication succeeds on retry.
     assert env.publish(staged).promoted is True
+
+
+def test_deferred_integrity_failure_at_commit_is_sanitized_and_rolls_back(
+    env: Env, admin_dsn: str
+) -> None:
+    """Exercise PublicationService's IntegrityError mapping at the actual COMMIT boundary."""
+    doc = env.new_document()
+    version = env.add_version(doc)
+    staged = env.stage_version(doc, version)
+    before = env.snapshot(doc.tenant)
+
+    suffix = uuid4().hex
+    trigger_name = f"test_fail_publication_{suffix}"
+    function_name = f"test_fail_publication_fn_{suffix}"
+    database = str(env.engine.url.database)
+    owner_dsn = make_url(admin_dsn).set(database=database).render_as_string(hide_password=False)
+    with psycopg.connect(owner_dsn, autocommit=True) as conn:
+        conn.execute(
+            sql.SQL("""
+                CREATE FUNCTION {}() RETURNS trigger LANGUAGE plpgsql AS $body$
+                BEGIN
+                  IF NEW.tenant_id = {} AND
+                     NEW.search_version_id IS DISTINCT FROM OLD.search_version_id THEN
+                    RAISE EXCEPTION 'test-only deferred publication integrity failure'
+                      USING ERRCODE = '23514';
+                  END IF;
+                  RETURN NEW;
+                END
+                $body$
+            """).format(sql.Identifier(function_name), sql.Literal(doc.tenant))
+        )
+        conn.execute(
+            sql.SQL("""
+                CREATE CONSTRAINT TRIGGER {}
+                AFTER UPDATE ON documents
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                EXECUTE FUNCTION {}()
+            """).format(sql.Identifier(trigger_name), sql.Identifier(function_name))
+        )
+
+    try:
+        with pytest.raises(PublicationDenied) as exc:
+            env.publish(staged)
+        assert exc.value.code == "INTEGRITY"
+        assert str(exc.value) == "INTEGRITY"
+        assert "test-only" not in str(exc.value)
+        assert env.snapshot(doc.tenant) == before
+        assert env.generation(staged.receipt.generation_id) == ("BUILDING", None, False)
+        assert env.job(staged.job_id)[0] == "LEASED"
+        assert env.pointers(doc) == (None, 1)
+        assert env.audit_count(doc.tenant) == 0
+    finally:
+        with psycopg.connect(owner_dsn, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("DROP TRIGGER IF EXISTS {} ON documents").format(
+                    sql.Identifier(trigger_name)
+                )
+            )
+            conn.execute(
+                sql.SQL("DROP FUNCTION IF EXISTS {}()").format(sql.Identifier(function_name))
+            )
 
 
 def test_publish_after_commit_returns_the_committed_result_without_writes(env: Env) -> None:

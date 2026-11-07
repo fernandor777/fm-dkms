@@ -1,0 +1,31 @@
+# MVP-021–024 implementation review
+
+Reviewed tree: `8620ce226617c1aa23794c0d45d6da517c1d2023`. Scope: MVP-021 commits `2be2258`, `f72324b`, `34c58f2`; MVP-022 `b143596`; MVP-023 `db331b2`, `3b49154`; MVP-024 `8620ce2`, against the implementation plan and shared contracts. This is a read-only review of implementation; no fixes were made.
+
+## Findings
+
+### P2 — Real queued processing through publication is not verified end to end
+
+The plan for MVP-021 requires a real parser/model smoke and a queued real file yielding correctly staged rows; MVP-022 requires complete atomic publication. The real-component test explicitly excludes PostgreSQL and S3, while the database worker test uses a fake embedder ([test_worker_pipeline_real.py:1](../../tests/ml/test_worker_pipeline_real.py#L1)). The ledger also records that the real model has not run through `IndexingService` and PostgreSQL, the worker image/startup path was not verified, and no real model was run through publication ([progress.md:282](../progress.md#L282), [progress.md:296](../progress.md#L296)). Consequently the individual proofs do not establish that the actual worker can claim, download, parse, embed, stage and publish a real file with the deployed wiring. This is a validation gap, not evidence that the path fails. Run an offline, real-artifact smoke through the built worker, object store and PostgreSQL, asserting job success, READY generation, pointers, counts, and a retrievable vector; also exercise a reindex via the scheduler.
+
+### P2 — Extraction pagination repeatedly reads and parses the entire artifact
+
+Each page calls `_load_artifact` before slicing its blocks ([read_service.py:463](../../src/dkms/application/read_service.py#L463)). The reader buffers the entire object, with a 64 MiB safety cap ([read_service.py:110](../../src/dkms/application/read_service.py#L110), [read_service.py:750](../../src/dkms/application/read_service.py#L750)). Reading N pages therefore performs N full object reads and JSON parses; concurrent readers multiply memory and object-store traffic. The one-million-character extraction limit reduces normal payload size, but does not remove this amplification or bound the parsed object to 64 MiB of process memory. Measure realistic large documents and concurrent paging, and consider indexed block storage, a bounded cache, or a streaming/indexed format. Add a test for the artifact-size limit; the ledger records that it is missing ([progress.md:308](../progress.md#L308)).
+
+## Assessment by task
+
+- **MVP-021:** Source size/hash validation, private per-attempt generations, fenced batch staging, and short database transactions are present. Failure and lost-lease paths have dedicated tests. The real end-to-end gap above remains. The service also materializes parsed documents, chunks and artifact bytes in memory despite batched writes; measure peak RSS at configured limits.
+- **MVP-022:** Publication locks and validates the claim, lineage, counts and profile in one transaction; pointer advancement and replay behavior are covered by integration tests. No confirmed correctness or security defect found. The validation SQL performs five generation-wide aggregates while locks are held ([publication.py:91](../../src/dkms/adapters/db/repositories/publication.py#L91)); benchmark near the 5,000-chunk limit and concurrent publications before drawing a performance conclusion. Deferred-trigger integrity denial is only unit tested according to the ledger.
+- **MVP-023:** Processing and evidence reads use authorized versions and the active READY generation; reindex is owner/admin scoped and uses database uniqueness for concurrent jobs. The ledger records storage error mapping tested only at unit level and reindex tests that invoke stage/publish directly rather than the scheduler ([progress.md:308](../progress.md#L308), [progress.md:320](../progress.md#L320)). The pagination cost above is observable from the implementation.
+- **MVP-024:** The shared predicate constrains tenant, document read permission, lifecycle, active READY generation and published/explicit version; collection and reference filters use parameterized EXISTS predicates, avoiding duplicate chunks. Scope validation and hydration share a repeatable-read transaction when consumers use the provided interface. Existing tests cover authorization, mixed invalid IDs, injection values, deduplication and snapshot behavior. No confirmed security defect found. Future retrieval paths must actually use this scope and the same snapshot; lexical/vector retrieval is outside these commits and cannot yet be reviewed here.
+
+## Verification and limits
+
+- This review ran `.venv/bin/pytest -q tests/unit/test_search_scope_sql.py tests/unit/test_publication_mapping.py`: **24 passed**.
+- A broader selected unit run was interrupted after it stopped producing progress; it is not counted as passed. PostgreSQL/S3 integration and real ML tests were not independently rerun: Docker daemon access was denied in this environment. No performance benchmark was run.
+- The implementation ledger reports `make check`, 1,424 unit tests and 595 integration tests passing at MVP-024, plus an earlier 48-test real-component ML smoke ([progress.md:281](../progress.md#L281), [progress.md:330](../progress.md#L330)). These are historical project-reported results, not independently reproduced in this review.
+- No confirmed authorization bypass or publication correctness defect was identified in the reviewed code. This conclusion is limited to the reviewed changes and the test evidence above; it is not a penetration test or a production load assessment.
+
+## Follow-up implementation
+
+The original review above records the state at the reviewed commit. The follow-up adds a bounded per-process cache for validated artifacts, with authorization and generation checks still performed on every request. It also adds an opt-in Docker smoke that exercised the real CPU model and worker through initial publication and reindex, plus commit-time PostgreSQL integrity and extraction storage-error integration tests. Cold cache reads and artifacts too large to cache still require a complete read; cache memory is an estimate and is per process. Performance benchmarking was deferred.

@@ -8,7 +8,7 @@ UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
-        test-e2e models-fetch models-verify test-ml build build-ml test-ml-smoke demo verify seed-profiles
+        test-e2e models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -88,6 +88,9 @@ models-verify: ## Verify pinned model artifacts offline (MVP-020a)
 
 test-ml: ## Real Docling/Tesseract + BGE-M3 gate (MVP-031)
 	@echo "test-ml: not implemented until MVP-031"; exit 1
+
+test-ml-integration: ## Real BGE-M3 worker process through PostgreSQL/S3 publication and reindex
+	scripts/ci-ml-integration.sh
 
 build: ## Frozen Docker images (base api test s3dev) + wheel/sdist (MVP-004)
 	@before=$$(sha256sum uv.lock | cut -d' ' -f1); \

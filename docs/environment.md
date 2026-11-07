@@ -100,6 +100,7 @@ code. Logs are gitignored.
 | `make infra-down` | `docker compose stop`. Keeps the volume and its data. Never `down -v` here. |
 | `make infra-smoke` | Runs `tests/integration` against the dev stack via `127.0.0.1` DSNs. |
 | `make test-integration` | `scripts/ci.sh`: disposable project, `pytest -m integration` in the test container. |
+| `make test-ml-integration` | Real worker process through BGE-M3 indexing, publication, and reindex against disposable Postgres/S3. |
 
 Integration tests (`tests/integration`, marker `integration`) read `DKMS_TEST_DATABASE_URL`,
 `DKMS_TEST_S3_ENDPOINT_URL`, `DKMS_TEST_S3_BUCKET`, `DKMS_TEST_S3_ACCESS_KEY_ID`,
@@ -135,6 +136,9 @@ extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
   No model weights are downloaded by the image.
 - The `worker` service is in Compose profile `ml`, so `make infra-up` does not start it.
   `test-ml` is in profile `ml` in `compose.test.yaml`, so `make test-integration` does not run it.
+- `make test-ml-integration` starts a separate actual `dkms/worker:dev` container and an ML test
+  runner on an internal-only disposable network. It requires verified model artifacts under
+  `models/`, uses CPU inference, and never downloads model files at runtime.
 - The `worker` service runs `python -m dkms.worker` (MVP-021c) as the `dkms_runtime` role, with the
   same S3 emulator as the API. It depends on healthy Postgres and S3, completed `storage-init` and
   `migrate`, and it never migrates. Before claiming any job it loads the pinned BGE-M3 model from

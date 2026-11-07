@@ -20,8 +20,10 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from dkms.adapters.db.session import build_sessionmaker
+from dkms.adapters.storage.s3 import S3ObjectStore
 from dkms.api.services import ServiceContainer
 from dkms.application.read_service import ReadService
+from dkms.config import Settings
 from dkms.main import create_app
 from dkms.ports.object_store import ObjectStore
 from integration.helpers_indexing import Doc, Env, Staged, db_engine  # noqa: F401
@@ -531,3 +533,41 @@ def test_cursor_from_a_replaced_generation_and_bad_cursors_are_422(env: Env, app
     )
     too_big = _get(app, _extraction_path(doc, v1, "?limit=201"), tenant=doc.tenant)
     _assert_problem(too_big, 422, "VALIDATION_ERROR")
+
+
+def test_missing_extraction_artifact_is_a_sanitized_internal_error(
+    env: Env, s3_store: ObjectStore
+) -> None:
+    doc = _alice_doc(env)
+    version_id, staged = _publish(env, doc)
+    key = env.rows(
+        "SELECT structured_json_object_key FROM extractions WHERE index_generation_id = :g",
+        {"g": staged.receipt.generation_id},
+    )[0][0]
+    s3_store.delete(str(key))
+    app = _app(env, env.engine, s3_store)
+
+    response = _get(app, _extraction_path(doc, version_id), tenant=doc.tenant)
+
+    body = _assert_problem(response, 500, "INTERNAL_ERROR")
+    assert str(key) not in response.text
+    assert "derived/" not in response.text
+    assert "NoSuchKey" not in response.text
+    assert body["detail"] == "The index evidence could not be read."
+
+
+def test_unavailable_extraction_storage_maps_to_sanitized_503(
+    env: Env, s3_test_settings: Settings
+) -> None:
+    doc = _alice_doc(env)
+    version_id, _ = _publish(env, doc)
+    closed_settings = s3_test_settings.model_copy(update={"s3_endpoint_url": "http://127.0.0.1:1"})
+    unavailable_store = S3ObjectStore(closed_settings, connect_timeout=0.25, read_timeout=0.25)
+    app = _app(env, env.engine, unavailable_store)
+
+    response = _get(app, _extraction_path(doc, version_id), tenant=doc.tenant)
+
+    body = _assert_problem(response, 503, "STORAGE_UNAVAILABLE")
+    assert "127.0.0.1" not in response.text
+    assert "derived/" not in response.text
+    assert body["detail"] == "Index storage is temporarily unavailable. Retry later."
