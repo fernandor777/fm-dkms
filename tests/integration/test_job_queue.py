@@ -5,7 +5,7 @@ across tenants: a shared database would let other tests' due jobs leak into a cl
 
 Interleavings use threads and a Barrier, never sleeps. Lease expiry, retry eligibility and the
 retry window are moved by explicit UPDATEs of the database clock columns that dkms_runtime may
-write (lease_until, next_attempt_at).
+write (lease_until, next_attempt_at). The reaper (MVP-016b) tests are at the end of this module.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 
 from dkms.adapters.db.session import build_sessionmaker
-from dkms.application.job_queue import JobQueue, LeaseLost
+from dkms.application.job_queue import LEASE_EXPIRED_CODE, JobQueue, LeaseLost
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.domain import ValidationError
 
@@ -210,6 +210,83 @@ class Harness:
                 {"id": version_id},
             ).one()
             return dict(row._mapping)
+
+    def add_building_generation(self, seed: Seed, job_id: UUID, claim_generation: int) -> UUID:
+        """A BUILDING generation for ``job_id`` (inactive profile; dkms_runtime may insert both)."""
+        profile_id, gen_id = uuid4(), uuid4()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO embedding_profiles (id, tenant_id, model_id, model_revision, "
+                    "dimensions, normalized, distance_metric, preprocessing_hash, active) "
+                    "VALUES (:profile, :t, 'BAAI/bge-m3', 'rev-building', 1024, true, 'cosine', "
+                    ":fp, false)"
+                ),
+                {"profile": profile_id, "t": seed.tenant, "fp": FINGERPRINT},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO index_generations (id, tenant_id, document_id, "
+                    "document_version_id, job_id, claim_generation, pipeline_fingerprint, "
+                    "embedding_profile_id, status) VALUES (:gen, :t, :d, :v, :job, :cg, :fp, "
+                    ":profile, 'BUILDING')"
+                ),
+                {
+                    "gen": gen_id,
+                    "t": seed.tenant,
+                    "d": seed.document_id,
+                    "v": seed.version_id,
+                    "job": job_id,
+                    "cg": claim_generation,
+                    "fp": FINGERPRINT,
+                    "profile": profile_id,
+                },
+            )
+        return gen_id
+
+    def add_building_extraction(self, seed: Seed, gen_id: UUID) -> UUID:
+        ext_id = uuid4()
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO extractions (id, tenant_id, index_generation_id, document_id, "
+                    "document_version_id, parser_id, parser_version, options_hash, "
+                    "structured_json_object_key, language_detected, status) VALUES (:id, :t, "
+                    ":gen, :d, :v, 'text', '1', :oh, :key, 'en', 'BUILDING')"
+                ),
+                {
+                    "id": ext_id,
+                    "t": seed.tenant,
+                    "gen": gen_id,
+                    "d": seed.document_id,
+                    "v": seed.version_id,
+                    "oh": FINGERPRINT,
+                    "key": f"structured/{uuid4()}.json",
+                },
+            )
+        return ext_id
+
+    def generation_status(self, gen_id: UUID) -> str:
+        with self.engine.connect() as conn:
+            value: str = conn.execute(
+                text("SELECT status FROM index_generations WHERE id = :id"), {"id": gen_id}
+            ).scalar_one()
+            return value
+
+    def extraction_status(self, ext_id: UUID) -> str:
+        with self.engine.connect() as conn:
+            value: str = conn.execute(
+                text("SELECT status FROM extractions WHERE id = :id"), {"id": ext_id}
+            ).scalar_one()
+            return value
+
+    def active_generation(self, version_id: UUID) -> UUID | None:
+        with self.engine.connect() as conn:
+            value: UUID | None = conn.execute(
+                text("SELECT active_index_generation_id FROM document_versions WHERE id = :id"),
+                {"id": version_id},
+            ).scalar_one()
+            return value
 
     def expire_lease(self, job_id: UUID) -> None:
         with self.engine.begin() as conn:
@@ -552,3 +629,236 @@ def test_invalid_error_code_is_rejected_before_any_write(h: Harness) -> None:
     with pytest.raises(ValidationError):
         queue.fail(lease, code="Traceback (most recent call last)", retryable=True)
     assert h.job(seeded.job_id) == before
+
+
+# ---------------------------------------------------------------------------
+# Reaper: expired leases at the attempt cap (MVP-016b, plan 8.2)
+# ---------------------------------------------------------------------------
+
+
+def test_expired_lease_at_max_attempts_is_reaped_to_dead_with_failed_version_and_generations(
+    h: Harness,
+) -> None:
+    seeded = h.seed(max_attempts=1)
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None
+    gen_id = h.add_building_generation(seeded, seeded.job_id, lease.claim_generation)
+    ext_id = h.add_building_extraction(seeded, gen_id)
+    h.expire_lease(seeded.job_id)
+
+    assert queue.reap(limit=10) == 1
+
+    row = h.job(seeded.job_id)
+    assert row["status"] == "DEAD"
+    assert row["lease_owner"] is None and row["lease_until"] is None
+    assert row["last_error_code"] == LEASE_EXPIRED_CODE == "LEASE_EXPIRED"
+    assert row["last_error_detail"] is None
+    assert row["attempts"] == row["max_attempts"] == 1
+    version = h.version(seeded.version_id)
+    assert version["index_status"] == "FAILED"
+    assert version["error_code"] == "LEASE_EXPIRED"
+    assert version["active_index_generation_id"] is None
+    assert h.generation_status(gen_id) == "FAILED"
+    assert h.extraction_status(ext_id) == "FAILED"
+
+
+def test_unexpired_lease_at_max_attempts_is_not_reaped(h: Harness) -> None:
+    seeded = h.seed(max_attempts=1)
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None
+    gen_id = h.add_building_generation(seeded, seeded.job_id, lease.claim_generation)
+    before = h.job(seeded.job_id)
+
+    assert queue.reap(limit=10) == 0
+
+    assert h.job(seeded.job_id) == before
+    assert h.version(seeded.version_id)["index_status"] == "PROCESSING"
+    assert h.generation_status(gen_id) == "BUILDING"
+
+
+def test_expired_lease_below_max_attempts_is_left_for_claim(h: Harness) -> None:
+    seeded = h.seed(max_attempts=3)
+    queue = h.queue()
+    first = queue.claim("worker-1", lease_seconds=120)
+    assert first is not None
+    h.expire_lease(seeded.job_id)
+    before = h.job(seeded.job_id)
+
+    assert queue.reap(limit=10) == 0
+
+    assert h.job(seeded.job_id) == before
+    second = queue.claim("worker-2", lease_seconds=120)
+    assert second is not None and second.job_id == seeded.job_id
+    assert second.claim_generation > first.claim_generation
+    assert second.attempt == 2
+
+
+def test_reaper_keeps_ready_version_and_active_generation_while_job_goes_dead(h: Harness) -> None:
+    seeded = h.seed()
+    h.seed_ready_generation(seeded)
+    reindex_job = h.add_job(
+        seeded.tenant,
+        seeded.document_id,
+        seeded.version_id,
+        kind="REINDEX_VERSION",
+        max_attempts=1,
+    )
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None and lease.job_id == reindex_job
+    building = h.add_building_generation(seeded, reindex_job, lease.claim_generation)
+    active_before = h.active_generation(seeded.version_id)
+    ready_version_before = h.version(seeded.version_id)
+    h.expire_lease(reindex_job)
+
+    assert queue.reap(limit=10) == 1
+
+    assert h.job(reindex_job)["status"] == "DEAD"
+    assert h.job(reindex_job)["last_error_code"] == "LEASE_EXPIRED"
+    assert h.version(seeded.version_id) == ready_version_before
+    assert h.version(seeded.version_id)["index_status"] == "READY"
+    assert h.version(seeded.version_id)["error_code"] is None
+    assert h.active_generation(seeded.version_id) == active_before
+    assert h.generation_status(active_before) == "READY"
+    assert h.generation_status(building) == "FAILED"
+
+
+def test_concurrent_reapers_terminalize_each_job_exactly_once(h: Harness) -> None:
+    seeds = [h.seed(max_attempts=1) for _ in range(6)]
+    queue = h.queue()
+    for _ in seeds:
+        assert queue.claim("worker-1", lease_seconds=120) is not None
+    with h.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE processing_jobs SET lease_until = clock_timestamp() - interval '1 second'"
+                " WHERE status = 'LEASED'"
+            )
+        )
+    barrier = threading.Barrier(4)
+    counts: list[int] = []
+    lock = threading.Lock()
+
+    def reaper() -> None:
+        barrier.wait(timeout=30)
+        while True:
+            reaped = queue.reap(limit=2)
+            with lock:
+                counts.append(reaped)
+            if reaped == 0:
+                return
+
+    _run_threads([reaper for _ in range(4)])
+
+    assert sum(counts) == len(seeds)
+    for seeded in seeds:
+        assert h.job(seeded.job_id)["status"] == "DEAD"
+        assert h.version(seeded.version_id)["index_status"] == "FAILED"
+    assert queue.reap(limit=10) == 0
+
+
+def test_reaper_does_nothing_for_a_live_lease_while_a_heartbeat_holds_the_row(h: Harness) -> None:
+    seeded = h.seed(max_attempts=1)
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None
+    before = h.job(seeded.job_id)
+    results: list[int] = []
+
+    # A fenced heartbeat holds the job row while the reaper runs (SKIP LOCKED skips it).
+    with h.engine.connect() as conn:
+        txn = conn.begin()
+        conn.execute(
+            text(
+                "UPDATE processing_jobs SET lease_until = clock_timestamp() + "
+                "interval '300 seconds' WHERE id = :id AND lease_owner = 'worker-1' "
+                "AND status = 'LEASED'"
+            ),
+            {"id": seeded.job_id},
+        )
+        _run_threads([lambda: results.append(queue.reap(limit=10))])
+        txn.commit()
+
+    assert results == [0]
+    assert queue.reap(limit=10) == 0
+    assert queue.heartbeat(lease, lease_seconds=120) is True
+    after = h.job(seeded.job_id)
+    assert after["status"] == "LEASED"
+    assert after["lease_owner"] == "worker-1"
+    assert after["lease_until"] > before["lease_until"]
+
+
+def test_expired_lease_heartbeat_fails_and_reaper_terminalizes_exactly_once(h: Harness) -> None:
+    seeded = h.seed(max_attempts=1)
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None
+    h.expire_lease(seeded.job_id)
+
+    # The worker's heartbeat (expired lease: fence fails) must not resurrect the job, and the
+    # reaper afterwards terminalizes it exactly once.
+    assert queue.heartbeat(lease, lease_seconds=120) is False
+    assert queue.reap(limit=10) == 1
+    assert queue.heartbeat(lease, lease_seconds=120) is False
+    assert h.job(seeded.job_id)["status"] == "DEAD"
+
+
+def test_reaped_job_is_never_claimable(h: Harness) -> None:
+    seeded = h.seed(max_attempts=1)
+    queue = h.queue()
+    assert queue.claim("worker-1", lease_seconds=120) is not None
+    h.expire_lease(seeded.job_id)
+    assert queue.reap(limit=10) == 1
+
+    h.move_next_attempt(seeded.job_id, -1)
+    assert queue.claim("worker-2", lease_seconds=120) is None
+    assert h.job(seeded.job_id)["status"] == "DEAD"
+
+
+def test_reaper_keeps_tenant_lineage_and_leaves_other_tenants_alone(h: Harness) -> None:
+    alpha = h.seed(tenant="tenant-alpha", max_attempts=1)
+    beta = h.seed(tenant="tenant-beta", max_attempts=1)
+    queue = h.queue()
+    by_job = {}
+    for index in range(2):
+        lease = queue.claim(f"worker-{index}", lease_seconds=120)
+        assert lease is not None
+        by_job[lease.job_id] = lease
+    alpha_gen = h.add_building_generation(
+        alpha, alpha.job_id, by_job[alpha.job_id].claim_generation
+    )
+    beta_gen = h.add_building_generation(beta, beta.job_id, by_job[beta.job_id].claim_generation)
+    h.expire_lease(alpha.job_id)
+
+    assert queue.reap(limit=10) == 1
+
+    alpha_row = h.job(alpha.job_id)
+    assert alpha_row["status"] == "DEAD"
+    assert h.generation_status(alpha_gen) == "FAILED"
+    assert h.version(alpha.version_id)["error_code"] == "LEASE_EXPIRED"
+    beta_row = h.job(beta.job_id)
+    assert beta_row["status"] == "LEASED"
+    assert beta_row["lease_owner"] == "worker-1"
+    assert h.generation_status(beta_gen) == "BUILDING"
+    assert h.version(beta.version_id)["index_status"] == "PROCESSING"
+    assert h.version(beta.version_id)["error_code"] is None
+    with h.engine.connect() as conn:
+        lineage = conn.execute(
+            text(
+                "SELECT tenant_id, document_id, document_version_id FROM processing_jobs "
+                "WHERE id = :id"
+            ),
+            {"id": alpha.job_id},
+        ).one()
+    assert (lineage.tenant_id, lineage.document_id, lineage.document_version_id) == (
+        alpha.tenant,
+        alpha.document_id,
+        alpha.version_id,
+    )
+
+
+def test_reap_rejects_a_non_positive_limit_before_any_write(h: Harness) -> None:
+    with pytest.raises(ValueError):
+        h.queue().reap(limit=0)

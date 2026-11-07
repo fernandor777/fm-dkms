@@ -127,6 +127,60 @@ WHERE tenant_id = :tenant_id
 """
 
 
+# Reaper (MVP-016b, plan 8.2): an expired LEASED job at its attempt cap is not claimable, so it is
+# terminalized here. The candidate is locked first (job row), with the same predicates re-checked
+# by the UPDATE under that lock.
+_LOCK_REAPABLE_JOB_SQL: Final = """
+SELECT id, tenant_id, document_version_id
+FROM processing_jobs
+WHERE status = 'LEASED'
+  AND lease_until < clock_timestamp()
+  AND attempts >= max_attempts
+ORDER BY lease_until, id
+FOR UPDATE SKIP LOCKED
+LIMIT 1
+"""
+
+_REAP_JOB_SQL: Final = """
+UPDATE processing_jobs
+SET status = 'DEAD',
+    lease_owner = NULL,
+    lease_until = NULL,
+    last_error_code = :code,
+    last_error_detail = NULL,
+    updated_at = clock_timestamp()
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND status = 'LEASED'
+  AND lease_until < clock_timestamp()
+  AND attempts >= max_attempts
+"""
+
+# Only BUILDING generations of the reaped job are touched. READY and FAILED are terminal (trigger),
+# and a READY generation is never part of the job's unfinished work.
+_FAIL_BUILDING_GENERATIONS_SQL: Final = """
+UPDATE index_generations
+SET status = 'FAILED'
+WHERE tenant_id = :tenant_id
+  AND job_id = :job_id
+  AND status = 'BUILDING'
+"""
+
+_FAIL_BUILDING_EXTRACTIONS_SQL: Final = """
+UPDATE extractions
+SET status = 'FAILED'
+WHERE tenant_id = :tenant_id
+  AND status = 'BUILDING'
+  AND index_generation_id IN (
+    SELECT g.id
+    FROM index_generations g
+    WHERE g.tenant_id = :tenant_id
+      AND g.job_id = :job_id
+      AND g.status = 'FAILED'
+  )
+"""
+
+
 def _rowcount(result: object) -> int:
     return int(cast(CursorResult[Any], result).rowcount)
 
@@ -201,6 +255,32 @@ class JobRepository:
                 "index_status": index_status,
                 "code": code,
             },
+        )
+
+    # -- reaper (MVP-016b) -------------------------------------------------------
+
+    def lock_reapable_job(self) -> RowMapping | None:
+        """Lock one expired LEASED job at its attempt cap (first lock); skips locked rows."""
+        result = self._session.execute(text(_LOCK_REAPABLE_JOB_SQL))
+        return result.mappings().first()
+
+    def reap_job(self, *, job_id: uuid.UUID, tenant_id: str, code: str) -> int:
+        """Terminal DEAD for a locked, still-expired job at its cap. Returns rows changed."""
+        result = self._session.execute(
+            text(_REAP_JOB_SQL), {"job_id": job_id, "tenant_id": tenant_id, "code": code}
+        )
+        return _rowcount(result)
+
+    def fail_building_generations(self, *, tenant_id: str, job_id: uuid.UUID) -> None:
+        """Mark the job's BUILDING generations FAILED; READY/FAILED rows are never touched."""
+        self._session.execute(
+            text(_FAIL_BUILDING_GENERATIONS_SQL), {"tenant_id": tenant_id, "job_id": job_id}
+        )
+
+    def fail_building_extractions(self, *, tenant_id: str, job_id: uuid.UUID) -> None:
+        """Mark BUILDING extractions of the job's now-FAILED generations FAILED (plan 5.1)."""
+        self._session.execute(
+            text(_FAIL_BUILDING_EXTRACTIONS_SQL), {"tenant_id": tenant_id, "job_id": job_id}
         )
 
     # -- upload path ------------------------------------------------------------

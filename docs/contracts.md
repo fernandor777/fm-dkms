@@ -539,8 +539,9 @@ Decision record: `docs/adr/007-collections.md`. Endpoint documentation: `docs/ap
 ## Worker job queue (MVP-016a)
 
 Service: `dkms.application.job_queue.JobQueue(unit_of_work, *, uniform=random.uniform)` with
-`claim(worker_id, *, lease_seconds) -> JobLease | None`, `heartbeat(lease, *, lease_seconds) -> bool`
-and `fail(lease, *, code, retryable) -> None`. `LeaseLost` is raised by `fail` for a stale fence.
+`claim(worker_id, *, lease_seconds) -> JobLease | None`, `heartbeat(lease, *, lease_seconds) -> bool`,
+`fail(lease, *, code, retryable) -> None` and `reap(*, limit=10) -> int` (MVP-016b). `LeaseLost` is
+raised by `fail` for a stale fence.
 SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is plan 8.2 verbatim).
 
 - **Transaction ownership (exception to plan 6):** each `JobQueue` method owns exactly one short
@@ -566,6 +567,7 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   | Claim | `LEASED` | `PROCESSING`, only while no READY generation is active |
   | Retryable failure with attempts left | `RETRY_WAIT` | `RETRY_WAIT`, only while no READY generation is active |
   | Terminal failure, or retryable at the cap | `DEAD` | `FAILED`, only while no READY generation is active |
+  | Lease expired at the attempt cap (reaper) | `DEAD` | `FAILED`, only while no READY generation is active |
 
   `error_code` is set with the version state on retry and terminal failure, and only while no READY
   generation is active. Once a version has an active READY generation, a claim or failure of a
@@ -575,6 +577,17 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   stuck in `PROCESSING` after a failed reindex.
 - **Step is opaque:** `processing_jobs.step` is not written by this issue. MVP-021 defines the
   pipeline step vocabulary.
-- **Not in this issue:** the worker loop (016c), the expired-lease and max-attempt reaper, and
-  publication (022). A LEASED job whose lease expired at `attempts = max_attempts` is not claimable
-  until that reaper exists.
+- **Reaper (MVP-016b):** `reap(*, limit=10)` terminalizes expired LEASED jobs with
+  `attempts >= max_attempts`, which claim never returns. `limit` must be positive and bounds the
+  number of jobs. Each job is one short transaction: `SELECT ... FOR UPDATE SKIP LOCKED` on the
+  job (`status = 'LEASED'`, `lease_until < clock_timestamp()`, `attempts >= max_attempts`, ordered by
+  `lease_until, id`), then the version row, then an UPDATE that repeats those predicates under the
+  lock. The result is `DEAD` with `lease_owner` and `lease_until` NULL, `last_error_code =
+  'LEASE_EXPIRED'` (constant `LEASE_EXPIRED_CODE`), `last_error_detail` NULL. The version becomes
+  `FAILED` with `error_code = 'LEASE_EXPIRED'` only while no READY generation is active. The job's
+  `BUILDING` generations become `FAILED`, and their `BUILDING` extractions become `FAILED`. READY and
+  FAILED generations, the active pointer and the document row are never touched. A live lease is
+  never reaped. A fenced heartbeat that holds the job row makes the reaper skip it. Jobs below the cap
+  are left to claim. `reap` returns the number of jobs terminalized.
+- **Not in this issue:** the worker loop (016c) and publication (022). The reaper is the only path
+  that terminalizes an expired lease at the attempt cap.
