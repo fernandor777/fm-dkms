@@ -1088,3 +1088,49 @@ Implemented in `adapters/indexing/chunker.py` (`TokenAwareChunker`, pure, depend
   real token counts with specials, no chunk above 512, emoji, combining-mark, CJK and accent offsets,
   a 10k-token Spanish text with 64-token overlap, MVP-017 golden chunks, a Docling native PDF with
   pages, and the tokenizer SHA against the manifest.
+
+## Generation staging (MVP-021a)
+
+Implemented in `adapters/db/repositories/indexing.py` (`IndexingRepository(session)`, never commits)
+and `JobQueue.set_step` (`application/job_queue.py`). No migration or schema change.
+
+- **Fence on every write.** `create_generation_and_extraction`, `insert_chunks_batch`,
+  `insert_embeddings_batch` and `JobQueue.set_step` first lock the job row through `lock_fenced_job`
+  (owner, `claim_generation`, `status = 'LEASED'`, `lease_until > clock_timestamp()`). A mismatch raises
+  `LeaseLost` and writes nothing. Chunk and embedding writes also require the target generation to
+  belong to this claim (`job_id`, `claim_generation`) and to still be `BUILDING`; otherwise `LeaseLost`
+  (chunks) or `ValueError` (embeddings: the chunk is not staged by this attempt). Pure argument checks
+  (batch size, language, vectors, fingerprint) run before any SQL.
+- **Exception: `mark_generation_failed(lease, generation_id)` takes no fence.** A worker that lost its
+  lease must still record its own failure. Safety is in the WHERE clause: job, tenant, `claim_generation`
+  and `status = 'BUILDING'`. It sets the generation FAILED and then its BUILDING extraction FAILED, and
+  returns `False` without touching anything for a READY or FAILED generation, another claim's
+  generation, or a generation of another job. The active pointer and document rows are never touched.
+- **One generation per claim.** A second create for the same `(job_id, claim_generation)` raises
+  `GenerationAlreadyStaged`; it never reuses the earlier generation. Each claim gets fresh generation
+  and extraction UUID4s.
+- **Batches.** At most 200 rows per call (`MAX_BATCH_ROWS`), each call in its own short transaction.
+  Plan 8.3 suggests about 100; the cap is the hard limit.
+- **Chunk rows.** Inserted with `search_vector = to_tsvector(<config>, content)` and
+  `identifier_vector = to_tsvector('simple', content)` computed in SQL. Tenant comes from the lease;
+  document and version come from the caller and are checked by the composite FKs.
+- **Language mapping (fixed allowlist, never client text in SQL).** `en` -> `english`, `es` -> `spanish`,
+  `und` -> `simple` (`language_config_for`). Any other value raises `ValueError`.
+- **Embeddings.** Each vector must have exactly 1024 finite floats, be nonzero and have norm within
+  1e-3 of 1 (`validate_embedding_vector`), else `ValueError`; nothing is repaired. A row's
+  `content_hash` must equal the staged chunk's hash. Duplicate chunk IDs in one batch are rejected.
+  The DB trigger still requires the generation's embedding profile.
+- **Failed-generation rule.** A failed attempt leaves its generation FAILED (and its extraction FAILED).
+  It never deletes data, and it never changes a READY generation or the version's active pointer.
+  Staged rows of a FAILED generation may be cleaned up later (MVP-029).
+- **Object key for the structured extraction (MVP-021a).**
+  `derived/<sha256(tenant_id)>/<document_id>/<version_id>/<generation_id>/extraction.json`
+  (`adapters/storage/keys.py`, `derived_artifact_key`). The generation ID is unique per claim, so an
+  attempt never overwrites another attempt's artifact. Raw tenant IDs, user filenames and collection IDs
+  never appear in the key.
+- **Job step vocabulary.** `domain/jobs.py` `JobStep`: `DOWNLOAD`, `PARSE`, `CHUNK`, `EMBED`, `STAGE`,
+  `PUBLISH`. The DB CHECK on `processing_jobs.step` only bounds the length (1..64), so the domain
+  enforces the set. `JobQueue.set_step` rejects any other value before SQL, and a stale fence raises
+  `LeaseLost` with no change.
+- **Not in this issue.** Pipeline orchestration, the handler wiring, publication (MVP-022) and the
+  structured JSON object write (the caller stores it before the extraction row is created).

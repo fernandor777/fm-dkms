@@ -247,3 +247,15 @@ Open items (carried forward)
 - MVP-015 (for user review): CollectionHooks test seam lives in production code.
 - MVP-015 (for user review): collections.py route imports private _document_view from reads.py.
 - Makefile:48 `infra-smoke` uses the dkms role for DKMS_TEST_DATABASE_URL. Left as is.
+
+Issue: MVP-021a Generation staging repositories and fenced job step
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent following dkms-implementer.md)
+Commit: feat(MVP-021a) (see git log)
+Dependencies: MVP-016, MVP-019, MVP-020
+Files: src/dkms/adapters/db/repositories/indexing.py, jobs.py, application/job_queue.py (set_step), domain/jobs.py (JobStep), adapters/storage/keys.py (derived_artifact_key), docs/contracts.md, tests (unit + 27 integration)
+Contracts changed: docs/contracts.md "Generation staging (MVP-021a)"; JobStep vocabulary DOWNLOAD/PARSE/CHUNK/EMBED/STAGE/PUBLISH; no migration.
+Validation: driver re-ran make check (0), make test-unit (1307 passed), make test-integration (exit 0).
+Acceptance: every staging write fenced (LeaseLost on stale), one generation per claim, tsvectors in SQL from fixed language allowlist, vectors validated, composite-FK lineage enforced, mark_generation_failed fence-free but claim/BUILDING scoped.
+Not run / blockers: no barrier-based concurrent staging test (sequential interleavings only); pure argument validation runs before the fence lock (accepted).
+Next: MVP-021b

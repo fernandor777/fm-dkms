@@ -2,6 +2,10 @@
 
 Layout: ``originals/<sha256(tenant_id)>/<document_id>/<version_id>``.
 
+Derived extraction artifacts (MVP-021a) use ``derived/<sha256(tenant)>/<document_id>/<version_id>/
+<generation_id>/extraction.json``. The generation ID is unique per claim, so an attempt never
+overwrites another attempt's artifact.
+
 Only the SHA-256 of the opaque tenant identifier and the generated document/version UUIDs
 appear in a key. Raw tenant IDs, subject IDs, user filenames, collection IDs and any other
 user-derived text never reach an object key. There are no "directories" that represent
@@ -14,6 +18,8 @@ import hashlib
 from uuid import UUID
 
 ORIGINALS_PREFIX = "originals/"
+DERIVED_PREFIX = "derived/"
+DERIVED_EXTRACTION_FILENAME = "extraction.json"
 
 
 def _tenant_segment(tenant_id: str) -> str:
@@ -48,4 +54,20 @@ def original_object_key(tenant_id: str, document_id: UUID | str, version_id: UUI
         f"{ORIGINALS_PREFIX}{_tenant_segment(tenant_id)}/"
         f"{_uuid_segment(document_id, 'document_id')}/"
         f"{_uuid_segment(version_id, 'version_id')}"
+    )
+
+
+def derived_artifact_key(
+    tenant_id: str,
+    document_id: UUID | str,
+    version_id: UUID | str,
+    generation_id: UUID | str,
+) -> str:
+    """Return the private key of one generation's structured extraction JSON (MVP-021a)."""
+    return (
+        f"{DERIVED_PREFIX}{_tenant_segment(tenant_id)}/"
+        f"{_uuid_segment(document_id, 'document_id')}/"
+        f"{_uuid_segment(version_id, 'version_id')}/"
+        f"{_uuid_segment(generation_id, 'generation_id')}/"
+        f"{DERIVED_EXTRACTION_FILENAME}"
     )

@@ -26,7 +26,7 @@ from dkms.adapters.db.repositories import JobRepository
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.domain import ValidationError, validate_opaque_id
 from dkms.domain.indexing import VersionIndexStatus
-from dkms.domain.jobs import JobLease, JobStatus
+from dkms.domain.jobs import JobLease, JobStatus, JobStep
 
 __all__ = [
     "LEASE_EXPIRED_CODE",
@@ -147,6 +147,17 @@ class JobQueue:
         with self._uow.transaction() as session:
             changed = JobRepository(session).extend_lease(lease, lease_seconds=lease_seconds)
             return changed == 1
+
+    def set_step(self, lease: JobLease, step: JobStep) -> None:
+        """Record the current pipeline step under the fence (MVP-021a).
+
+        Raises ``LeaseLost`` and changes nothing when the fence no longer matches.
+        """
+        label = JobStep(step).value
+        with self._uow.transaction() as session:
+            changed = JobRepository(session).set_step(lease, step=label)
+            if changed != 1:
+                raise LeaseLost(lease.job_id)
 
     def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None:
         """Record a typed failure. Raises ``LeaseLost`` and changes nothing for a stale worker."""

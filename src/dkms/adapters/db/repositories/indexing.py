@@ -1,0 +1,450 @@
+"""Private generation staging for the worker pipeline (plan 5.1, 5.3, 8.3; MVP-021a).
+
+Every write in this repository first takes the job row lock and re-checks the lease fence
+(``lock_fenced_job``): owner, ``claim_generation``, ``status = 'LEASED'`` and ``lease_until >
+clock_timestamp()``. A mismatch raises ``LeaseLost`` and writes nothing. The one exception is
+``mark_generation_failed``, which is fence-free by design (see its docstring).
+
+Staged rows are never visible to search: they belong to a BUILDING generation that is not the
+active generation of any version. Repositories never begin, commit or roll back; the caller owns
+the transaction and should keep each batch in its own short transaction (no object IO, parsing or
+model call inside one).
+
+Input validation (batch size, language, vectors) runs before any SQL, so an invalid argument never
+touches the database.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import uuid
+from collections.abc import Sequence
+from typing import Final
+
+from sqlalchemy import insert, text
+from sqlalchemy.orm import Session
+
+from dkms.adapters.db.models.indexing import EMBEDDING_DIMENSIONS, ChunkEmbeddingRow
+from dkms.adapters.db.repositories.jobs import JobRepository
+from dkms.application.job_queue import LeaseLost
+from dkms.domain.indexing import IndexedChunk
+from dkms.domain.jobs import JobLease
+
+__all__ = [
+    "MAX_BATCH_ROWS",
+    "NORM_TOLERANCE",
+    "GenerationAlreadyStaged",
+    "IndexingRepository",
+    "language_config_for",
+    "validate_embedding_vector",
+]
+
+# Staging batch cap (plan 8.3 suggests batches of about 100; the hard cap is 200 rows).
+MAX_BATCH_ROWS: Final = 200
+# Same tolerance as the embedding provider output contract (adapters/embeddings/bge_m3.py).
+NORM_TOLERANCE: Final = 1e-3
+
+# Fixed allowlist: the regconfig name is a constant from this table, never client text.
+_LANGUAGE_CONFIG: Final = {"en": "english", "es": "spanish", "und": "simple"}
+_EXTRACTION_LANGUAGES: Final = frozenset(_LANGUAGE_CONFIG)
+
+
+class GenerationAlreadyStaged(RuntimeError):
+    """A generation already exists for this job claim. Each claim stages exactly one generation."""
+
+    def __init__(self, job_id: uuid.UUID, claim_generation: int) -> None:
+        super().__init__(f"job {job_id} claim {claim_generation} already has a staged generation")
+        self.job_id = job_id
+        self.claim_generation = claim_generation
+
+
+def language_config_for(language: str) -> str:
+    """Map an extraction language to its PostgreSQL text search configuration (plan 5.1).
+
+    ``en`` -> ``english``, ``es`` -> ``spanish``, ``und`` -> ``simple``. Anything else raises
+    ``ValueError``; the result is always one of the three allowlisted constants.
+    """
+    if not isinstance(language, str) or language not in _LANGUAGE_CONFIG:
+        raise ValueError("language must be one of en, es, und")
+    return _LANGUAGE_CONFIG[language]
+
+
+def validate_embedding_vector(vector: Sequence[float], *, index: int = 0) -> list[float]:
+    """Check one vector against the plan 8.3 contract and return it as floats.
+
+    Exactly 1024 finite values, nonzero, with Euclidean norm within ``NORM_TOLERANCE`` of 1.
+    Nothing is repaired; any violation raises ``ValueError``.
+    """
+    values: list[float] = []
+    for value in vector:
+        if isinstance(value, bool):
+            raise ValueError(f"embedding {index} contains a non-numeric value")
+        try:
+            values.append(float(value))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"embedding {index} contains a non-numeric value") from exc
+    if len(values) != EMBEDDING_DIMENSIONS:
+        raise ValueError(
+            f"embedding {index} has {len(values)} dimensions, expected {EMBEDDING_DIMENSIONS}"
+        )
+    if not all(math.isfinite(x) for x in values):
+        raise ValueError(f"embedding {index} contains non-finite values")
+    norm = math.sqrt(sum(x * x for x in values))
+    if norm == 0.0 or abs(norm - 1.0) > NORM_TOLERANCE:
+        raise ValueError(f"embedding {index} is not unit-normalized")
+    return values
+
+
+def _check_batch_size(count: int) -> None:
+    if count > MAX_BATCH_ROWS:
+        raise ValueError(f"batch has {count} rows; the maximum is {MAX_BATCH_ROWS}")
+
+
+_INSERT_GENERATION_SQL: Final = """
+INSERT INTO index_generations (
+    id, tenant_id, document_id, document_version_id, job_id, claim_generation,
+    pipeline_fingerprint, embedding_profile_id, status
+) VALUES (
+    :id, :tenant_id, :document_id, :version_id, :job_id, :claim_generation,
+    :pipeline_fingerprint, :embedding_profile_id, 'BUILDING'
+)
+"""
+
+_INSERT_EXTRACTION_SQL: Final = """
+INSERT INTO extractions (
+    id, tenant_id, index_generation_id, document_id, document_version_id,
+    parser_id, parser_version, options_hash, structured_json_object_key,
+    page_count, language_detected, status
+) VALUES (
+    :id, :tenant_id, :generation_id, :document_id, :version_id,
+    :parser_id, :parser_version, :options_hash, :structured_json_object_key,
+    :page_count, :language_detected, 'BUILDING'
+)
+"""
+
+_EXISTING_CLAIM_GENERATION_SQL: Final = """
+SELECT id
+FROM index_generations
+WHERE tenant_id = :tenant_id
+  AND job_id = :job_id
+  AND claim_generation = :claim_generation
+"""
+
+# The generation must belong to this exact claim and still be BUILDING. Anything else means the
+# attempt no longer owns the output, which is reported as a lost lease.
+_OWNED_BUILDING_GENERATION_SQL: Final = """
+SELECT 1
+FROM index_generations
+WHERE tenant_id = :tenant_id
+  AND id = :generation_id
+  AND job_id = :job_id
+  AND claim_generation = :claim_generation
+  AND status = 'BUILDING'
+"""
+
+_INSERT_CHUNK_SQL: Final = """
+INSERT INTO chunks (
+    id, tenant_id, document_id, document_version_id, index_generation_id, extraction_id,
+    ordinal, content, content_hash, page_start, page_end, section_path,
+    char_start, char_end, token_count, source_locator, language_config,
+    search_vector, identifier_vector
+) VALUES (
+    :id, :tenant_id, :document_id, :version_id, :generation_id, :extraction_id,
+    :ordinal, :content, :content_hash, :page_start, :page_end,
+    CAST(:section_path AS jsonb),
+    :char_start, :char_end, :token_count, CAST(:source_locator AS jsonb), :language_config,
+    to_tsvector(CAST(:search_config AS regconfig), :content),
+    to_tsvector('simple', :content)
+)
+"""
+
+# Chunks of this attempt's BUILDING generation only. The join keeps a worker from attaching a
+# vector to a chunk staged by another job or another claim of the same tenant.
+_OWNED_CHUNK_HASHES_SQL: Final = """
+SELECT c.id, c.content_hash
+FROM chunks c
+JOIN index_generations g
+  ON g.tenant_id = c.tenant_id
+ AND g.id = c.index_generation_id
+WHERE c.tenant_id = :tenant_id
+  AND c.id = ANY(:chunk_ids)
+  AND g.job_id = :job_id
+  AND g.claim_generation = :claim_generation
+  AND g.status = 'BUILDING'
+"""
+
+_FAIL_GENERATION_SQL: Final = """
+UPDATE index_generations
+SET status = 'FAILED'
+WHERE tenant_id = :tenant_id
+  AND id = :generation_id
+  AND job_id = :job_id
+  AND claim_generation = :claim_generation
+  AND status = 'BUILDING'
+RETURNING id
+"""
+
+_FAIL_EXTRACTION_SQL: Final = """
+UPDATE extractions
+SET status = 'FAILED'
+WHERE tenant_id = :tenant_id
+  AND index_generation_id = :generation_id
+  AND status = 'BUILDING'
+"""
+
+_COUNT_CHUNKS_SQL: Final = """
+SELECT count(*)
+FROM chunks
+WHERE tenant_id = :tenant_id
+  AND index_generation_id = :generation_id
+"""
+
+_COUNT_EMBEDDINGS_SQL: Final = """
+SELECT count(*)
+FROM chunk_embeddings e
+JOIN chunks c
+  ON c.tenant_id = e.tenant_id
+ AND c.id = e.chunk_id
+WHERE e.tenant_id = :tenant_id
+  AND c.index_generation_id = :generation_id
+"""
+
+
+class IndexingRepository:
+    """Fenced staging writes for one job attempt. Never commits."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    # -- fence -------------------------------------------------------------------
+
+    def _lock_fence(self, lease: JobLease) -> None:
+        """Lock the job row first and verify the fence; ``LeaseLost`` writes nothing."""
+        if JobRepository(self._session).lock_fenced_job(lease) is None:
+            raise LeaseLost(lease.job_id)
+
+    def _require_owned_building(self, lease: JobLease, generation_id: uuid.UUID) -> None:
+        row = self._session.execute(
+            text(_OWNED_BUILDING_GENERATION_SQL),
+            {
+                "tenant_id": lease.tenant_id,
+                "generation_id": generation_id,
+                "job_id": lease.job_id,
+                "claim_generation": lease.claim_generation,
+            },
+        ).first()
+        if row is None:
+            raise LeaseLost(lease.job_id)
+
+    # -- staging writes ------------------------------------------------------------
+
+    def create_generation_and_extraction(
+        self,
+        lease: JobLease,
+        *,
+        document_id: uuid.UUID,
+        version_id: uuid.UUID,
+        embedding_profile_id: uuid.UUID,
+        pipeline_fingerprint: str,
+        parser_id: str,
+        parser_version: str,
+        options_hash: str,
+        structured_json_object_key: str,
+        page_count: int | None,
+        language_detected: str,
+    ) -> tuple[uuid.UUID, uuid.UUID]:
+        """Create the BUILDING generation and its BUILDING extraction for this claim.
+
+        A second call for the same claim raises ``GenerationAlreadyStaged``; it never reuses the
+        earlier generation. ``pipeline_fingerprint`` must equal the leased job's fingerprint.
+        """
+        if language_detected not in _EXTRACTION_LANGUAGES:
+            raise ValueError("language_detected must be one of en, es, und")
+        if pipeline_fingerprint != lease.pipeline_fingerprint:
+            raise ValueError("pipeline_fingerprint must equal the leased job's fingerprint")
+        self._lock_fence(lease)
+        existing = self._session.execute(
+            text(_EXISTING_CLAIM_GENERATION_SQL),
+            {
+                "tenant_id": lease.tenant_id,
+                "job_id": lease.job_id,
+                "claim_generation": lease.claim_generation,
+            },
+        ).first()
+        if existing is not None:
+            raise GenerationAlreadyStaged(lease.job_id, lease.claim_generation)
+
+        generation_id = uuid.uuid4()
+        extraction_id = uuid.uuid4()
+        self._session.execute(
+            text(_INSERT_GENERATION_SQL),
+            {
+                "id": generation_id,
+                "tenant_id": lease.tenant_id,
+                "document_id": document_id,
+                "version_id": version_id,
+                "job_id": lease.job_id,
+                "claim_generation": lease.claim_generation,
+                "pipeline_fingerprint": pipeline_fingerprint,
+                "embedding_profile_id": embedding_profile_id,
+            },
+        )
+        self._session.execute(
+            text(_INSERT_EXTRACTION_SQL),
+            {
+                "id": extraction_id,
+                "tenant_id": lease.tenant_id,
+                "generation_id": generation_id,
+                "document_id": document_id,
+                "version_id": version_id,
+                "parser_id": parser_id,
+                "parser_version": parser_version,
+                "options_hash": options_hash,
+                "structured_json_object_key": structured_json_object_key,
+                "page_count": page_count,
+                "language_detected": language_detected,
+            },
+        )
+        return generation_id, extraction_id
+
+    def insert_chunks_batch(
+        self,
+        lease: JobLease,
+        *,
+        generation_id: uuid.UUID,
+        extraction_id: uuid.UUID,
+        document_id: uuid.UUID,
+        version_id: uuid.UUID,
+        language: str,
+        chunks: Sequence[IndexedChunk],
+    ) -> int:
+        """Stage one batch of chunks with both tsvectors computed in SQL. Returns the count."""
+        _check_batch_size(len(chunks))
+        language_config = language_config_for(language)
+        self._lock_fence(lease)
+        if not chunks:
+            return 0
+        self._require_owned_building(lease, generation_id)
+        payload = [
+            {
+                "id": chunk.id,
+                "tenant_id": lease.tenant_id,
+                "document_id": document_id,
+                "version_id": version_id,
+                "generation_id": generation_id,
+                "extraction_id": extraction_id,
+                "ordinal": chunk.ordinal,
+                "content": chunk.content,
+                "content_hash": chunk.content_hash,
+                "page_start": chunk.page_start,
+                "page_end": chunk.page_end,
+                "section_path": json.dumps(list(chunk.section_path), allow_nan=False),
+                "char_start": chunk.char_start,
+                "char_end": chunk.char_end,
+                "token_count": chunk.token_count,
+                "source_locator": json.dumps(chunk.source_locator, allow_nan=False),
+                "language_config": language_config,
+                "search_config": language_config,
+            }
+            for chunk in chunks
+        ]
+        self._session.execute(text(_INSERT_CHUNK_SQL), payload)
+        return len(payload)
+
+    def insert_embeddings_batch(
+        self,
+        lease: JobLease,
+        *,
+        embedding_profile_id: uuid.UUID,
+        rows: Sequence[tuple[uuid.UUID, Sequence[float], str]],
+    ) -> int:
+        """Stage one batch of vectors as ``(chunk_id, vector, content_hash)`` rows.
+
+        Every vector is validated in Python first. Each chunk must be staged by this attempt's
+        BUILDING generation and its stored hash must equal the given hash. The DB trigger also
+        requires the generation's embedding profile. Returns the number of rows inserted.
+        """
+        _check_batch_size(len(rows))
+        chunk_ids = [chunk_id for chunk_id, _, _ in rows]
+        if len(set(chunk_ids)) != len(chunk_ids):
+            raise ValueError("a chunk may have only one embedding per batch")
+        vectors = [
+            validate_embedding_vector(vector, index=index)
+            for index, (_, vector, _) in enumerate(rows)
+        ]
+        self._lock_fence(lease)
+        if not rows:
+            return 0
+        found = {
+            row[0]: row[1]
+            for row in self._session.execute(
+                text(_OWNED_CHUNK_HASHES_SQL),
+                {
+                    "tenant_id": lease.tenant_id,
+                    "chunk_ids": chunk_ids,
+                    "job_id": lease.job_id,
+                    "claim_generation": lease.claim_generation,
+                },
+            ).all()
+        }
+        for chunk_id, _, content_hash in rows:
+            stored = found.get(chunk_id)
+            if stored is None:
+                raise ValueError("embedding targets a chunk not staged by this attempt")
+            if stored != content_hash:
+                raise ValueError("embedding content_hash does not match the chunk")
+        self._session.execute(
+            insert(ChunkEmbeddingRow),
+            [
+                {
+                    "tenant_id": lease.tenant_id,
+                    "chunk_id": chunk_id,
+                    "embedding_profile_id": embedding_profile_id,
+                    "embedding": vector,
+                    "content_hash": content_hash,
+                }
+                for (chunk_id, _, content_hash), vector in zip(rows, vectors, strict=True)
+            ],
+        )
+        return len(rows)
+
+    def mark_generation_failed(self, lease: JobLease, generation_id: uuid.UUID) -> bool:
+        """Mark this claim's BUILDING generation and its extraction FAILED. Returns True if changed.
+
+        This method takes no fence lock on purpose. A worker that lost its lease must still be
+        able to record its own failure, and a stale failure must not wait on a reclaimed job.
+        Safety comes from the WHERE clause instead: the generation must match the job, the claim
+        generation and the tenant, and must still be BUILDING. A READY or FAILED generation, and
+        any other claim's generation, is never changed.
+        """
+        row = self._session.execute(
+            text(_FAIL_GENERATION_SQL),
+            {
+                "tenant_id": lease.tenant_id,
+                "generation_id": generation_id,
+                "job_id": lease.job_id,
+                "claim_generation": lease.claim_generation,
+            },
+        ).first()
+        if row is None:
+            return False
+        self._session.execute(
+            text(_FAIL_EXTRACTION_SQL),
+            {"tenant_id": lease.tenant_id, "generation_id": generation_id},
+        )
+        return True
+
+    # -- observation -----------------------------------------------------------------
+
+    def count_chunks(self, *, tenant_id: str, generation_id: uuid.UUID) -> int:
+        value: int = self._session.execute(
+            text(_COUNT_CHUNKS_SQL), {"tenant_id": tenant_id, "generation_id": generation_id}
+        ).scalar_one()
+        return value
+
+    def count_embeddings(self, *, tenant_id: str, generation_id: uuid.UUID) -> int:
+        value: int = self._session.execute(
+            text(_COUNT_EMBEDDINGS_SQL), {"tenant_id": tenant_id, "generation_id": generation_id}
+        ).scalar_one()
+        return value

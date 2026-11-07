@@ -1,7 +1,7 @@
 """Durable processing job vocabulary and lease fence (plan sections 5.1, 8.2).
 
-``processing_jobs.step`` is free text in the plan (no closed vocabulary is given), so the
-domain carries it as an opaque label; see docs/contracts.md.
+``processing_jobs.step`` is free text in the DB (length-bounded only). The domain fixes the
+MVP-021 vocabulary in ``JobStep``; see docs/contracts.md.
 """
 
 from dataclasses import dataclass
@@ -18,6 +18,20 @@ class JobStatus(StrEnum):
     RETRY_WAIT = "RETRY_WAIT"
     SUCCEEDED = "SUCCEEDED"
     DEAD = "DEAD"
+
+
+class JobStep(StrEnum):
+    """Pipeline step label written to ``processing_jobs.step`` (MVP-021a).
+
+    The DB CHECK only bounds the length (1..64), so this closed set is enforced in the domain.
+    """
+
+    DOWNLOAD = "DOWNLOAD"
+    PARSE = "PARSE"
+    CHUNK = "CHUNK"
+    EMBED = "EMBED"
+    STAGE = "STAGE"
+    PUBLISH = "PUBLISH"
 
 
 class JobKind(StrEnum):

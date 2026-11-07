@@ -67,6 +67,18 @@ WHERE id = :job_id
 FOR UPDATE
 """
 
+_SET_STEP_SQL: Final = """
+UPDATE processing_jobs
+SET step = :step,
+    updated_at = clock_timestamp()
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND lease_owner = :worker_id
+  AND claim_generation = :claim_generation
+  AND status = 'LEASED'
+  AND lease_until > clock_timestamp()
+"""
+
 _SCHEDULE_RETRY_SQL: Final = """
 UPDATE processing_jobs
 SET status = 'RETRY_WAIT',
@@ -230,6 +242,11 @@ class JobRepository:
             text(_LOCK_VERSION_SQL), {"tenant_id": tenant_id, "version_id": version_id}
         ).scalar_one()
         return has_active
+
+    def set_step(self, lease: JobLease, *, step: str) -> int:
+        """Fenced update of the pipeline step label. Returns rows changed (0 means lease lost)."""
+        result = self._session.execute(text(_SET_STEP_SQL), {**_fence(lease), "step": step})
+        return _rowcount(result)
 
     def schedule_retry(self, lease: JobLease, *, code: str, delay_seconds: float) -> int:
         """Fenced RETRY_WAIT; ``next_attempt_at`` is the DB clock plus the delay."""
