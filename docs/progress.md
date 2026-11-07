@@ -168,6 +168,18 @@ Validation: driver re-ran unit 809 passed, integration 444 passed (run twice), `
 Not run / blockers: none recorded.
 Next: MVP-016
 
+Issue: MVP-016 Implement leased worker queue and retry lifecycle (016a, 016b, 016c)
+Status: ACCEPTED
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agents following dkms-implementer.md)
+Commit: eac02c1 feat(MVP-016a); 175789e feat(MVP-016b); 2df4863 feat(MVP-016c)
+Dependencies: MVP-008, MVP-009
+Files: src/dkms/application/job_queue.py, src/dkms/adapters/db/repositories/jobs.py, src/dkms/worker/{__init__,__main__,handlers,scheduler,main}.py, tests/unit/test_job_queue_logic.py, test_worker_scheduler.py, test_worker_main.py, tests/integration/test_job_queue.py, test_worker_shell.py, docs/contracts.md
+Contracts changed: docs/contracts.md "Worker job queue": JobQueue transaction ownership (plan 6 exception), DB-clock fence, job/version status mapping, LEASE_EXPIRED reaper, worker shell. Job `step` stays opaque (MVP-021 defines it). Refinement of the issue text: claim, retry and failure change version index_status/error_code only while no READY generation is active, so a failed reindex never alters a published version.
+Validation: driver re-ran unit 857 passed and make check green after each subtask; agent runs of make test-integration: 460 (016a), 470 (016b), 474 (016c) passed, 0 failed. Concurrency covered with real Postgres barriers (no sleeps); simulated SIGTERM process tests (idle exit 0 under 5 s; in-flight job abandoned with lease left LEASED).
+Acceptance: two workers never share a valid lease; expired lease reclaimed with higher claim_generation; stale heartbeat False and stale fail raises LeaseLost; retries obey the cap; expired jobs at max attempts are terminalized; no idle-in-transaction backend during the handler; idle worker exits promptly.
+Not run / blockers: no real parser (MVP-018/021); compose worker service is still a placeholder (wiring in MVP-021); make verify not run. Known limit: a handler that ignores should_stop after a lost lease is abandoned but its thread keeps running while the loop continues (MVP-018's child-process kill closes this).
+Next: MVP-017
+
 Open items (carried forward)
 - MVP-015 (for user review): archived document attach returns 404 DOCUMENT_NOT_FOUND; no DOCUMENT_ARCHIVED code exists in the plan.
 - MVP-015 (for user review): CollectionHooks test seam lives in production code.
