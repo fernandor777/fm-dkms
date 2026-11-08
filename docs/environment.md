@@ -236,3 +236,98 @@ Operations notes:
   stays inside the timeout. Full checksum verification is done when artifacts are installed or loaded.
 - **Logs.** Logs are JSON. Search audit and logs never include query text. The worker emits a periodic
   `metrics_snapshot` log line. No metrics endpoint exists yet (see ADR 011).
+
+## Reconcile sweep (MVP-029d)
+
+`python -m dkms.cli reconcile` recovers orphan state left by interrupted uploads and generation
+builds. It never deletes a live or historical original, and it never deletes a database row.
+Report schema: `docs/contracts.md`, "Reconcile report schema (MVP-029)".
+
+Commands (run from the repository root, or inside the API image; see below):
+
+```bash
+python -m dkms.cli reconcile uploads                  # dry run: prints the plan, changes nothing
+python -m dkms.cli reconcile uploads --apply          # performs the actions
+python -m dkms.cli reconcile generations              # dry run
+python -m dkms.cli reconcile generations --apply
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--apply` | off | Without it the sweep is a dry run. Nothing changes. |
+| `--grace-hours N` | `24` | Hours a lease must be expired (uploads) or a generation must be old (generations) before it is a candidate. Greater than 0, finite, at most 87600. Accepts decimals such as `0.5`. |
+| `--limit N` | unlimited | Maximum number of candidates scanned in this run. At least 1. |
+| `--page-size N` | `100` | Candidates read per database page, `1` to `1000`. |
+
+**Always dry-run first.** Read the JSON on stdout, check `mode` is `dry-run` and the planned actions
+are what you expect, then run the same command with `--apply`. Run `--apply` again afterwards: a
+repeat over an unchanged state reports `"actions": []` and exits 0.
+
+Configuration and credentials:
+
+- The sweep uses the **runtime** role: `DKMS_DATABASE_URL` (`dkms_runtime`). It never reads
+  `DKMS_MIGRATION_DATABASE_URL`. The runtime role has exactly the grants the sweep needs: update of
+  `upload_operations.status`, of `index_generations` and `extractions` status, and insert into
+  `audit_events`.
+- Originals and derived objects go through the worker's object-store factory and use `DKMS_S3_*`.
+  Listing is always scoped to a known prefix. No bucket-wide mode exists.
+- Missing or invalid configuration exits **2** and prints one line to stderr without any secret: no
+  `DKMS_DATABASE_URL`, a driver other than `postgresql+psycopg`, an unknown storage backend, or invalid
+  settings.
+- A database or storage outage exits **1**. Only the exception class name is printed.
+- A finished run with any row error exits **1** as well. The report is still printed on stdout.
+- Success exits **0**. Stdout carries only the JSON report; progress and logs go to stderr.
+
+What each action does:
+
+| Command | Action | Result when applied | Audit action (actor `system:reconcile`) |
+|---|---|---|---|
+| `uploads` | Upload reservation `IN_PROGRESS` with a lease expired beyond grace becomes `ABANDONED`. The row lock is taken and the state rechecked first. | `abandoned` | `UPLOAD_ABANDONED` |
+| `uploads` | Orphan original of an abandoned row is deleted, only when its key is the exact builder output for that tenant, document and version, and no committed version or extraction references it. | `original_deleted` or `abandoned_no_object` | `ORIGINAL_ORPHAN_DELETED` |
+| `generations` | `BUILDING` generation older than grace whose job lease is not live and that is not the active pointer becomes `FAILED`, with its extraction. | `failed` | `GENERATION_ABANDONED` |
+| `generations` | Derived objects of a `FAILED` generation that is not active are deleted, under its own derived prefix only. | `output_deleted` | `GENERATION_OUTPUT_DELETED` |
+
+Each applied action writes its audit row in the same transaction as its database change, or in its
+own transaction after an object delete. The audit row's `request_id` is `reconcile-<id>`, and the
+actor is `system:reconcile`.
+
+**What is never deleted:**
+
+- Committed originals: an object is deleted only if no committed version or extraction stores its key.
+  Committed `upload_operations` rows are kept.
+- `READY` generations, historical generations, and the active pointer target. Only `FAILED` or
+  expired `BUILDING` generations are candidates, and only their derived objects are removed.
+- Database rows of any kind: `upload_operations` (including `ABANDONED` ones), `index_generations`,
+  `extractions`, documents and audit rows. The sweep never deletes a row. It updates only the status
+  columns listed above, and it inserts audit rows.
+- Anything outside the owned prefixes. A malformed or foreign key is skipped with
+  `malformed_key` or `key_outside_prefix`.
+
+**Idempotency.** Every candidate is rechecked under its lock. An applied abandon cannot be undone
+by a late uploader: the late upload's fence fails once the row is `ABANDONED`, so no version can ever
+reference that key. A repeat run finds no expired `IN_PROGRESS` row and no leftover object, so it
+reports zero actions. An interrupted apply is finished by the next run.
+
+**`ABANDONED` key and the client.** An abandoned upload key is terminal (ADR 012). A client that
+retries with the same `Idempotency-Key` gets `409 UPLOAD_KEY_ABANDONED` with no `Retry-After`. It must
+send a **new** `Idempotency-Key`. Nothing is re-allocated silently, and no document or version ID from
+the abandoned attempt is reused. Tell the client team when a sweep abandons rows for a given tenant.
+
+**No user-facing delete and no retention policy.** This sweep is an operator tool. Nothing in the API,
+the UI or the CLI lets a user delete originals or derived data irreversibly, and no retention policy
+exists. The only deletions are the orphan cases above.
+
+**Compose dev stack.** The sweep runs in the API image, which already has the runtime DSN and the S3
+settings for the dev stack. Start the stack first (`make infra-up`), then:
+
+```bash
+docker compose -p dkms-dev -f compose.yaml run --rm --no-deps api python -m dkms.cli reconcile uploads
+docker compose -p dkms-dev -f compose.yaml run --rm --no-deps api python -m dkms.cli reconcile uploads --apply
+```
+
+`--no-deps` keeps the command from restarting `migrate` or `storage-init`. Do not run `down -v` on
+the dev project to clean up after a sweep: the data is persistent by design.
+
+Verification: integration tests `tests/integration/test_reconcile_cli.py` (dry run, apply, second
+apply, both kinds) and the unit tests in `tests/unit/test_cli_reconcile.py`. The uploads and generations
+sweeps also have their own integration suites (`test_reconcile_uploads.py`, `test_reconcile_generations.py`).

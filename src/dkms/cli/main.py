@@ -6,8 +6,11 @@ Commands:
       is never read. Without --model-revision the revision is Settings.embedding_model_revision.
   models fetch|verify [--manifest PATH] [--dest DIR]
       Pinned model artifacts (MVP-020a). Only `fetch` uses the network; see dkms.cli.artifacts.
+  reconcile uploads|generations [--apply] [--grace-hours N] [--limit N] [--page-size N]
+      Orphan sweep (MVP-029d). Runtime DSN and object store; dry run unless --apply; see
+      dkms.cli.reconcile. Uses DKMS_DATABASE_URL, never the migrator DSN.
 Exit codes: 0 success or no-op, 1 conflict, database, verification or download error,
-2 usage or configuration error.
+2 usage or configuration error. For `reconcile`: 1 also when the report has row errors.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from sqlalchemy.pool import NullPool
 
 from dkms.cli.artifacts import add_models_parser, run_models_command
 from dkms.cli.models import ProfileConflictError, seed_profile
+from dkms.cli.reconcile import add_reconcile_parser, run_reconcile_command
 from dkms.config import Settings
 from dkms.domain import ValidationError
 
@@ -34,6 +38,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m dkms.cli")
     commands = parser.add_subparsers(dest="command", required=True)
     add_models_parser(commands)
+    add_reconcile_parser(commands)
     seed = commands.add_parser(
         "seed-profile", help="insert the initial embedding profile for one tenant (idempotent)"
     )
@@ -50,6 +55,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "models":
         return run_models_command(args)
+    if args.command == "reconcile":
+        return run_reconcile_command(args)
     url = os.environ.get(MIGRATION_URL_ENV, "").strip()
     if not url.startswith(REQUIRED_DRIVER_PREFIX):
         print(

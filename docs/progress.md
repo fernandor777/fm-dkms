@@ -378,3 +378,12 @@ Contracts changed: additive GET /health/ready; audit action vocabulary (SEARCH_E
 Validation: make check exit 0; make test-unit 1656 passed; make test-integration 689 passed exit 0 (.ci-logs/mvp-028c/driver-integration.log).
 Decisions/limits: readiness models check verifies presence and size only (full SHA at load, ADR 011); log lines carry exception type, not tracebacks; metrics have no exposition endpoint (log snapshot in worker loop only, deferred per ADR 011); ACCESS_DENIED rows keep opaque requested IDs; only search_cited is audited. No real BGE-M3 readiness run (MVP-031).
 Next: MVP-029
+
+Issue: MVP-029 Reconcile abandoned uploads and staging generations (029a keys + typed conflict, 029b upload sweep, 029c generation sweep, 029d CLI/report/docs)
+Status: ACCEPTED
+Driver: Sonnet 5.5; Workers: Haiku 5.5 medium (general-purpose agent), no model escalations. Commits: db69ad0 (029a), aaa0dc9 (029b), a7060f2 (029c), this commit (029d).
+Driver changes: FAILED generations also wait out the grace period (created_at is the only age; a just-failed generation may still have a zombie worker writing output) and one new test; applied-count assertion fix in the CLI integration test (applied counts actions performed: abandon + delete = 2).
+Contracts changed: new 409 UPLOAD_KEY_ABANDONED (ADR 012; IDEMPOTENCY_KEY_REUSED wins over it); reconcile report schema v1 (docs/contracts.md, contract snapshot reconcile_report.json); CLI `python -m dkms.cli reconcile uploads|generations [--apply] [--grace-hours] [--limit] [--page-size]`; audit actions UPLOAD_ABANDONED, ORIGINAL_ORPHAN_DELETED, GENERATION_ABANDONED, GENERATION_OUTPUT_DELETED (actor system:reconcile). No migration.
+Validation: make check exit 0; make test-unit 1729 passed; make test-integration 727 passed exit 0 (.ci-logs/mvp-029d/driver-integration.log).
+Limits: races are sequenced with hooks (before_lock + joined threads), not free-running concurrency (MVP-030 covers cross-process); active_pointer skip is code-only (unreachable through the API); objects under a derived prefix without a DB row are not discovered (no bucket listing by design); Compose command in docs/environment.md not executed; report `reason` is an exception class name for error results.
+Next: MVP-030

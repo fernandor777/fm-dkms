@@ -1761,3 +1761,68 @@ nothing, and the key stays ABANDONED.
 | 409 | `VERSION_CONFLICT` (append) | Reload the document and retry with a new key |
 | 503 | `STORAGE_UNAVAILABLE` | Retry with the same key (reservation was released) |
 
+
+## Reconcile report schema (MVP-029)
+
+Applies to `python -m dkms.cli reconcile uploads|generations` (MVP-029d) and to the report returned
+by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
+(`dkms.application.reconcile_service`). Operator notes: `docs/environment.md`, "Reconcile sweep
+(MVP-029d)". Retry semantics for the abandoned key: ADR 012 and the MVP-029a section above.
+
+- **Version:** `schema_version: 1`. Pinned by `tests/contract/test_reconcile_report_schema.py` against
+  `tests/contract/snapshots/reconcile_report.json`, which lists every key, every enum and one example
+  per subject. Any new key, enum value or changed meaning fails that test. Changing the schema needs
+  a new `schema_version`, an ADR and a regenerated snapshot (`UPDATE_SNAPSHOTS=1`, reviewed).
+- **Serialisation:** the CLI prints `report.to_json()` on stdout and nothing else: JSON with sorted
+  keys, indent 2, UTF-8, one trailing newline. Progress, logs and errors go to stderr.
+- **Top-level keys (exact):** `schema_version`, `mode`, `grace_seconds`, `counts`, `actions`.
+- **`mode`:** `dry-run` (default; nothing changed) or `apply` (`--apply`).
+- **`grace_seconds`:** integer; `--grace-hours` multiplied by 3600, truncated.
+- **`counts`:** exact keys `scanned`, `eligible`, `applied`, `errors`, `skipped_by_reason`.
+  - `scanned`: candidate rows read by the scans (both states for each sweep).
+  - `eligible`: rows that have an action and passed every recheck (planned or applied). One row counts once.
+  - `applied`: database transitions and object deletes performed in apply mode. A row can add two
+    (for example the abandon and the original delete), so `applied` can exceed `eligible`.
+  - `errors`: per-row failures. Each one also appears in `actions` with result `error` or `audit_failed`.
+  - `skipped_by_reason`: object from skip reason to count. Keys are sorted. Only reasons that occurred
+    are present.
+- **`actions`:** array in scan order (the same database state gives the same order). Each element has
+  exactly the keys `kind`, `<id>`, `tenant_id`, `result`, `reason`.
+  - `<id>` is `operation_id` for an uploads report (`upload_operations.id`) and `generation_id` for a
+    generations report (`index_generations.id`). Both are UUID strings. The CLI keeps the two names
+    apart, so a generation ID is never emitted as `operation_id`.
+  - `tenant_id` is the opaque tenant identifier of the row. No document, version, collection or user
+    identifier is ever in the report.
+  - `reason` is `null` except for `error` and `audit_failed` results, where it is the exception class
+    name (for example `StorageUnavailable`). Never a message, DSN, SQL text or object key.
+- **Identity semantics:** an upload row's ID is stable across the abandon action and the original
+  delete action for that row, so both share one `operation_id`. A generation's ID is stable across the
+  fail action and the output delete action. The action list is a per-run log, not a key: the same
+  object may be reported again after a later run only if its state changed.
+- **Enum `kind`:** uploads report `abandon_upload`, `delete_original`. Generations report
+  `fail_generation`, `delete_generation_output`.
+- **Enum `result`:**
+  - `planned`: dry run, the action would be performed.
+  - `abandoned`: the upload row is now `ABANDONED` (apply).
+  - `abandoned_no_object`: the row is `ABANDONED` and its original was already absent (apply).
+  - `original_deleted`: the orphan original was deleted and audited (apply).
+  - `failed`: the generation is now `FAILED` (apply). Its output is settled by a separate action.
+  - `output_deleted`: the generation's derived objects were deleted and audited (apply).
+  - `audit_failed`: the object was deleted but its audit row could not be written. Counted as an error.
+    The delete is not undone; the next run finds nothing left to delete.
+  - `error`: the row failed. Nothing is undone; the next run retries what is left.
+- **Enum `counts.skipped_by_reason` (closed):**
+  - `renewed_or_changed`: under the row lock the row is no longer a candidate (lease renewed, status
+    changed, or the generation moved on).
+  - `key_referenced`: a committed version or extraction stores the key. Never deleted.
+  - `malformed_key`: the key is not the builder output for the row's tenant, document and version.
+    Never deleted.
+  - `no_object`: an `ABANDONED` leftover whose original is absent. No action.
+  - `live_job`: the generation's job still holds a live lease. Skipped.
+  - `active_pointer`: the version's active pointer names this generation. Never failed or deleted.
+  - `key_outside_prefix`: a key of the generation is outside its own derived prefix. Never deleted.
+- **Exit codes (CLI):** 0 finished without row errors (dry runs included); 1 operational failure
+  (database or storage unavailable; no report is printed) or any row error (the report is printed);
+  2 usage or configuration error (argparse usage errors also exit 2). Stdout is empty on exit 2.
+- **Never in the report:** object keys, filenames, hashes, file content, DSNs, secrets, SQL text or
+  bind values.

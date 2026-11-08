@@ -1,0 +1,114 @@
+{
+  "action_keys": {
+    "generation": [
+      "generation_id",
+      "kind",
+      "reason",
+      "result",
+      "tenant_id"
+    ],
+    "upload": [
+      "kind",
+      "operation_id",
+      "reason",
+      "result",
+      "tenant_id"
+    ]
+  },
+  "counts_keys": [
+    "applied",
+    "eligible",
+    "errors",
+    "scanned",
+    "skipped_by_reason"
+  ],
+  "examples": {
+    "generation": {
+      "actions": [
+        {
+          "generation_id": "11111111-2222-4333-8444-555555555555",
+          "kind": "fail_generation",
+          "reason": null,
+          "result": "planned",
+          "tenant_id": "tenant-a"
+        }
+      ],
+      "counts": {
+        "applied": 0,
+        "eligible": 1,
+        "errors": 0,
+        "scanned": 1,
+        "skipped_by_reason": {
+          "key_referenced": 1
+        }
+      },
+      "grace_seconds": 86400,
+      "mode": "dry-run",
+      "schema_version": 1
+    },
+    "upload": {
+      "actions": [
+        {
+          "kind": "abandon_upload",
+          "operation_id": "11111111-2222-4333-8444-555555555555",
+          "reason": null,
+          "result": "planned",
+          "tenant_id": "tenant-a"
+        }
+      ],
+      "counts": {
+        "applied": 0,
+        "eligible": 1,
+        "errors": 0,
+        "scanned": 1,
+        "skipped_by_reason": {
+          "key_referenced": 1
+        }
+      },
+      "grace_seconds": 86400,
+      "mode": "dry-run",
+      "schema_version": 1
+    }
+  },
+  "kinds": [
+    "abandon_upload",
+    "delete_generation_output",
+    "delete_original",
+    "fail_generation"
+  ],
+  "modes": [
+    "dry-run",
+    "apply"
+  ],
+  "results": [
+    "abandoned",
+    "abandoned_no_object",
+    "audit_failed",
+    "error",
+    "failed",
+    "original_deleted",
+    "output_deleted",
+    "planned"
+  ],
+  "schema_version": 1,
+  "skip_reasons": [
+    "active_pointer",
+    "key_outside_prefix",
+    "key_referenced",
+    "live_job",
+    "malformed_key",
+    "no_object",
+    "renewed_or_changed"
+  ],
+  "subjects": {
+    "generation": "actions[].generation_id",
+    "upload": "actions[].operation_id"
+  },
+  "top_level_keys": [
+    "actions",
+    "counts",
+    "grace_seconds",
+    "mode",
+    "schema_version"
+  ]
+}

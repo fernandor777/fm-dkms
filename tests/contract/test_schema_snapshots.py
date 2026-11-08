@@ -131,6 +131,7 @@ def test_snapshot_directory_has_one_file_per_key_schema() -> None:
         "collection_list_page.json",
         "search_operation.json",
         "health_ready_operation.json",
+        "reconcile_report.json",  # MVP-029d; checked by test_reconcile_report_schema.py
     }
     present = {path.name for path in SNAPSHOT_DIR.glob("*.json")}
     assert present == expected

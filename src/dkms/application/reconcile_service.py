@@ -76,6 +76,8 @@ from dkms.ports.object_store import ObjectStore, StorageNotFound
 
 __all__ = [
     "SCHEMA_VERSION",
+    "SUBJECT_GENERATION",
+    "SUBJECT_UPLOAD",
     "CODE_GENERATION_ABANDONED",
     "MODE_APPLY",
     "MODE_DRY_RUN",
@@ -93,6 +95,8 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION: Final = 1
 MODE_DRY_RUN: Final = "dry-run"
 MODE_APPLY: Final = "apply"
+SUBJECT_UPLOAD: Final = "upload"
+SUBJECT_GENERATION: Final = "generation"
 
 # skipped_by_reason vocabulary (closed set)
 REASON_RENEWED_OR_CHANGED: Final = "renewed_or_changed"
@@ -169,13 +173,27 @@ class SweepCounts:
 
 @dataclass(frozen=True)
 class UploadSweepReport:
+    """Sweep report, ``schema_version`` 1. ``subject`` names what each action's ID refers to.
+
+    ``upload``: ``operation_id`` is ``upload_operations.id``. ``generation``: the same action field
+    holds ``index_generations.id`` and is serialised under the key ``generation_id``. The
+    dataclass field stays ``operation_id``; only the JSON key changes, so the schema version does
+    not.
+    """
+
     mode: str
     grace_seconds: int
     counts: SweepCounts
     actions: list[SweepAction]
+    subject: str = SUBJECT_UPLOAD
     schema_version: int = SCHEMA_VERSION
 
+    def __post_init__(self) -> None:
+        if self.subject not in (SUBJECT_UPLOAD, SUBJECT_GENERATION):
+            raise ValueError("unknown report subject")
+
     def to_dict(self) -> dict[str, Any]:
+        id_key = "generation_id" if self.subject == SUBJECT_GENERATION else "operation_id"
         return {
             "schema_version": self.schema_version,
             "mode": self.mode,
@@ -190,7 +208,7 @@ class UploadSweepReport:
             "actions": [
                 {
                     "kind": action.kind,
-                    "operation_id": action.operation_id,
+                    id_key: action.operation_id,
                     "tenant_id": action.tenant_id,
                     "result": action.result,
                     "reason": action.reason,
@@ -205,7 +223,7 @@ class UploadSweepReport:
 
 
 # One report model for every sweep (schema_version 1). For generation actions the
-# ``operation_id`` field carries the generation ID; the action kind names the subject.
+# ``operation_id`` field carries the generation ID; ``subject`` selects the JSON key.
 SweepReport = UploadSweepReport
 
 
@@ -607,6 +625,7 @@ class GenerationReconciler:
                 skipped_by_reason=dict(sorted(tally.skipped.items())),
             ),
             actions=tally.actions,
+            subject=SUBJECT_GENERATION,
         )
 
     # ------------------------------------------------------------------ scan
