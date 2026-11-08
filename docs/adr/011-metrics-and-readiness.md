@@ -94,6 +94,15 @@ a WARNING `identity rejected` with the reason and the request ID; header values 
 
 - JSON structured logs (`telemetry/logging.py`) with a redacting filter. Keys named like secrets, cookies,
   bodies, query or SQL are dropped, and long values are truncated.
+- Key rules: exact denylist names plus any normalised key containing `password`, `secret`, `token`,
+  `api_key`, `access_key`, `private_key`, `credential`, `authorization`, `cookie`, `dsn`, `database_url`
+  or similar. Content names (`filename`, `title`, `object_key`, `s3_key`, `content`, `text`, `body`,
+  `query`) are dropped, not truncated.
+- Value rules, applied to every string after `%`-formatting and before the 256-character cut:
+  URL credentials become `scheme://[REDACTED]@host`; `Bearer`/`Basic` tokens and `Authorization`
+  values become `[REDACTED]`; `password=`/`secret=`-style pairs keep the key and redact the value;
+  hex runs of 32+ and base64-like runs of 40+ become `[REDACTED_TOKEN]`. Exceptions and other objects
+  are logged as their type name only, and lists are capped at 20 items.
 - Never logged: raw document text, bodies, headers, secrets, raw SQL bind values, query text.
 
 ## Consequences
