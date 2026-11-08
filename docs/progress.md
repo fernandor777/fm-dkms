@@ -337,3 +337,35 @@ Status: IMPLEMENTED
 Changes: bounded per-process validated-artifact LRU (four entries, estimated 32 MiB); per-request authorization and generation-bound cursors retained. Added a real-worker offline CPU model integration smoke and deferred integrity rollback and extraction storage-error tests. No schema, API or model change.
 Validation: `make check` passed; `make test-unit` passed 1,432 tests (including 8 cache tests). `make test-integration` passed 598 tests after one earlier run failed an existing heartbeat timing probe under concurrent benchmarking; the isolated rerun passed. Real worker/model publication and reindex smoke passed (one test, 48.82 s).
 Limitations: cache budget is estimated per process; cold reads, oversized cache bypass and cross-process requests can still read and parse the whole artifact. Performance benchmarking deferred by request.
+
+Issue: MVP-025 Lexical and exact-identifier candidates
+Status: ACCEPTED (with review fixes below)
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent)
+Commit: 6b147b8 feat(MVP-025)
+Files: src/dkms/adapters/db/postgres_search.py, docs/contracts.md, tests (integration test_postgres_search, unit test_postgres_search_sql)
+Contracts changed: docs/contracts.md lexical branch plus exact-identifier anchor branch (UNION ALL, disjoint, LIMIT 50 after scope).
+Next: MVP-026
+
+Issue: MVP-026 Exact dense retrieval and RRF fusion
+Status: ACCEPTED (with review fixes below)
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent)
+Commit: 6c1a12c feat(MVP-026)
+Files: adapters/db/postgres_vector.py, application/search_service.py, domain/fusion.py, docs/contracts.md, tests (integration test_vector_search, unit test_rrf_fusion, test_vector_search_sql)
+Contracts changed: docs/contracts.md "Dense retrieval and fusion (MVP-026)".
+Next: MVP-027
+
+Issue: MVP-027 Search endpoint with citations
+Status: ACCEPTED (with review fixes below)
+Driver: Sonnet 5.5; Worker: Haiku 5.5 medium (general-purpose agent)
+Commit: de89fe9 feat(MVP-027)
+Files: api/v1/search.py, api/services.py, application/search_service.py, docs/{api,contracts}.md, tests (integration test_api_search, unit test_api_search_wiring, contract snapshot search_operation.json)
+Contracts changed: additive POST /v1/knowledge/search with citations; OpenAPI snapshot added.
+Next: MVP-028
+
+Issue: MVP-025–027 review fixes (six findings; one commit per group)
+Status: ACCEPTED
+Commits: dc83efb (provider failures -> 503 EMBEDDING_UNAVAILABLE, non-embeddable query -> 422); 5fd9938 (bounded in-flight query embeddings, new setting DKMS_EMBEDDING_QUERY_MAX_INFLIGHT=2, service timeout = provider timeout + 1.0 s); 2455b59 (generations under a non-active embedding profile are never compared, counted and logged once, documented); 5404f8b (test gaps: candidate caps after scope, explicit-version scope, filters with exact hits, cross-tenant anchors, RRF disagreement; exact_match no longer makes a title/filename/reference hit a lexical candidate; is_identifier_like requires a digit or an inner connector so a trailing "?" no longer changes ranking; search() and search_cited() share _ranked_snapshot); c7f3350 (context managers annotated Generator, no behaviour change).
+Validation: for 5404f8b make check exit 0, make test-unit 1530 passed, make test-integration 662 passed exit 0 (log .ci-logs/review-fix-4/make-test-integration-3.log). For c7f3350 make check exit 0, make test-unit 1530 passed.
+Observed (not guaranteed): lexical accent folding is on for the spanish config only; the und (simple) config does not fold accents.
+Not run / blockers: the cold BGE-M3 load can exceed the 10 s query timeout (seen as 503 on the first query); no real-model run through the search endpoint.
+Next: MVP-028
