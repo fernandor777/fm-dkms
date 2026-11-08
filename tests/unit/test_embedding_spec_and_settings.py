@@ -51,4 +51,5 @@ def test_production_accepts_bge_m3_embedding_backend(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("DKMS_EMBEDDING_BACKEND", "bge_m3")
     monkeypatch.setenv("DKMS_PARSER_BACKEND", "docling")
     monkeypatch.setenv("DKMS_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("DKMS_AUDIT_HASH_KEY", "test-audit-hash-key-0123456789abcdef-x")
     assert Settings(_env_file=None).embedding_backend == "bge_m3"

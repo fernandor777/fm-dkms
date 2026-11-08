@@ -112,6 +112,7 @@ def test_production_rejects_debug(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_production_accepts_real_backends(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DKMS_ENVIRONMENT", "production")
+    monkeypatch.setenv("DKMS_AUDIT_HASH_KEY", "test-audit-hash-key-0123456789abcdef-x")
     s = Settings(_env_file=None)
     assert s.environment == "production"
     assert s.embedding_backend == "bge_m3"

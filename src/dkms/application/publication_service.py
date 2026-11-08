@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from dkms.adapters.db.repositories.audit import AuditRepository
 from dkms.adapters.db.repositories.publication import PublicationRepository
 from dkms.application.unit_of_work import UnitOfWork
+from dkms.domain import audit
 from dkms.domain.identity import SYSTEM_WORKER_USER_ID
 from dkms.domain.indexing import GenerationReceipt, PublicationResult
 from dkms.domain.jobs import JobLease
@@ -74,8 +75,8 @@ PUBLICATION_DENIAL_CODES: Final = frozenset(
     }
 )
 
-AUDIT_ACTION_PUBLISHED: Final = "INDEX_PUBLISHED"
-_AUDIT_OUTCOME: Final = "SUCCESS"
+AUDIT_ACTION_PUBLISHED: Final = audit.INDEX_PUBLISHED
+_AUDIT_OUTCOME: Final = audit.SUCCESS
 
 
 class PublicationDenied(Exception):

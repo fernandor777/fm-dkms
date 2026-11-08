@@ -43,6 +43,13 @@ WHERE j.id = c.id
 RETURNING j.*
 """
 
+_COUNT_JOBS_BY_STATE_SQL: Final = """
+SELECT status, count(*)
+FROM processing_jobs
+WHERE status IN ('PENDING', 'RETRY_WAIT', 'DEAD')
+GROUP BY status
+"""
+
 _HEARTBEAT_SQL: Final = """
 UPDATE processing_jobs
 SET lease_until = clock_timestamp() + make_interval(secs => :lease_seconds),
@@ -56,7 +63,7 @@ WHERE id = :job_id
 """
 
 _LOCK_FENCED_JOB_SQL: Final = """
-SELECT id, tenant_id, document_version_id, attempts, max_attempts
+SELECT id, tenant_id, document_id, document_version_id, attempts, max_attempts
 FROM processing_jobs
 WHERE id = :job_id
   AND tenant_id = :tenant_id
@@ -152,7 +159,7 @@ WHERE tenant_id = :tenant_id
 # terminalized here. The candidate is locked first (job row), with the same predicates re-checked
 # by the UPDATE under that lock.
 _LOCK_REAPABLE_JOB_SQL: Final = """
-SELECT id, tenant_id, document_version_id
+SELECT id, tenant_id, document_id, document_version_id, attempts
 FROM processing_jobs
 WHERE status = 'LEASED'
   AND lease_until < clock_timestamp()
@@ -305,6 +312,14 @@ class JobRepository:
                 "code": code,
             },
         )
+
+    def count_by_state(self) -> dict[str, int]:
+        """Job counts for the queued (PENDING, RETRY_WAIT) and dead (DEAD) states (MVP-028b2).
+
+        Aggregate only: no tenant, document or job identifiers are returned.
+        """
+        rows = self._session.execute(text(_COUNT_JOBS_BY_STATE_SQL)).all()
+        return {str(state): int(count) for state, count in rows}
 
     # -- reaper (MVP-016b) -------------------------------------------------------
 

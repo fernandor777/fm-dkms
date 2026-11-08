@@ -1670,3 +1670,52 @@ The public description is in `docs/api.md`.
   200).
 - **Not proved here.** Retrieval quality with the real BGE-M3 model and real DOCX/PDF parsing
   (MVP-031). The query-side fake is labelled and proves contracts only.
+
+## Audit, readiness and telemetry (MVP-028)
+
+Decision record: `docs/adr/011-metrics-and-readiness.md`. Source of truth for the vocabulary:
+`src/dkms/domain/audit.py`. Action and outcome strings are persisted and must not be renamed or re-valued.
+
+- **Outcomes:** `SUCCESS`, `FAILURE`, `DENIED`.
+- **Mutations (same transaction as the change; an audit failure aborts the mutation):** `DOCUMENT_CREATED`,
+  `VERSION_APPENDED`, `COLLECTION_CREATED`, `COLLECTION_UPDATED`, `COLLECTION_ARCHIVED`,
+  `COLLECTION_DOCUMENT_ATTACHED`, `COLLECTION_DOCUMENT_DETACHED`, `REINDEX_REQUESTED`, `INDEX_PUBLISHED`,
+  `JOB_DEAD` (written by the job reaper in the terminalizing transaction, actor `system:worker`,
+  tenant taken from the job row).
+- **Reads and downloads (short separate transactions; failures are logged and counted, except
+  `VERSION_DOWNLOADED`, which fails closed):** `DOCUMENT_READ`, `DOCUMENT_LISTED`, `VERSION_LISTED`,
+  `PROCESSING_READ`, `EXTRACTION_READ`, `CHUNKS_READ`, `COLLECTION_READ`, `COLLECTION_LISTED`,
+  `VERSION_DOWNLOADED`, `DOWNLOAD_FAILED`.
+- **Denials:** `ACCESS_DENIED` (outcome `DENIED`). Requested IDs only. No foreign resource details.
+- **Upload rejections:** `UPLOAD_REJECTED`. Metadata is `{"code": "<error code>"}` only. No resource IDs.
+- **Search:** `SEARCH_EXECUTED`. One row per search request that reaches the service.
+
+`SEARCH_EXECUTED` metadata allowlist (no other keys are written):
+
+| Key | Type | Notes |
+|---|---|---|
+| `mode` | string | `keyword`, `semantic` or `hybrid` |
+| `limit` | integer | Requested top-k |
+| `result_count` | integer | Returned results |
+| `outcome_code` | string | `OK`, or the failure code such as `EMBEDDING_UNAVAILABLE`, `VALIDATION_ERROR`, `NOT_FOUND` |
+| `query_len` | integer | Characters in the raw query |
+| `filter_counts` | object of integers | Keys `collection_ids`, `document_types`, `reference`, `version_ids`: counts only, never values |
+| `query_hash` | string, optional | 64 hex characters: HMAC-SHA256 keyed by `DKMS_AUDIT_HASH_KEY`, subkeyed per tenant over the normalised query. Omitted when no key is configured. |
+
+Query text, titles, filenames, headers and SQL binds are never written to audit rows or logs.
+
+- **Audit row fields:** `event_id`, `tenant_id`, `actor_user_id`, `request_id`, `action`, `outcome`,
+  optional `document_id`, `document_version_id`, `collection_id`, and `metadata`. A missing identity writes
+  no row.
+- **Readiness.** `GET /health/ready` body: `{"status": "ok" | "unavailable", "checks": {"db", "storage",
+  "models"}}`. Check values: `ok | timeout | unavailable | missing | disabled`. `disabled` is valid for
+  `models` only. HTTP 200 when no check is `unavailable`, `timeout` or `missing`; 503 otherwise.
+- **Liveness.** `GET /health/live` is `{"status": "ok"}` and never depends on a backend.
+- **Log events named in this contract:** `audit_write_failed` (`action`, `request_id`, `error_class`),
+  `readiness check failed` and `readiness check timed out` (`check`, `error`), `identity rejected`
+  (`request_id`, `reason`), `metrics_snapshot` (worker only, structured `metrics`).
+- **Metrics (in-process; no exposition endpoint yet):** `dkms_jobs{state}` (`queued`, `dead`),
+  `dkms_lease_lost_total`, `dkms_pipeline_duration_seconds{outcome}`, `dkms_upload_failures_total{reason}`,
+  `dkms_search_failures_total{reason}`, `dkms_search_latency_seconds{mode}`, `dkms_audit_write_failures_total`.
+  Label values are the closed sets declared in `src/dkms/telemetry/metrics.py`. Tenant, user, document,
+  version, job and request IDs are never labels.

@@ -412,3 +412,18 @@ class S3ObjectStore(ObjectStore):
             self._call("delete", _key_ref(key), "delete_object", Bucket=self._bucket, Key=key)
         except StorageNotFound:
             return
+
+    def ping(self) -> None:
+        """HEAD the configured bucket with the adapter's connect/read timeouts and retries.
+
+        A missing or inaccessible bucket, transport failure or 5xx maps to ``StorageUnavailable``
+        through :func:`map_error`; no SDK text is returned.
+        """
+        try:
+            self._call("ping", None, "head_bucket", Bucket=self._bucket)
+        except StorageUnavailable:
+            raise
+        except StorageError:
+            # A missing bucket (plain 404), denied access or any other refusal means the store
+            # is not usable for originals: readiness reports it as unavailable.
+            raise StorageUnavailable("object storage is unavailable") from None

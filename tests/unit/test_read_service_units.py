@@ -154,6 +154,9 @@ class StatStore:
     def open_stream(self, key: str) -> AbstractContextManager[BinaryIO]:  # pragma: no cover
         raise AssertionError("not used")
 
+    def ping(self) -> None:  # pragma: no cover - not used by read service units
+        return None
+
 
 def _service(store: Any) -> ReadService:
     return ReadService(session_factory=_FailingSessionFactory(), store=store, settings=_settings())  # type: ignore[arg-type]

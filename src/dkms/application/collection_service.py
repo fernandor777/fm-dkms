@@ -40,8 +40,10 @@ from dkms.adapters.db.models import CollectionRow
 from dkms.adapters.db.repositories import AuditRepository
 from dkms.adapters.db.repositories.collections import CollectionLifecycleRepository
 from dkms.adapters.db.repositories.reads import DocumentPageRow, ReadRepository
+from dkms.application.audit_recorder import AuditRecorder
 from dkms.application.read_service import DocumentRecord, PageResult, ReadService
 from dkms.domain import ValidationError as DomainValidationError
+from dkms.domain import audit
 from dkms.domain.collections import (
     CollectionStatus,
     CollectionView,
@@ -67,12 +69,12 @@ __all__ = [
 
 logger = logging.getLogger("dkms.application.collections")
 
-COLLECTION_CREATED_ACTION: Final = "COLLECTION_CREATED"
-COLLECTION_UPDATED_ACTION: Final = "COLLECTION_UPDATED"
-COLLECTION_ARCHIVED_ACTION: Final = "COLLECTION_ARCHIVED"
-COLLECTION_ATTACHED_ACTION: Final = "COLLECTION_DOCUMENT_ATTACHED"
-COLLECTION_DETACHED_ACTION: Final = "COLLECTION_DOCUMENT_DETACHED"
-OUTCOME_SUCCESS: Final = "SUCCESS"
+COLLECTION_CREATED_ACTION: Final = audit.COLLECTION_CREATED
+COLLECTION_UPDATED_ACTION: Final = audit.COLLECTION_UPDATED
+COLLECTION_ARCHIVED_ACTION: Final = audit.COLLECTION_ARCHIVED
+COLLECTION_ATTACHED_ACTION: Final = audit.COLLECTION_DOCUMENT_ATTACHED
+COLLECTION_DETACHED_ACTION: Final = audit.COLLECTION_DOCUMENT_DETACHED
+OUTCOME_SUCCESS: Final = audit.SUCCESS
 
 _NOT_FOUND_COLLECTION: Final = "Collection not found."
 _NOT_FOUND_DOCUMENT: Final = "Document not found."
@@ -164,6 +166,7 @@ class CollectionService:
     ) -> None:
         self._session_factory = session_factory
         self._hooks = hooks or CollectionHooks()
+        self._recorder = AuditRecorder(session_factory)
 
     # ------------------------------------------------------------------ helpers
 
@@ -397,7 +400,16 @@ class CollectionService:
             row = CollectionLifecycleRepository(session).get_managed(
                 identity, collection_id, lock=False
             )
-            return None if row is None else _view(row)
+            view = None if row is None else _view(row)
+        if view is None:
+            self._recorder.record_denied(
+                identity, metadata={"action": "collection_read"}, collection_id=collection_id
+            )
+            return None
+        self._recorder.record_read(
+            identity, action=audit.COLLECTION_READ, collection_id=collection_id
+        )
+        return view
 
     def list_collections(
         self,
@@ -419,6 +431,11 @@ class CollectionService:
             )
             page = rows[:limit]
             items = tuple(_view(row) for row in page)
+        self._recorder.record_read(
+            identity,
+            action=audit.COLLECTION_LISTED,
+            metadata={"page_size": str(limit), "result_count": str(len(items))},
+        )
         return PageResult(items=items, has_more=len(rows) > limit)
 
     def list_members(
@@ -439,24 +456,40 @@ class CollectionService:
             session.execute(_read_only())
             repo = CollectionLifecycleRepository(session)
             if repo.get_managed(identity, collection_id, lock=False) is None:
-                raise _not_found_collection()
-            reads = ReadRepository(session)
-            rows: list[DocumentPageRow] = reads.document_page(
-                identity,
-                doc_type=None,
-                reference=None,
-                collection_ids=(collection_id,),
-                after=after,
-                limit=limit + 1,
+                manageable = False
+                rows: list[DocumentPageRow] = []
+                items: tuple[DocumentRecord, ...] = ()
+            else:
+                manageable = True
+                reads = ReadRepository(session)
+                rows = reads.document_page(
+                    identity,
+                    doc_type=None,
+                    reference=None,
+                    collection_ids=(collection_id,),
+                    after=after,
+                    limit=limit + 1,
+                )
+                page = rows[:limit]
+                refs = reads.references_for(
+                    tenant_id=identity.tenant_id, document_ids=[r.document.id for r in page]
+                )
+                items = tuple(
+                    ReadService._document_record(row, tuple(refs.get(row.document.id, ())))
+                    for row in page
+                )
+        if not manageable:
+            # Denial audit runs after the read transaction ends; the caller still gets the 404.
+            self._recorder.record_denied(
+                identity, metadata={"action": "document_list"}, collection_id=collection_id
             )
-            page = rows[:limit]
-            refs = reads.references_for(
-                tenant_id=identity.tenant_id, document_ids=[r.document.id for r in page]
-            )
-            items = tuple(
-                ReadService._document_record(row, tuple(refs.get(row.document.id, ())))
-                for row in page
-            )
+            raise _not_found_collection()
+        self._recorder.record_read(
+            identity,
+            action=audit.DOCUMENT_LISTED,
+            collection_id=collection_id,
+            metadata={"page_size": str(limit), "result_count": str(len(items))},
+        )
         return PageResult(items=items, has_more=len(rows) > limit)
 
 

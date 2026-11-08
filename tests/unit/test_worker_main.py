@@ -265,6 +265,7 @@ def _settings_for(environment: str) -> Settings:
         return Settings(
             _env_file=None,
             environment="production",
+            audit_hash_key="test-audit-hash-key-0123456789abcdef-x",
             storage_backend="s3",
             parser_backend="docling",
             embedding_backend="bge_m3",

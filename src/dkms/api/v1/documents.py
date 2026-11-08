@@ -32,7 +32,9 @@ from dkms.api.v1._upload_common import (
     IDEMPOTENT_REPLAYED_HEADER,
     accepted_response,
     checked_idempotency_key,
+    reject_upload,
 )
+from dkms.application.upload_protocol import UploadError
 from dkms.config import Settings
 from dkms.domain.identity import IdentityContext
 
@@ -99,14 +101,14 @@ async def create_document(
         ),
     ],
 ) -> Response:
-    key = checked_idempotency_key(idempotency_key)
     try:
-        # Building the engine and object store may do blocking work: keep it off the loop.
-        documents = await run_in_threadpool(services.documents)
-    except ServicesNotConfiguredError:
-        raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
+        key = checked_idempotency_key(idempotency_key)
+        try:
+            # Building the engine and object store may do blocking work: keep it off the loop.
+            documents = await run_in_threadpool(services.documents)
+        except ServicesNotConfiguredError:
+            raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
 
-    try:
         async with receive_upload(
             request_body_chunks(request),
             content_type=request.headers.get("content-type"),
@@ -126,4 +128,8 @@ async def create_document(
     except UploadClientDisconnected:
         # The client is gone; temp files were already removed by receive_upload.
         return Response(status_code=CLIENT_CLOSED_REQUEST)
+    except (ProblemError, UploadError) as exc:
+        # Count and audit the rejection (short transaction), then return the same error.
+        await reject_upload(services, identity, exc)
+        raise
     return accepted_response(accepted)

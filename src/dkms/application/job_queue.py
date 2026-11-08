@@ -17,14 +17,18 @@ from __future__ import annotations
 
 import random
 import re
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
-from dkms.adapters.db.repositories import JobRepository
+from sqlalchemy.orm import Session
+
+from dkms.adapters.db.repositories import AuditRepository, JobRepository
 from dkms.application.unit_of_work import UnitOfWork
-from dkms.domain import ValidationError, validate_opaque_id
+from dkms.domain import ValidationError, audit, validate_opaque_id
+from dkms.domain.identity import SYSTEM_WORKER_USER_ID
 from dkms.domain.indexing import VersionIndexStatus
 from dkms.domain.jobs import JobLease, JobStatus, JobStep
 
@@ -93,6 +97,36 @@ def decide_failure(
         return FailureDecision(JobStatus.RETRY_WAIT, delay, version)
     version = None if has_active_generation else VersionIndexStatus.FAILED
     return FailureDecision(JobStatus.DEAD, None, version)
+
+
+def record_job_dead(
+    session: Session,
+    *,
+    job_id: UUID,
+    tenant_id: str,
+    document_id: UUID,
+    version_id: UUID,
+    code: str,
+    attempts: int,
+) -> None:
+    """JOB_DEAD audit, written in the caller's transaction (MVP-028b2).
+
+    The actor is the reserved ``system:worker`` identity and the request ID names the job. The row
+    commits or rolls back together with the DEAD transition. Metadata is the public code and the
+    attempt count only.
+    """
+    AuditRepository(session).insert(
+        event_id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        actor_user_id=SYSTEM_WORKER_USER_ID,
+        request_id=f"job-{job_id}",
+        action=audit.JOB_DEAD,
+        outcome=audit.FAILURE,
+        document_id=document_id,
+        document_version_id=version_id,
+        collection_id=None,
+        metadata={"code": code, "attempts": int(attempts)},
+    )
 
 
 def _validate_code(code: str) -> str:
@@ -191,6 +225,16 @@ class JobQueue:
                 changed = repo.mark_dead(lease, code=code)
             if changed != 1:
                 raise LeaseLost(lease.job_id)
+            if decision.job_status is JobStatus.DEAD:
+                record_job_dead(
+                    session,
+                    job_id=lease.job_id,
+                    tenant_id=lease.tenant_id,
+                    document_id=job["document_id"],
+                    version_id=job["document_version_id"],
+                    code=code,
+                    attempts=job["attempts"],
+                )
             if decision.version_status is not None:
                 repo.set_version_failure(
                     tenant_id=lease.tenant_id,
@@ -229,6 +273,15 @@ class JobQueue:
             changed = repo.reap_job(job_id=job_id, tenant_id=tenant_id, code=LEASE_EXPIRED_CODE)
             if changed != 1:
                 raise LeaseLost(job_id)
+            record_job_dead(
+                session,
+                job_id=job_id,
+                tenant_id=tenant_id,
+                document_id=job["document_id"],
+                version_id=version_id,
+                code=LEASE_EXPIRED_CODE,
+                attempts=job["attempts"],
+            )
             repo.fail_building_generations(tenant_id=tenant_id, job_id=job_id)
             repo.fail_building_extractions(tenant_id=tenant_id, job_id=job_id)
             if not has_active:

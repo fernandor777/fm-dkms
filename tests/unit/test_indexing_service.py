@@ -105,6 +105,9 @@ class FakeObjectStore:
     def stat(self, key: str) -> Any:  # pragma: no cover - not used by the service
         raise NotImplementedError
 
+    def ping(self) -> None:  # pragma: no cover - not used by the service
+        return None
+
 
 class _Reader:
     def __init__(self, data: bytes, store: FakeObjectStore) -> None:

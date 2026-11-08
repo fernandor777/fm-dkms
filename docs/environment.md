@@ -208,3 +208,31 @@ Ordering and credentials (MVP-006 review round 2):
   2 usage or configuration error. The default revision is `DKMS_EMBEDDING_MODEL_REVISION` from
   Settings. The command makes no network or model calls. `make seed-profiles` uses the dev DSN when
   `DKMS_MIGRATION_DATABASE_URL` is not exported.
+
+## Audit key, readiness and keyword-only mode (MVP-028c)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DKMS_AUDIT_HASH_KEY` | unset | Secret of at least 32 bytes for the keyed `query_hash` in `SEARCH_EXECUTED` audit rows. Required when `DKMS_ENVIRONMENT=production` (startup fails without it). Optional elsewhere: without it search audit rows carry no `query_hash`. Changing it breaks equality with earlier hashes. |
+| `DKMS_SEARCH_SEMANTIC_ENABLED` | `true` | `false` runs keyword-only: no query embedder is built and no model is loaded. `semantic` and `hybrid` return 503 `EMBEDDING_UNAVAILABLE`; `keyword` is unaffected. |
+| `DKMS_READINESS_TIMEOUT_SECONDS` | `2.0` | Wall-clock bound for each readiness check (`db`, `storage`, `models`). Positive, at most 30. |
+
+Operations notes:
+
+- **Liveness and readiness are different probes.** `GET /health/live` returns 200 whenever the process
+  serves HTTP, and it does not depend on any backend. Use it to restart a stuck process. Use
+  `GET /health/ready` to decide whether to send traffic. It is unauthenticated, lives outside `/v1`, and
+  answers 200 or 503 within about `DKMS_READINESS_TIMEOUT_SECONDS` per check.
+- **Reading a 503.** The body names each check: `db` (`SELECT 1` through the API engine), `storage` (bucket
+  HEAD), `models` (pinned embedding files present with the pinned sizes). Values are `ok`, `timeout`,
+  `unavailable`, `missing` or `disabled`. The body never contains hostnames, DSNs, bucket names or paths.
+  Check the API and worker logs for the exception class name recorded at `WARNING`.
+- **Keyword-only deployments.** Set `DKMS_SEARCH_SEMANTIC_ENABLED=false` on the API when the query
+  embedder must stay off (for example, while the BGE-M3 artifacts are being replaced). Readiness then
+  reports `models: disabled` and stays 200 with healthy database and storage. Clients that send
+  `semantic` or `hybrid` get 503 `EMBEDDING_UNAVAILABLE` and should retry with `keyword`. The setting
+  does not change the worker: indexing still needs the configured embedding backend and artifacts.
+- **Model artifacts.** The `models` check verifies presence and size only. It never hashes files, so it
+  stays inside the timeout. Full checksum verification is done when artifacts are installed or loaded.
+- **Logs.** Logs are JSON. Search audit and logs never include query text. The worker emits a periodic
+  `metrics_snapshot` log line. No metrics endpoint exists yet (see ADR 011).

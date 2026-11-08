@@ -50,3 +50,11 @@ class ObjectStore(Protocol):
     def iter_objects(self, prefix: str, *, older_than: datetime) -> Iterator[StoredObject]: ...
 
     def delete(self, key: str) -> None: ...  # internal cleanup only
+
+    def ping(self) -> None:
+        """Bounded reachability check of the bucket (readiness, MVP-028c).
+
+        Returns when the store answers; raises ``StorageUnavailable`` otherwise. Never returns
+        object data and never includes endpoints or bucket names in the error.
+        """
+        ...

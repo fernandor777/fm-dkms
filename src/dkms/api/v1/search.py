@@ -20,11 +20,14 @@ Query text is never logged. No answer is generated; ``snippet`` is plain text cu
 
 from __future__ import annotations
 
+from collections.abc import Callable, Coroutine
 from functools import partial
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 
 from dkms.adapters.db.scope import ScopeNotFound
 from dkms.api.dependencies import get_identity, get_services
@@ -39,7 +42,40 @@ from dkms.ports.embeddings import EmbeddingError, EmbeddingInputError
 
 __all__ = ["router", "snippet_for"]
 
-router = APIRouter()
+
+class _AuditedSearchRoute(APIRoute):
+    """Audits a search body rejected by schema validation (422) before the handler runs.
+
+    The 422 response itself is produced by the application's normal validation handler and is
+    unchanged. The audit is best effort: a failure here never alters the response.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def audited(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                await run_in_threadpool(partial(_record_invalid, request, exc.body))
+                raise
+
+        return audited
+
+
+def _record_invalid(request: Request, body: object) -> None:
+    """Best-effort SEARCH_EXECUTED for a rejected body. Only runs with a resolvable identity."""
+    try:
+        identity = get_identity(request)
+        services: ServiceContainer = get_services(request)
+        if not isinstance(body, dict):
+            body = {}
+        services.search().record_invalid_request(identity, body)
+    except Exception:
+        return
+
+
+router = APIRouter(route_class=_AuditedSearchRoute)
 
 SCOPE_NOT_FOUND_DETAIL: Final = "Search scope not found."
 EMBEDDING_UNAVAILABLE_DETAIL: Final = (

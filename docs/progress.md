@@ -369,3 +369,12 @@ Validation: for 5404f8b make check exit 0, make test-unit 1530 passed, make test
 Observed (not guaranteed): lexical accent folding is on for the spanish config only; the und (simple) config does not fold accents.
 Not run / blockers: the cold BGE-M3 load may exceed the 10 s query timeout (review finding, not measured); no real-model run through the search endpoint.
 Next: MVP-028
+
+Issue: MVP-028 Complete audit, health and operational telemetry (028a telemetry, 028b1 audit vocabulary/read/upload audits, 028b2 search audit/JOB_DEAD/metrics hooks, 028c readiness/keyword-only/ADR 011)
+Status: ACCEPTED
+Driver: Sonnet 5.5; Workers: Haiku 5.5 medium (general-purpose agent), no escalations. Driver fixes: unreachable duplicate return in domain/audit.query_hash; missing db_engine fixture in tests/integration/test_readiness_028c.py.
+Files: telemetry/{logging,metrics}.py, domain/audit.py, application/{audit_recorder,job_gauges}.py, api/v1/health.py (GET /health/ready), ObjectStore.ping, config (audit_hash_key, search_semantic_enabled, readiness_timeout_seconds), docs/adr/011, docs/{api,contracts,environment}.md.
+Contracts changed: additive GET /health/ready; audit action vocabulary (SEARCH_EXECUTED, JOB_DEAD, UPLOAD_REJECTED, read actions); DKMS_AUDIT_HASH_KEY (>=32 bytes, required in production).
+Validation: make check exit 0; make test-unit 1656 passed; make test-integration 689 passed exit 0 (.ci-logs/mvp-028c/driver-integration.log).
+Decisions/limits: readiness models check verifies presence and size only (full SHA at load, ADR 011); log lines carry exception type, not tracebacks; metrics have no exposition endpoint (log snapshot in worker loop only, deferred per ADR 011); ACCESS_DENIED rows keep opaque requested IDs; only search_cited is audited. No real BGE-M3 readiness run (MVP-031).
+Next: MVP-029

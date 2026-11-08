@@ -1,14 +1,185 @@
-"""Liveness probe. Must not depend on DB, S3, or models (readiness is MVP-028)."""
+"""Health probes (plan sections 7.1 and 8.4, MVP-028c).
 
-from typing import Final
+``GET /health/live`` is dependency-free: it never touches the database, object store or models.
 
-from fastapi import APIRouter
+``GET /health/ready`` is unauthenticated and outside ``/v1``. Its three checks run concurrently,
+each bounded by ``Settings.readiness_timeout_seconds``:
+
+- ``db``: ``SELECT 1`` through the container's shared engine (short transaction, no model I/O).
+- ``storage``: ``ObjectStore.ping()`` (bucket HEAD with the adapter's own timeouts).
+- ``models``: presence and size of the pinned embedding artifacts listed in the manifest. No
+  hashing, no weight load, no network. ``disabled`` when keyword-only mode is configured
+  (``search_semantic_enabled=false``) or the fake embedding backend is used.
+
+Result vocabulary: ``ok | timeout | unavailable | missing | disabled``. 200 with status ``ok`` when
+every check is ``ok`` or ``disabled``; otherwise 503 with status ``unavailable``. Bodies never carry
+exception text, DSNs, endpoints, bucket names, object keys or filesystem paths.
+
+A worker thread cannot be cancelled, so a timed-out probe may keep running. ``ReadinessGate`` allows
+one such abandoned probe per check: while it is still running, later calls report ``timeout``
+without starting another thread.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Final, Literal
+
+import anyio
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from dkms.api.services import ServiceContainer
+from dkms.config import EMBEDDING_MODEL_ID, EMBEDDING_MODEL_REVISION, Settings
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["health"])
 
 _LIVE_BODY: Final = {"status": "ok"}
 
+OK: Final = "ok"
+TIMEOUT: Final = "timeout"
+UNAVAILABLE: Final = "unavailable"
+MISSING: Final = "missing"
+DISABLED: Final = "disabled"
+
+CHECK_NAMES: Final = ("db", "storage", "models")
+_PASSING: Final = frozenset({OK, DISABLED})
+
+CheckResult = Literal["ok", "timeout", "unavailable", "missing", "disabled"]
+
+
+class ReadinessBody(BaseModel):
+    """Body of GET /health/ready (200 when status is ok, 503 when unavailable)."""
+
+    status: Literal["ok", "unavailable"]
+    checks: dict[str, CheckResult]
+
+
+class ReadinessGate:
+    """Names of checks whose probe thread is still running after an earlier timeout."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._busy: set[str] = set()
+
+    def acquire(self, name: str) -> bool:
+        with self._lock:
+            if name in self._busy:
+                return False
+            self._busy.add(name)
+            return True
+
+    def release(self, name: str) -> None:
+        with self._lock:
+            self._busy.discard(name)
+
+
+_FALLBACK_GATE: Final = ReadinessGate()
+
 
 @router.get("/health/live")
 def live() -> dict[str, str]:
-    return dict(_LIVE_BODY)
+    return {"status": "ok"}
+
+
+def models_status(settings: Settings) -> str:
+    """Presence and size of the pinned embedding artifacts. Never hashes, loads or downloads."""
+    if not settings.search_semantic_enabled or settings.embedding_backend == "fake":
+        return DISABLED
+    from dkms.model_artifacts.manifest import ManifestError, default_model_dir, load_manifest
+
+    if (
+        settings.embedding_model_id != EMBEDDING_MODEL_ID
+        or settings.embedding_model_revision != EMBEDDING_MODEL_REVISION
+    ):
+        return UNAVAILABLE
+    manifest_path: Path = settings.embedding_manifest_path
+    if not manifest_path.is_file():
+        return MISSING
+    try:
+        manifest = load_manifest(manifest_path)
+    except ManifestError:
+        return UNAVAILABLE
+    dest = default_model_dir(settings.models_dir, manifest)
+    status = OK
+    for expected in manifest.files:
+        target = dest / expected.path
+        if not target.exists() and not target.is_symlink():
+            return MISSING
+        if not target.is_file() or target.stat().st_size != expected.size_bytes:
+            status = UNAVAILABLE
+    return status
+
+
+def _execute(name: str, probe: Callable[[], str], gate: ReadinessGate) -> str:
+    """Worker-thread body: never raises; only the exception class name is logged."""
+    try:
+        return probe()
+    except Exception as exc:
+        logger.warning("readiness check failed check=%s error=%s", name, type(exc).__name__)
+        return UNAVAILABLE
+    finally:
+        gate.release(name)
+
+
+async def _bounded(name: str, probe: Callable[[], str], timeout: float, gate: ReadinessGate) -> str:
+    if not gate.acquire(name):
+        return TIMEOUT
+    try:
+        with anyio.fail_after(timeout):
+            return await anyio.to_thread.run_sync(
+                _execute, name, probe, gate, abandon_on_cancel=True
+            )
+    except TimeoutError:
+        logger.warning("readiness check timed out check=%s", name)
+        return TIMEOUT
+
+
+async def _evaluate(
+    probes: dict[str, Callable[[], str]], timeout: float, gate: ReadinessGate
+) -> dict[str, str]:
+    results: dict[str, str] = {}
+
+    async def run(name: str) -> None:
+        results[name] = await _bounded(name, probes[name], timeout, gate)
+
+    async with anyio.create_task_group() as group:
+        for name in CHECK_NAMES:
+            group.start_soon(run, name)
+    return {name: results[name] for name in CHECK_NAMES}
+
+
+@router.get(
+    "/health/ready",
+    response_model=ReadinessBody,
+    responses={503: {"model": ReadinessBody, "description": "At least one check is not ok"}},
+    summary="Readiness: bounded database, object storage and model-artifact checks",
+)
+async def ready(request: Request) -> JSONResponse:
+    settings: Settings = request.app.state.settings
+    services: ServiceContainer = request.app.state.services
+    gate: ReadinessGate = getattr(request.app.state, "readiness_gate", None) or _FALLBACK_GATE
+
+    def db_probe() -> str:
+        services.probe_database()
+        return OK
+
+    def storage_probe() -> str:
+        services.probe_storage()
+        return OK
+
+    probes: dict[str, Callable[[], str]] = {
+        "db": db_probe,
+        "storage": storage_probe,
+        "models": lambda: models_status(settings),
+    }
+    checks = await _evaluate(probes, settings.readiness_timeout_seconds, gate)
+    passing = all(value in _PASSING for value in checks.values())
+    body = {"status": OK if passing else UNAVAILABLE, "checks": checks}
+    return JSONResponse(body, status_code=200 if passing else 503)

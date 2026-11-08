@@ -228,7 +228,11 @@ class Env:
             "references": "SELECT count(*) FROM document_references WHERE tenant_id = :t",
             "memberships": "SELECT count(*) FROM collection_documents WHERE tenant_id = :t",
             "jobs": "SELECT count(*) FROM processing_jobs WHERE tenant_id = :t",
-            "audit": "SELECT count(*) FROM audit_events WHERE tenant_id = :t",
+            # Mutation audits only: UPLOAD_REJECTED rows (MVP-028b1) are written by rejections.
+            "audit": (
+                "SELECT count(*) FROM audit_events "
+                "WHERE tenant_id = :t AND action <> 'UPLOAD_REJECTED'"
+            ),
             "operations": "SELECT count(*) FROM upload_operations WHERE tenant_id = :t",
         }
         return {name: int(self.scalar(sql)) for name, sql in queries.items()}

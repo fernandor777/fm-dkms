@@ -20,7 +20,8 @@ import logging
 import math
 import queue
 import threading
-from collections.abc import Callable, Generator, Sequence
+import time
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Final, cast
@@ -42,22 +43,27 @@ from dkms.adapters.db.postgres_vector import (
     vector_candidates,
 )
 from dkms.adapters.db.scope import (
+    ScopeNotFound,
     SearchScope,
     hydrate_chunks_stmt,
     resolve_scope,
     search_read_transaction,
 )
 from dkms.adapters.embeddings.bge_m3 import EMBEDDING_DIMENSIONS, NORM_TOLERANCE
-from dkms.domain import JsonValue
+from dkms.application.audit_recorder import AuditRecorder
+from dkms.domain import JsonValue, ValidationError, audit
+from dkms.domain.audit import query_hash
 from dkms.domain.fusion import fuse_rrf
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import ScoreType, SearchCommand, SearchMode, validate_search_command
 from dkms.ports.embeddings import (
     EmbeddingError,
+    EmbeddingInputError,
     EmbeddingProvider,
     EmbeddingUnavailable,
     check_profile_matches,
 )
+from dkms.telemetry.metrics import SEARCH_FAILURES_TOTAL, SEARCH_LATENCY_SECONDS
 
 __all__ = [
     "CandidateSet",
@@ -240,6 +246,55 @@ QUERY_EMBEDDING_BUSY_MESSAGE: Final = "query embedding capacity is busy; retry l
 
 logger = logging.getLogger("dkms.application.search")
 
+_warned_missing_audit_key = False
+_warned_lock = threading.Lock()
+
+
+def _warn_missing_audit_key_once() -> None:
+    """One WARNING per process when no audit hash key is configured (search rows lack a hash)."""
+    global _warned_missing_audit_key
+    with _warned_lock:
+        if _warned_missing_audit_key:
+            return
+        _warned_missing_audit_key = True
+    logger.warning("DKMS_AUDIT_HASH_KEY is not set: SEARCH_EXECUTED audit rows carry no query_hash")
+
+
+def _failure_class(exc: Exception) -> tuple[str, str, str | None]:
+    """``(outcome, outcome_code, failure_reason)`` for a search that raised.
+
+    The reason is one of the closed ``dkms_search_failures_total`` values, or None for a scope
+    denial (audited as DENIED, not counted as a failure).
+    """
+    if isinstance(exc, ScopeNotFound):
+        return audit.DENIED, "NOT_FOUND", None
+    if isinstance(exc, EmbeddingInputError):
+        return audit.FAILURE, "VALIDATION_ERROR", "invalid"
+    if isinstance(exc, ValidationError):
+        return audit.FAILURE, "VALIDATION_ERROR", "invalid"
+    if isinstance(exc, EmbeddingError):
+        return audit.FAILURE, "EMBEDDING_UNAVAILABLE", "embedding_unavailable"
+    return audit.FAILURE, "INTERNAL_ERROR", "internal"
+
+
+_MODE_VALUES: Final = frozenset(mode.value for mode in SearchMode)
+_COUNT_KEYS: Final = ("collection_ids", "document_types", "reference", "version_ids")
+
+
+def _list_len(value: object) -> int:
+    return len(value) if isinstance(value, list) else 0
+
+
+def _filter_counts(command: SearchCommand) -> dict[str, int]:
+    """Integer counts of each filter, never the filter values themselves."""
+    filters = command.filters
+    return {
+        "collection_ids": len(filters.collection_ids or ()),
+        "document_types": len(filters.document_types),
+        "reference": 1 if filters.reference_type is not None else 0,
+        "version_ids": len(filters.version_ids),
+    }
+
 
 class _QueryEmbedding:
     """Outcome slot shared between the requester and its embedding job."""
@@ -319,9 +374,13 @@ class SearchService:
         embedder: EmbeddingProvider | None,
         embedding_timeout_seconds: float = DEFAULT_EMBEDDING_TIMEOUT_SECONDS,
         embedding_max_inflight: int = DEFAULT_EMBEDDING_MAX_INFLIGHT,
+        audit_hash_key: bytes | None = None,
     ) -> None:
         """``embedding_timeout_seconds`` is the SERVICE wait; build it with
         :func:`service_embedding_timeout` from the provider's query timeout so it always exceeds it.
+
+        ``audit_hash_key`` keys the query hash in SEARCH_EXECUTED rows. Without it those rows carry
+        no hash (one WARNING per process).
         """
         if embedding_timeout_seconds <= 0:
             raise ValueError("embedding_timeout_seconds must be positive")
@@ -329,6 +388,10 @@ class SearchService:
         self._embedder = embedder
         self._timeout = embedding_timeout_seconds
         self._pool = _QueryEmbeddingPool(embedding_max_inflight)
+        self._recorder = AuditRecorder(session_factory)
+        self._audit_key = audit_hash_key
+        if audit_hash_key is None:
+            _warn_missing_audit_key_once()
 
     @property
     def embedding_timeout_seconds(self) -> float:
@@ -372,7 +435,105 @@ class SearchService:
         Hydration re-applies the same scope through ``hydrate_chunks_stmt``, so a chunk that left
         the scope between candidate selection and hydration cannot appear (it is dropped), and
         nothing else changes. The fused order is kept and each chunk appears once.
+
+        Every call ends with one SEARCH_EXECUTED audit (its own short transaction, never raising),
+        a latency observation and, on failure, a failure count. The reply is never changed by them.
         """
+        started = time.perf_counter()
+        try:
+            cited = self._search_cited(identity, command)
+        except Exception as exc:
+            outcome, code, reason = _failure_class(exc)
+            self._finish(identity, command, started, outcome, code, reason, result_count=0)
+            raise
+        self._finish(identity, command, started, audit.SUCCESS, "OK", None, result_count=len(cited))
+        return cited
+
+    def _finish(
+        self,
+        identity: IdentityContext,
+        command: SearchCommand,
+        started: float,
+        outcome: str,
+        code: str,
+        reason: str | None,
+        *,
+        result_count: int,
+    ) -> None:
+        """Metrics and the SEARCH_EXECUTED audit for one request. Never raises."""
+        elapsed = time.perf_counter() - started
+        try:
+            SEARCH_LATENCY_SECONDS.observe(elapsed, {"mode": command.mode})
+        except ValueError:  # a mode outside the declared label set was rejected upstream
+            pass
+        if reason is not None:
+            SEARCH_FAILURES_TOTAL.inc({"reason": reason})
+        try:
+            digest = (
+                query_hash(self._audit_key, identity.tenant_id, command.query)
+                if self._audit_key is not None
+                else None
+            )
+        except Exception:
+            digest = None
+        self._recorder.record_search(
+            identity,
+            mode=command.mode,
+            limit=command.limit,
+            result_count=result_count,
+            outcome=outcome,
+            outcome_code=code,
+            query_len=len(command.query),
+            query_hash=digest,
+            filter_counts=_filter_counts(command),
+        )
+
+    def record_invalid_request(self, identity: IdentityContext, body: Mapping[str, object]) -> None:
+        """SEARCH_EXECUTED FAILURE (VALIDATION_ERROR) for a body rejected before the service (422).
+
+        The route calls this when schema validation fails, so the raw body is only read defensively:
+        the query is hashed or counted, never stored, and every other field is coerced to a safe
+        value (unknown modes become ``invalid``). Never raises.
+        """
+        try:
+            query = body.get("query")
+            query_text = query if isinstance(query, str) else ""
+            raw_mode = body.get("mode", SearchMode.HYBRID.value)
+            mode = raw_mode if raw_mode in _MODE_VALUES else "invalid"
+            raw_limit = body.get("limit")
+            limit = (
+                raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else 0
+            )
+            filters = body.get("filters")
+            filters = filters if isinstance(filters, Mapping) else {}
+            counts = {
+                "collection_ids": _list_len(filters.get("collection_ids")),
+                "document_types": _list_len(filters.get("document_types")),
+                "reference": 1 if filters.get("reference_type") else 0,
+                "version_ids": _list_len(filters.get("version_ids")),
+            }
+            digest = (
+                query_hash(self._audit_key, identity.tenant_id, query_text)
+                if self._audit_key is not None
+                else None
+            )
+        except Exception:
+            digest = None
+            mode, limit, query_text, counts = "invalid", 0, "", dict.fromkeys(_COUNT_KEYS, 0)
+        SEARCH_FAILURES_TOTAL.inc({"reason": "invalid"})
+        self._recorder.record_search(
+            identity,
+            mode=mode,
+            limit=limit,
+            result_count=0,
+            outcome=audit.FAILURE,
+            outcome_code="VALIDATION_ERROR",
+            query_len=len(query_text),
+            query_hash=digest,
+            filter_counts=counts,
+        )
+
+    def _search_cited(self, identity: IdentityContext, command: SearchCommand) -> list[CitedChunk]:
         with self._ranked_snapshot(identity, command) as (session, candidates, hits):
             if not hits:
                 return []

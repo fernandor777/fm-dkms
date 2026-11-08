@@ -316,3 +316,34 @@ Query embedding: `semantic` and `hybrid` need the query-side provider. It is bui
 `fake` for local, non-production contract checks only (the labelled deterministic fake). If the manifest
 or model is missing, semantic and hybrid return 503 and keyword still works. The model is not loaded
 at application start.
+
+## GET /health/live and GET /health/ready (MVP-028c)
+
+Both probes are unauthenticated and outside `/v1`. They take no identity headers. Responses are
+`application/json`. Each response carries `X-Request-ID`.
+
+- **`GET /health/live`** always returns `200 {"status":"ok"}` while the process serves HTTP. It does not
+  touch the database, object storage or models.
+- **`GET /health/ready`** runs three checks concurrently, each bounded by `DKMS_READINESS_TIMEOUT_SECONDS`:
+
+| Check | What it does | Values |
+|---|---|---|
+| `db` | `SELECT 1` through the API engine | `ok`, `timeout`, `unavailable` |
+| `storage` | bucket HEAD through the object-store port | `ok`, `timeout`, `unavailable` |
+| `models` | pinned embedding files present with pinned sizes; no hashing, no load, no network | `ok`, `missing`, `unavailable`, `timeout`, `disabled` |
+
+`disabled` appears for `models` only, when `DKMS_SEARCH_SEMANTIC_ENABLED=false` or the fake embedding backend
+is used. It does not fail readiness.
+
+Responses:
+
+- `200` when every check is `ok` or `disabled`: `{"status":"ok","checks":{"db":"ok","storage":"ok","models":"ok"}}`
+- `503` otherwise: `{"status":"unavailable","checks":{"db":"unavailable","storage":"ok","models":"ok"}}`
+
+Bodies contain only the status and the check values. They never include exception text, DSNs, endpoints,
+bucket names, object keys or filesystem paths. The OpenAPI snapshot is
+`tests/contract/snapshots/health_ready_operation.json`.
+
+Keyword-only mode: with `DKMS_SEARCH_SEMANTIC_ENABLED=false`, `POST /v1/knowledge/search` answers
+`keyword` with 200, and `semantic` and `hybrid` with 503 `EMBEDDING_UNAVAILABLE`. There is no fallback to
+keyword results.

@@ -21,6 +21,7 @@ EMBEDDING_MODEL_ID = "BAAI/bge-m3"
 EMBEDDING_MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 
 REDACTED = "**********"
+MIN_AUDIT_HASH_KEY_BYTES = 32
 
 
 class Settings(BaseSettings):
@@ -65,6 +66,16 @@ class Settings(BaseSettings):
     # Search limits -------------------------------------------------------
     search_max_query_chars: int = Field(default=2000, gt=0)
     search_max_limit: int = Field(default=50, gt=0)
+    # Keyword-only mode (MVP-028c): when false, semantic/hybrid search fail at once with 503
+    # EMBEDDING_UNAVAILABLE without loading any model; keyword search is unaffected. Readiness
+    # reports the models check as ``disabled``. Production default stays true.
+    search_semantic_enabled: bool = True
+    # Keyed hash of search query text for SEARCH_EXECUTED audit rows (MVP-028b2). Optional outside
+    # production; required in production. When unset, search audit rows carry no query_hash.
+    audit_hash_key: SecretStr | None = None
+
+    # Readiness (GET /health/ready, MVP-028c): per-check wall-clock bound for db, storage, models.
+    readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
     # Worker limits -------------------------------------------------------
     worker_lease_seconds: int = Field(default=300, gt=0)
@@ -112,6 +123,16 @@ class Settings(BaseSettings):
                 )
             if self.debug:
                 raise ValueError("DKMS_DEBUG must be false when DKMS_ENVIRONMENT=production")
+            if self.audit_hash_key is None:
+                raise ValueError("DKMS_AUDIT_HASH_KEY is required when DKMS_ENVIRONMENT=production")
+        if (
+            self.audit_hash_key is not None
+            and len(self.audit_hash_key.get_secret_value().encode("utf-8"))
+            < MIN_AUDIT_HASH_KEY_BYTES
+        ):
+            raise ValueError(
+                f"DKMS_AUDIT_HASH_KEY must be at least {MIN_AUDIT_HASH_KEY_BYTES} bytes"
+            )
         if self.worker_heartbeat_seconds >= self.worker_lease_seconds:
             raise ValueError(
                 "DKMS_WORKER_HEARTBEAT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"

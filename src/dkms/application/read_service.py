@@ -50,7 +50,9 @@ from dkms.adapters.db.repositories import AuditRepository
 from dkms.adapters.db.repositories.processing import ActiveEvidence, ProcessingRepository
 from dkms.adapters.db.repositories.reads import DocumentPageRow, ReadRepository, VersionPageRow
 from dkms.adapters.parsing.artifact import ArtifactError, CanonicalArtifact, load_artifact
+from dkms.application.audit_recorder import AuditRecorder
 from dkms.config import Settings
+from dkms.domain import audit
 from dkms.domain.collections import CollectionStatus
 from dkms.domain.documents import (
     DocumentLifecycleStatus,
@@ -69,6 +71,7 @@ from dkms.ports.object_store import (
     StorageNotFound,
     StorageUnavailable,
 )
+from dkms.telemetry.metrics import AUDIT_WRITE_FAILURES_TOTAL
 
 __all__ = [
     "ACCESS_DENIED_ACTION",
@@ -91,12 +94,12 @@ __all__ = [
 
 logger = logging.getLogger("dkms.application.read")
 
-ACCESS_DENIED_ACTION: Final = "ACCESS_DENIED"
-VERSION_DOWNLOADED_ACTION: Final = "VERSION_DOWNLOADED"
-DOWNLOAD_FAILED_ACTION: Final = "DOWNLOAD_FAILED"
-OUTCOME_SUCCESS: Final = "SUCCESS"
-OUTCOME_FAILURE: Final = "FAILURE"
-OUTCOME_DENIED: Final = "DENIED"
+ACCESS_DENIED_ACTION: Final = audit.ACCESS_DENIED
+VERSION_DOWNLOADED_ACTION: Final = audit.VERSION_DOWNLOADED
+DOWNLOAD_FAILED_ACTION: Final = audit.DOWNLOAD_FAILED
+OUTCOME_SUCCESS: Final = audit.SUCCESS
+OUTCOME_FAILURE: Final = audit.FAILURE
+OUTCOME_DENIED: Final = audit.DENIED
 
 REASON_OBJECT_MISSING: Final = "object_missing"
 REASON_OBJECT_INVALID: Final = "object_invalid"
@@ -260,6 +263,7 @@ class ReadService:
         self._store = store
         self._settings = settings
         self._artifact_cache = _ArtifactCache()
+        self._recorder = AuditRecorder(session_factory)
 
     # ------------------------------------------------------------------ helpers
 
@@ -377,6 +381,11 @@ class ReadService:
             items = tuple(
                 self._document_record(row, tuple(refs.get(row.document.id, ()))) for row in page
             )
+        self._recorder.record_read(
+            identity,
+            action=audit.DOCUMENT_LISTED,
+            metadata=_list_metadata(limit, len(items)),
+        )
         return PageResult(items=items, has_more=has_more)
 
     def get_document(self, identity: IdentityContext, document_id: UUID) -> DocumentRecord | None:
@@ -385,9 +394,21 @@ class ReadService:
             repo = ReadRepository(session)
             row = repo.document_detail(identity, document_id)
             if row is None:
-                return None
-            refs = repo.references_for(tenant_id=identity.tenant_id, document_ids=[document_id])
-            return self._document_record(row, tuple(refs.get(document_id, ())))
+                denied = True
+            else:
+                denied = False
+                refs = repo.references_for(tenant_id=identity.tenant_id, document_ids=[document_id])
+                record = self._document_record(row, tuple(refs.get(document_id, ())))
+        if denied:
+            self._record_denied(identity, document_id, None, action="document_read")
+            return None
+        self._recorder.record_read(
+            identity,
+            action=audit.DOCUMENT_READ,
+            document_id=document_id,
+            metadata={"result_count": "1"},
+        )
+        return record
 
     def list_versions(
         self,
@@ -400,13 +421,23 @@ class ReadService:
         """Version history, newest first. None when the document is missing or not readable."""
         with self._read_transaction() as session:
             repo = ReadRepository(session)
-            if not repo.is_readable_document(identity, document_id):
-                return None
-            rows: list[VersionPageRow] = repo.version_page(
-                identity, document_id, after=after, limit=limit + 1
+            readable = repo.is_readable_document(identity, document_id)
+            rows: list[VersionPageRow] = (
+                repo.version_page(identity, document_id, after=after, limit=limit + 1)
+                if readable
+                else []
             )
+        if not readable:
+            self._record_denied(identity, document_id, None, action="version_list")
+            return None
         has_more = len(rows) > limit
         items = tuple(_version_record(row) for row in rows[:limit])
+        self._recorder.record_read(
+            identity,
+            action=audit.VERSION_LISTED,
+            document_id=document_id,
+            metadata=_list_metadata(limit, len(items)),
+        )
         return PageResult(items=items, has_more=has_more)
 
     # ----------------------------------------------------- processing and evidence
@@ -450,6 +481,14 @@ class ReadService:
                 )
         if not readable:
             self._record_denied(identity, document_id, None, action="processing")
+        if record is None:
+            return None
+        self._recorder.record_read(
+            identity,
+            action=audit.PROCESSING_READ,
+            document_id=document_id,
+            metadata=_list_metadata(limit, len(record.versions.items)),
+        )
         return record
 
     def extraction(
@@ -483,6 +522,13 @@ class ReadService:
                 source_locator=dict(block.source_locator),
             )
             for index, block in enumerate(selected[:limit])
+        )
+        self._recorder.record_read(
+            identity,
+            action=audit.EXTRACTION_READ,
+            document_id=document_id,
+            version_id=version_id,
+            metadata=_list_metadata(limit, len(blocks)),
         )
         return ExtractionRecord(
             version_id=evidence.version_id,
@@ -535,6 +581,13 @@ class ReadService:
             raise ReadError("INDEX_NOT_READY", 409, _INDEX_NOT_READY_DETAIL)
         has_more = len(rows) > limit
         items = tuple(_chunk_record(row) for row in rows[:limit])
+        self._recorder.record_read(
+            identity,
+            action=audit.CHUNKS_READ,
+            document_id=document_id,
+            version_id=version_id,
+            metadata=_list_metadata(limit, len(items)),
+        )
         return PageResult(items=items, has_more=has_more)
 
     def _active_evidence(
@@ -663,6 +716,7 @@ class ReadService:
                     metadata={"action": action},
                 )
         except Exception as exc:
+            AUDIT_WRITE_FAILURES_TOTAL.inc()
             logger.error(
                 "denied-download audit failed request_id=%s error=%s",
                 identity.request_id,
@@ -737,6 +791,11 @@ class ReadService:
         if isinstance(exc, StorageError):
             return REASON_OBJECT_INVALID
         return REASON_STREAM_ERROR
+
+
+def _list_metadata(limit: int, result_count: int) -> dict[str, str]:
+    """Allowlisted read metadata: page size and result count only."""
+    return {"page_size": str(limit), "result_count": str(result_count)}
 
 
 def _version_record(row: VersionPageRow) -> VersionRecord:

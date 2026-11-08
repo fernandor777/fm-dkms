@@ -1,0 +1,69 @@
+{
+  "operation": {
+    "get": {
+      "operationId": "ready_health_ready_get",
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadinessBody"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "503": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadinessBody"
+              }
+            }
+          },
+          "description": "At least one check is not ok"
+        }
+      },
+      "summary": "Readiness: bounded database, object storage and model-artifact checks",
+      "tags": [
+        "health"
+      ]
+    }
+  },
+  "path": "/health/ready",
+  "schemas": {
+    "ReadinessBody": {
+      "description": "Body of GET /health/ready (200 when status is ok, 503 when unavailable).",
+      "properties": {
+        "checks": {
+          "additionalProperties": {
+            "enum": [
+              "ok",
+              "timeout",
+              "unavailable",
+              "missing",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "title": "Checks",
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "unavailable"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "checks"
+      ],
+      "title": "ReadinessBody",
+      "type": "object"
+    }
+  }
+}

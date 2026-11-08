@@ -31,9 +31,11 @@ from pydantic import ValidationError
 
 from dkms.adapters.db.session import DatabaseNotConfiguredError, build_engine, build_sessionmaker
 from dkms.adapters.embeddings.bge_m3 import BgeM3EmbeddingProvider
+from dkms.application.job_gauges import MetricsSampler
 from dkms.application.job_queue import JobQueue
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
+from dkms.telemetry.logging import configure_logging
 from dkms.worker.handlers import BlockingTestHandler, JobHandler
 from dkms.worker.scheduler import SHUTDOWN_DEADLINE_SECONDS, Scheduler
 from dkms.worker.subprocess_parser import sweep_stale_parse_dirs
@@ -193,11 +195,7 @@ def _describe_validation_error(exc: ValidationError) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-        stream=sys.stderr,
-    )
+    configure_logging(level="INFO", json=True)
     try:
         settings = Settings()
         engine = build_engine(settings)
@@ -238,6 +236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             heartbeat_seconds=float(settings.worker_heartbeat_seconds),
             stop=stop,
             shutdown_deadline_seconds=deadline,
+            on_tick=MetricsSampler(build_sessionmaker(engine)),
         )
         mode = "once" if args.once else "continuous"
         logger.info("worker started worker_id=%s mode=%s", worker_id, mode)

@@ -119,7 +119,14 @@ def test_create_app_import_has_no_heavy_or_cloud_modules() -> None:
 
 
 def test_unconfigured_services_return_sanitized_500_problem() -> None:
-    app = _app(None, Settings(_env_file=None, environment="production"))
+    app = _app(
+        None,
+        Settings(
+            _env_file=None,
+            environment="production",
+            audit_hash_key="test-audit-hash-key-0123456789abcdef-x",
+        ),
+    )
     response = _post(app)
     assert response.status_code == 500
     body = response.json()

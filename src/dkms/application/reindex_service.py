@@ -35,6 +35,7 @@ from dkms.adapters.db.repositories import AuditRepository, DocumentRepository, J
 from dkms.adapters.db.repositories.jobs import is_active_job_conflict
 from dkms.application.pipeline import compute_pipeline_fingerprint
 from dkms.config import Settings
+from dkms.domain import audit
 from dkms.domain.identity import IdentityContext
 
 __all__ = [
@@ -44,8 +45,8 @@ __all__ = [
     "ReindexService",
 ]
 
-REINDEX_REQUESTED_ACTION: Final = "REINDEX_REQUESTED"
-OUTCOME_SUCCESS: Final = "SUCCESS"
+REINDEX_REQUESTED_ACTION: Final = audit.REINDEX_REQUESTED
+OUTCOME_SUCCESS: Final = audit.SUCCESS
 CODE_DOCUMENT_NOT_FOUND: Final = "DOCUMENT_NOT_FOUND"
 CODE_REINDEX_ALREADY_RUNNING: Final = "REINDEX_ALREADY_RUNNING"
 

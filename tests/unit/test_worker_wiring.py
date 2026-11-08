@@ -81,6 +81,7 @@ def test_fake_provider_is_not_constructible_in_production() -> None:
     settings = Settings(
         _env_file=None,
         environment="production",
+        audit_hash_key="test-audit-hash-key-0123456789abcdef-x",
         storage_backend="s3",
         parser_backend="docling",
         embedding_backend="bge_m3",

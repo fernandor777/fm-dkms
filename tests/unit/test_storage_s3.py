@@ -692,3 +692,46 @@ def test_body_exact_size_reads_to_end_without_error() -> None:
         while chunk := stream.read(1000):
             out += chunk
     assert out == DATA
+
+
+# --- readiness ping (MVP-028c) ---------------------------------------------------------------
+
+
+def test_ping_heads_the_bucket_and_returns_none() -> None:
+    store, stubber = _store_with_stubber()
+    stubber.add_response("head_bucket", {}, {"Bucket": BUCKET})
+    with stubber:
+        assert store.ping() is None
+    stubber.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _client_error("NoSuchBucket", 404),
+        _client_error("AccessDenied", 403),
+        _client_error("SlowDown", 503),
+    ],
+)
+def test_ping_bucket_errors_map_to_unavailable_without_bucket_name(error: ClientError) -> None:
+    store, mock = _store_with_mock()
+    mock.head_bucket.side_effect = error
+    with pytest.raises(StorageUnavailable) as info:
+        store.ping()
+    assert str(info.value) == "object storage is unavailable"
+    assert BUCKET not in str(info.value)
+
+
+def test_ping_head_404_is_unavailable_not_not_found() -> None:
+    store, mock = _store_with_mock()
+    mock.head_bucket.side_effect = _client_error("404", 404)
+    with pytest.raises(StorageUnavailable):
+        store.ping()
+
+
+def test_ping_transport_failure_is_unavailable_and_hides_endpoint() -> None:
+    store, mock = _store_with_mock()
+    mock.head_bucket.side_effect = EndpointConnectionError(endpoint_url="http://secret-host:9")
+    with pytest.raises(StorageUnavailable) as info:
+        store.ping()
+    assert "secret-host" not in str(info.value)

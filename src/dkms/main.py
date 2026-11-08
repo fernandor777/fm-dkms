@@ -19,6 +19,7 @@ from dkms.api.upload.limits import BodyLimitMiddleware, upload_max_body_bytes
 from dkms.api.v1 import health as health_api
 from dkms.api.v1 import router as v1_router
 from dkms.config import Settings
+from dkms.telemetry.logging import configure_logging, is_configured
 
 
 @asynccontextmanager
@@ -41,6 +42,8 @@ def create_app(
     is created that builds the database engine and object store only on first use.
     """
     resolved = settings if settings is not None else Settings()
+    if not is_configured():
+        configure_logging(level="INFO", json=True)
 
     # Interactive docs and OpenAPI are disabled in production.
     expose_docs = resolved.environment != "production"
@@ -56,6 +59,7 @@ def create_app(
     )
     app.state.settings = resolved
     app.state.services = services if services is not None else ServiceContainer(resolved)
+    app.state.readiness_gate = health_api.ReadinessGate()
 
     # Added before the request-ID middleware so that the ID is set in scope first (outermost).
     app.add_middleware(

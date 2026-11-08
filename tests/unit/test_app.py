@@ -162,7 +162,15 @@ def test_request_id_echoed_on_problem_responses() -> None:
 
 
 def test_docs_disabled_in_production_and_enabled_otherwise(monkeypatch: pytest.MonkeyPatch) -> None:
-    prod = _client(create_app(Settings(_env_file=None, environment="production")))
+    prod = _client(
+        create_app(
+            Settings(
+                _env_file=None,
+                environment="production",
+                audit_hash_key="test-audit-hash-key-0123456789abcdef-x",
+            )
+        )
+    )
     assert prod.get("/docs").status_code == 404
     assert prod.get("/openapi.json").status_code == 404
 
@@ -171,7 +179,13 @@ def test_docs_disabled_in_production_and_enabled_otherwise(monkeypatch: pytest.M
 
 
 def test_production_error_responses_contain_no_traceback() -> None:
-    app = create_app(Settings(_env_file=None, environment="production"))
+    app = create_app(
+        Settings(
+            _env_file=None,
+            environment="production",
+            audit_hash_key="test-audit-hash-key-0123456789abcdef-x",
+        )
+    )
 
     @app.get("/test/boom")
     def boom() -> None:

@@ -105,6 +105,21 @@ def test_search_operation_openapi_is_stable() -> None:
     assert_snapshot("search_operation", operation)
 
 
+def test_health_ready_openapi_is_stable() -> None:
+    """GET /health/ready (MVP-028c): unauthenticated readiness operation and its body schema."""
+    from dkms.config import Settings
+    from dkms.main import create_app
+
+    spec = create_app(Settings(_env_file=None)).openapi()
+    schemas = spec["components"]["schemas"]
+    operation = {
+        "path": "/health/ready",
+        "operation": spec["paths"]["/health/ready"],
+        "schemas": {"ReadinessBody": schemas["ReadinessBody"]},
+    }
+    assert_snapshot("health_ready_operation", operation)
+
+
 def test_readable_diff_names_the_changed_line() -> None:
     diff = readable_diff('{\n  "a": 1\n}\n', '{\n  "a": 2\n}\n', "demo")
     assert "--- snapshot/demo.json" in diff
@@ -115,6 +130,7 @@ def test_snapshot_directory_has_one_file_per_key_schema() -> None:
     expected = {f"{name}.json" for name in SNAPSHOT_MODELS} | {
         "collection_list_page.json",
         "search_operation.json",
+        "health_ready_operation.json",
     }
     present = {path.name for path in SNAPSHOT_DIR.glob("*.json")}
     assert present == expected

@@ -104,6 +104,9 @@ class GuardedStore:
     def delete(self, key: str) -> None:
         self._inner.delete(key)
 
+    def ping(self) -> None:
+        self._inner.ping()
+
 
 @dataclass
 class Harness:

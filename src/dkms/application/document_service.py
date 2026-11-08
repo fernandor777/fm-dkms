@@ -62,6 +62,7 @@ from dkms.application.upload_protocol import (
     validate_idempotency_key,
 )
 from dkms.config import Settings
+from dkms.domain import audit
 from dkms.domain.collections import CollectionStatus
 from dkms.domain.documents import (
     CreateDocumentCommand,
@@ -293,8 +294,8 @@ class DocumentService:
                 tenant_id=identity.tenant_id,
                 actor_user_id=identity.user_id,
                 request_id=identity.request_id,
-                action="DOCUMENT_CREATED",
-                outcome="SUCCESS",
+                action=audit.DOCUMENT_CREATED,
+                outcome=audit.SUCCESS,
                 document_id=reserved.document_id,
                 document_version_id=reserved.version_id,
                 collection_id=None,

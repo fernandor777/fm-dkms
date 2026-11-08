@@ -571,3 +571,42 @@ def test_unavailable_extraction_storage_maps_to_sanitized_503(
     assert "127.0.0.1" not in response.text
     assert "derived/" not in response.text
     assert body["detail"] == "Index storage is temporarily unavailable. Retry later."
+
+
+def test_processing_reads_are_audited(env: Env, app: FastAPI) -> None:
+    """MVP-028b1: processing, extraction and chunk reads write one SUCCESS audit each."""
+    doc = _alice_doc(env)
+    v1, _ = _publish(env, doc)
+    _set_current(env, doc, v1)
+
+    assert _processing(app, env, doc, user=ALICE)["current_version_id"] == str(v1)
+    assert _get(app, _extraction_path(doc, v1, "?limit=2"), tenant=doc.tenant).status_code == 200
+    assert _get(app, _chunks_path(doc, v1, "?limit=2"), tenant=doc.tenant).status_code == 200
+
+    with env.engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                """
+                SELECT action, outcome, document_id::text AS document_id,
+                       document_version_id::text AS version_id, metadata
+                FROM audit_events
+                WHERE tenant_id = :t AND action = ANY(:actions)
+                ORDER BY action
+                """
+            ),
+            {"t": doc.tenant, "actions": ["PROCESSING_READ", "EXTRACTION_READ", "CHUNKS_READ"]},
+        ).mappings()
+        audited = [dict(row) for row in rows]
+
+    assert [row["action"] for row in audited] == [
+        "CHUNKS_READ",
+        "EXTRACTION_READ",
+        "PROCESSING_READ",
+    ]
+    for row in audited:
+        assert row["outcome"] == "SUCCESS"
+        assert row["document_id"] == str(doc.document_id)
+        assert set(row["metadata"]) == {"page_size", "result_count"}
+    assert audited[0]["version_id"] == str(v1)
+    assert audited[1]["version_id"] == str(v1)
+    assert audited[0]["metadata"]["page_size"] == "2"

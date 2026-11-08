@@ -32,7 +32,9 @@ from dkms.api.v1._upload_common import (
     CLIENT_CLOSED_REQUEST,
     accepted_response,
     checked_idempotency_key,
+    reject_upload,
 )
+from dkms.application.upload_protocol import UploadError
 from dkms.config import Settings
 from dkms.domain.identity import IdentityContext
 
@@ -104,18 +106,18 @@ async def append_version(
         ),
     ],
 ) -> Response:
-    key = checked_idempotency_key(idempotency_key)
     try:
-        # Building the engine and object store may do blocking work: keep it off the loop.
-        versions = await run_in_threadpool(services.versions)
-    except ServicesNotConfiguredError:
-        raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
-    # Authorize the target before the body is read: an unwritable or missing document is the
-    # uniform 404 without spooling a (possibly huge) upload to disk. A COMMITTED replay of this
-    # key is let through here and re-checked by the replay itself.
-    await run_in_threadpool(versions.authorize_target, identity, document_id, key)
+        key = checked_idempotency_key(idempotency_key)
+        try:
+            # Building the engine and object store may do blocking work: keep it off the loop.
+            versions = await run_in_threadpool(services.versions)
+        except ServicesNotConfiguredError:
+            raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
+        # Authorize the target before the body is read: an unwritable or missing document is the
+        # uniform 404 without spooling a (possibly huge) upload to disk. A COMMITTED replay of this
+        # key is let through here and re-checked by the replay itself.
+        await run_in_threadpool(versions.authorize_target, identity, document_id, key)
 
-    try:
         async with receive_upload(
             request_body_chunks(request),
             content_type=request.headers.get("content-type"),
@@ -135,4 +137,8 @@ async def append_version(
     except UploadClientDisconnected:
         # The client is gone; temp files were already removed by receive_upload.
         return Response(status_code=CLIENT_CLOSED_REQUEST)
+    except (ProblemError, UploadError) as exc:
+        # Count and audit the rejection (short transaction), then return the same error.
+        await reject_upload(services, identity, exc)
+        raise
     return accepted_response(accepted)

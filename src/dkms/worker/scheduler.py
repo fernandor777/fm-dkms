@@ -35,6 +35,7 @@ from typing import Final, Protocol
 
 from dkms.application.job_queue import LeaseLost
 from dkms.domain.jobs import JobLease
+from dkms.telemetry.metrics import LEASE_LOST_TOTAL, PIPELINE_DURATION_SECONDS
 from dkms.worker.handlers import AbandonableJobHandler, JobFailure, JobHandler
 
 __all__ = [
@@ -92,6 +93,7 @@ class Scheduler:
         poll_seconds: float = IDLE_POLL_SECONDS,
         reap_limit: int = REAP_LIMIT,
         supervise_tick_seconds: float = _SUPERVISE_TICK_SECONDS,
+        on_tick: Callable[[], None] | None = None,
     ) -> None:
         if lease_seconds <= 0 or heartbeat_seconds <= 0:
             raise ValueError("lease and heartbeat intervals must be positive")
@@ -112,6 +114,7 @@ class Scheduler:
         self._poll_seconds = poll_seconds
         self._reap_limit = reap_limit
         self._supervise_tick_seconds = supervise_tick_seconds
+        self._on_tick = on_tick
 
     def request_stop(self) -> None:
         """Stop claiming new jobs; an in-flight job gets until the shutdown deadline."""
@@ -136,6 +139,7 @@ class Scheduler:
     def run_forever(self) -> None:
         """Loop until stop is requested. Idle waits use ``stop.wait`` so shutdown is prompt."""
         while not self._stop.is_set():
+            self._tick()
             try:
                 claimed = self.run_once()
             except Exception:
@@ -144,6 +148,24 @@ class Scheduler:
             if not claimed:
                 self._stop.wait(self._poll_seconds)
         logger.info("worker loop stopped")
+
+    def _tick(self) -> None:
+        """Periodic hook (metrics sampling). A failing hook never stops the worker loop."""
+        if self._on_tick is None:
+            return
+        try:
+            self._on_tick()
+        except Exception:
+            logger.warning("periodic worker hook failed; continuing", exc_info=True)
+
+    @staticmethod
+    def _observe_duration(claimed_at: float, clock_now: float, outcome: str) -> None:
+        try:
+            PIPELINE_DURATION_SECONDS.observe(
+                max(0.0, clock_now - claimed_at), {"outcome": outcome}
+            )
+        except ValueError:  # never let a metric fault change job handling
+            logger.debug("pipeline duration not recorded")
 
     def _reap(self) -> None:
         try:
@@ -189,14 +211,24 @@ class Scheduler:
             if deadline is not None and self._clock() >= deadline:
                 halt.set()
                 self._abandon(lease, lease_lost=lost.is_set())
+                if lost.is_set():
+                    LEASE_LOST_TOTAL.inc()
+                    self._observe_duration(claimed_at, self._clock(), "lease_lost")
+                else:
+                    self._observe_duration(claimed_at, self._clock(), "failure")
                 return True
 
         halt.set()
         heartbeat.join(timeout=_HEARTBEAT_JOIN_SECONDS)
         if lost.is_set():
             logger.warning("job %s: lease lost; no failure recorded (fenced)", lease.job_id)
+            LEASE_LOST_TOTAL.inc()
+            self._observe_duration(claimed_at, self._clock(), "lease_lost")
             return False
-        self._record(lease, outcome)
+        label = self._record(lease, outcome)
+        if label == "lease_lost":
+            LEASE_LOST_TOTAL.inc()
+        self._observe_duration(claimed_at, self._clock(), label)
         return False
 
     def _heartbeat_loop(
@@ -244,7 +276,12 @@ class Scheduler:
         finally:
             done.set()
 
-    def _record(self, lease: JobLease, outcome: _Outcome) -> None:
+    def _record(self, lease: JobLease, outcome: _Outcome) -> str:
+        """Record the handler outcome through the fence. Returns the duration label (MVP-028b2).
+
+        ``success`` only when publication already marked the job SUCCEEDED; ``lease_lost`` when the
+        failure write was fenced out; otherwise ``failure``.
+        """
         if outcome.error is None:
             if outcome.returned:
                 # A normal return is accepted only when publication already marked the job
@@ -257,17 +294,16 @@ class Scheduler:
                         "job %s: could not confirm success; lease expiry will recover it",
                         lease.job_id,
                     )
-                    return
+                    return "failure"
                 if succeeded:
                     logger.info("job %s: succeeded (published)", lease.job_id)
-                    return
+                    return "success"
             code = HANDLER_RETURNED_CODE if outcome.returned else INTERNAL_ERROR_CODE
             logger.error(
                 "job %s: handler finished without a failure code or a published job",
                 lease.job_id,
             )
-            self._fail(lease, code=code, retryable=True)
-            return
+            return self._fail(lease, code=code, retryable=True)
         if isinstance(outcome.error, JobFailure):
             logger.warning(
                 "job %s: typed failure code=%s retryable=%s",
@@ -275,27 +311,29 @@ class Scheduler:
                 outcome.error.code,
                 outcome.error.retryable,
             )
-            self._fail(lease, code=outcome.error.code, retryable=outcome.error.retryable)
-            return
+            return self._fail(lease, code=outcome.error.code, retryable=outcome.error.retryable)
         logger.error(
             "job %s: unexpected handler error; recording %s",
             lease.job_id,
             INTERNAL_ERROR_CODE,
             exc_info=outcome.error,
         )
-        self._fail(lease, code=INTERNAL_ERROR_CODE, retryable=True)
+        return self._fail(lease, code=INTERNAL_ERROR_CODE, retryable=True)
 
-    def _fail(self, lease: JobLease, *, code: str, retryable: bool) -> None:
+    def _fail(self, lease: JobLease, *, code: str, retryable: bool) -> str:
+        """Record a failure through the fence. Returns ``lease_lost`` or ``failure``."""
         try:
             self._queue.fail(lease, code=code, retryable=retryable)
         except LeaseLost:
             logger.warning(
                 "job %s: lease lost before the failure was recorded; ignored", lease.job_id
             )
+            return "lease_lost"
         except Exception:
             logger.exception(
                 "job %s: could not record the failure; lease expiry will recover it", lease.job_id
             )
+        return "failure"
 
     def _abandon(self, lease: JobLease, *, lease_lost: bool) -> None:
         handler = self._handler

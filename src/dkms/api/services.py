@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, TypeVar
 from uuid import UUID
 
+from dkms.application.audit_recorder import AuditRecorder
 from dkms.application.read_service import ReadService
 from dkms.application.upload_protocol import AcceptedUpload
 from dkms.config import Settings
@@ -98,11 +99,15 @@ class Reindexer(Protocol):
 
 
 class Searcher(Protocol):
-    """The part of ``SearchService`` used by the search route (MVP-027)."""
+    """The part of ``SearchService`` used by the search route (MVP-027, audit MVP-028b2)."""
 
     def search_cited(
         self, identity: IdentityContext, command: SearchCommand
     ) -> list[CitedChunk]: ...
+
+    def record_invalid_request(
+        self, identity: IdentityContext, body: Mapping[str, object]
+    ) -> None: ...
 
 
 _T = TypeVar("_T")
@@ -169,6 +174,7 @@ class ServiceContainer:
         self._collections: CollectionService | None = collection_service
         self._reindex: Reindexer | None = reindex_service
         self._search: Searcher | None = search_service
+        self._audit: AuditRecorder | None = None
         self._backend: _UploadBackend | None = None
         self._built_services = 0
         self._lock = threading.RLock()
@@ -230,6 +236,32 @@ class ServiceContainer:
                         lambda: _build_search_service(self._settings, self._get_backend)
                     )
         return self._search
+
+    def audit_recorder(self) -> AuditRecorder:
+        """Short-transaction audit writer for upload rejections (MVP-028b1), on the shared engine.
+
+        Raises ``ServicesNotConfiguredError`` when the database is not configured.
+        """
+        if self._audit is None:
+            with self._lock:
+                if self._audit is None:
+                    self._audit = AuditRecorder(self._get_backend().session_factory)
+        return self._audit
+
+    def probe_database(self) -> None:
+        """Readiness: one ``SELECT 1`` on a pooled connection, rolled back at once.
+
+        Raises ``ServicesNotConfiguredError`` or a driver error; callers map any failure to
+        ``unavailable`` and never expose the message.
+        """
+        from sqlalchemy import text
+
+        with self._get_backend().engine.connect() as connection:
+            connection.execute(text("SELECT 1")).scalar_one()
+
+    def probe_storage(self) -> None:
+        """Readiness: bounded bucket reachability through ``ObjectStore.ping``."""
+        self._get_backend().store.ping()
 
     def close(self) -> None:
         """Dispose the shared engine (application shutdown). Services built earlier stop working."""
@@ -307,6 +339,7 @@ def _build_collection_service(
 def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:
     """The query-side provider for semantic/hybrid search, or ``None`` when it cannot be built.
 
+    ``search_semantic_enabled=false`` yields ``None`` without touching the model configuration.
     Mirrors the worker: ``embedding_backend=fake`` is an explicit, non-production choice and yields
     the labelled fake provider. Otherwise the pinned BGE-M3 provider is built from the manifest
     only; no weights load here. The first query loads them, inside its bounded embedding call. A
@@ -316,6 +349,10 @@ def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:
     from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
     from dkms.model_artifacts.manifest import ManifestError, ModelArtifactError
 
+    if not settings.search_semantic_enabled:
+        # Keyword-only mode: no provider exists, so the search service raises the same
+        # EmbeddingUnavailable (503 EMBEDDING_UNAVAILABLE) as a missing model. No model load.
+        return None
     if settings.embedding_backend == "fake":
         try:
             return FakeEmbeddingProvider(settings)
@@ -336,6 +373,11 @@ def _build_search_service(
     from dkms.application.search_service import SearchService, service_embedding_timeout
 
     backend = get_backend()
+    audit_key = (
+        settings.audit_hash_key.get_secret_value().encode("utf-8")
+        if settings.audit_hash_key is not None
+        else None
+    )
     return SearchService(
         backend.session_factory,
         embedder=build_query_embedder(settings),
@@ -344,4 +386,5 @@ def _build_search_service(
             settings.embedding_query_timeout_seconds
         ),
         embedding_max_inflight=settings.embedding_query_max_inflight,
+        audit_hash_key=audit_key,
     )

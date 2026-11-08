@@ -228,7 +228,11 @@ def test_missing_model_manifest_means_no_query_embedder(tmp_path: Path) -> None:
 
 
 def test_production_never_gets_the_fake_query_embedder() -> None:
-    settings = _settings(environment="production", embedding_backend="bge_m3")
+    settings = _settings(
+        environment="production",
+        embedding_backend="bge_m3",
+        audit_hash_key="test-audit-hash-key-0123456789abcdef-x",
+    )
     assert not isinstance(build_query_embedder(settings), FakeEmbeddingProvider)
 
 

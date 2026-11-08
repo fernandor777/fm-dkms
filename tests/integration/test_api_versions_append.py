@@ -93,6 +93,9 @@ class GuardedStore:
     def delete(self, key: str) -> None:
         self._inner.delete(key)
 
+    def ping(self) -> None:
+        self._inner.ping()
+
 
 class LostResponseVersionService:
     """Runs the real append to commit, then raises as if the response never left the server."""
@@ -255,7 +258,11 @@ class Env:
             "documents": "SELECT count(*) FROM documents WHERE tenant_id = :t",
             "versions": "SELECT count(*) FROM document_versions WHERE tenant_id = :t",
             "jobs": "SELECT count(*) FROM processing_jobs WHERE tenant_id = :t",
-            "audit": "SELECT count(*) FROM audit_events WHERE tenant_id = :t",
+            # Mutation audits only: UPLOAD_REJECTED rows (MVP-028b1) are written by rejections.
+            "audit": (
+                "SELECT count(*) FROM audit_events "
+                "WHERE tenant_id = :t AND action <> 'UPLOAD_REJECTED'"
+            ),
             "operations": "SELECT count(*) FROM upload_operations WHERE tenant_id = :t",
         }
         return {name: int(self.scalar(sql)) for name, sql in queries.items()}
