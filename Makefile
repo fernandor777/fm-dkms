@@ -143,5 +143,5 @@ test-ml-smoke: ## Worker image smoke: Tesseract langs, CPU torch, offline import
 demo: ## Idempotent demo workflow (MVP-033)
 	@echo "demo: not implemented until MVP-033"; exit 1
 
-verify: ## Fast checks + integration + process E2E (MVP-030)
-	@echo "verify: not implemented until MVP-030"; exit 1
+verify: ## check + unit + integration + process E2E x3, fail-closed with artifacts (MVP-030)
+	scripts/verify.sh

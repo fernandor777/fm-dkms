@@ -331,3 +331,13 @@ the dev project to clean up after a sweep: the data is persistent by design.
 Verification: integration tests `tests/integration/test_reconcile_cli.py` (dry run, apply, second
 apply, both kinds) and the unit tests in `tests/unit/test_cli_reconcile.py`. The uploads and generations
 sweeps also have their own integration suites (`test_reconcile_uploads.py`, `test_reconcile_generations.py`).
+
+## Release gate: `make verify` (MVP-030)
+
+`make verify` runs `scripts/verify.sh`: `make check`, `make test-unit`, `make test-integration`, then `make test-e2e`
+(`scripts/ci-e2e.sh`, three repetitions of the process E2E suite against separate API and worker processes with
+real PostgreSQL and S3). It stops at the first failing step, marks later steps `NOT RUN` and exits non-zero. Every step
+writes `<step>.log` and `<step>.exit` plus a `summary.txt` (command, exit code, log path) under
+`.ci-logs/verify-<epoch>-<pid>/`. Each Compose project is named `dkms-test-*` or `dkms-e2e-*` and is torn down
+(`down -v`) without touching the persistent `dkms-dev` stack. The E2E suite uses the `text_only` parser and the fake
+embedding provider; real OCR and BGE-M3 quality are MVP-031 evidence, not part of this gate.
