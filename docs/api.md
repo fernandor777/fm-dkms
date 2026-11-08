@@ -277,7 +277,7 @@ Responses:
   Each result has `document_id`, `version_id`, `version_number`, `extraction_id`, `chunk_id`,
   `title`, `snippet` (plain text, at most 600 Unicode characters taken from the chunk),
   `page_start`, `page_end` (PDF pages, 1-based; `null` for TXT, MD and DOCX), `section_path`,
-  `source_locator` (the chunk's character offsets, and page where the parser gives it), `score`,
+  `source_locator` (block ordinals, plus bounding boxes/OCR/window details when the parser provides them; character offsets are exposed only by the chunks endpoint as `char_start`/`char_end`), `score`,
   `score_type` and `source`.
 - `score_type` is `keyword_rank` (keyword), `cosine_similarity` (semantic) or `rrf` (hybrid). Scores are
   not probabilities and are only comparable within one response.
