@@ -107,10 +107,37 @@ def test_ordering_and_limit_follow_the_scope() -> None:
     assert KEYWORD_CANDIDATE_LIMIT == 50
 
 
-def test_identifier_like_requires_a_digit_or_punctuation() -> None:
-    assert is_identifier_like("ZON-2024-001")
-    assert is_identifier_like("A/12")
-    assert is_identifier_like("PRM-778")
-    assert not is_identifier_like("setbacks")
-    assert not is_identifier_like("Solicitud de permiso")
-    assert not is_identifier_like("   ")
+@pytest.mark.parametrize(
+    "query",
+    ["ZON-2024-001", "A/12", "PRM-778", "PERMIT_REF-1", "BP.2026", "12", "lote 3", "x#7", "a:b1"],
+)
+def test_identifier_like_queries_contain_a_digit_or_an_internal_connector(query: str) -> None:
+    assert is_identifier_like(query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "setbacks",
+        "Solicitud de permiso",
+        "   ",
+        "",
+        "What are the setbacks?",
+        "What are the setbacks",
+        "setbacks.",
+        "¿Qué es?",
+        "a, b",
+        '"setbacks"',
+        "-foo-",
+        "--",
+        "!!! ??? ...",
+        "de la y",
+    ],
+)
+def test_plain_text_and_sentence_punctuation_are_not_identifier_like(query: str) -> None:
+    assert not is_identifier_like(query)
+
+
+def test_unicode_letters_count_as_alphanumeric_for_connectors() -> None:
+    assert is_identifier_like("Año-B")  # not a digit, but a connector between letters
+    assert not is_identifier_like("-año-")

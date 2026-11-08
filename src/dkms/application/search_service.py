@@ -20,7 +20,8 @@ import logging
 import math
 import queue
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Final, cast
 from uuid import UUID
@@ -338,26 +339,14 @@ class SearchService:
         """Query embedding calls admitted and not yet finished (abandoned calls included)."""
         return self._pool.inflight
 
-    def search(self, identity: IdentityContext, command: SearchCommand) -> list[SearchHit]:
-        """Ranked hits only (MVP-026 surface). The API uses :meth:`search_cited`."""
-        validate_search_command(command)
-        query_vector = self._query_vector_for(command)
-        with search_read_transaction(self._sessions) as session:
-            candidates = select_candidates(
-                session,
-                identity,
-                command,
-                provider=self._embedder,
-                query_vector=query_vector,
-            )
-        return fuse_candidates(command.mode, candidates, limit=command.limit)
+    @contextmanager
+    def _ranked_snapshot(
+        self, identity: IdentityContext, command: SearchCommand
+    ) -> Iterator[tuple[Session, CandidateSet, list[SearchHit]]]:
+        """Validate, embed (outside any transaction), then select and fuse in one snapshot.
 
-    def search_cited(self, identity: IdentityContext, command: SearchCommand) -> list[CitedChunk]:
-        """Authorize, select, fuse and hydrate in ONE REPEATABLE READ READ ONLY transaction.
-
-        Hydration re-applies the same scope through ``hydrate_chunks_stmt``, so a chunk that left
-        the scope between candidate selection and hydration cannot appear (it is dropped), and
-        nothing else changes. The fused order is kept and each chunk appears once.
+        Yields the open REPEATABLE READ session, the candidates and the fused hits. Both public
+        entry points share this path, so validation, embedding, scope and ranking cannot diverge.
         """
         validate_search_command(command)
         query_vector = self._query_vector_for(command)  # no DB transaction is open here
@@ -370,6 +359,21 @@ class SearchService:
                 query_vector=query_vector,
             )
             hits = fuse_candidates(command.mode, candidates, limit=command.limit)
+            yield session, candidates, hits
+
+    def search(self, identity: IdentityContext, command: SearchCommand) -> list[SearchHit]:
+        """Ranked hits only (MVP-026 surface). The API uses :meth:`search_cited`."""
+        with self._ranked_snapshot(identity, command) as (_, _, hits):
+            return hits
+
+    def search_cited(self, identity: IdentityContext, command: SearchCommand) -> list[CitedChunk]:
+        """Authorize, select, fuse and hydrate in ONE REPEATABLE READ READ ONLY transaction.
+
+        Hydration re-applies the same scope through ``hydrate_chunks_stmt``, so a chunk that left
+        the scope between candidate selection and hydration cannot appear (it is dropped), and
+        nothing else changes. The fused order is kept and each chunk appears once.
+        """
+        with self._ranked_snapshot(identity, command) as (session, candidates, hits):
             if not hits:
                 return []
             rows = session.execute(

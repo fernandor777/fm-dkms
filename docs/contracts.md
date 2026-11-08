@@ -1479,14 +1479,20 @@ Module: `src/dkms/adapters/db/postgres_search.py`. Function `keyword_candidates(
     `language_config_for`: en->english, es->spanish, und->simple). A chunk is never matched with a
     foreign config.
   - The identifier vector: `identifier_vector @@ websearch_to_tsquery('simple', query)`.
-  - Or its document's exact match: `lower(btrim(documents.title))`, `lower(btrim(
-    document_versions.original_filename))` (the chunk's own, authorized version) or
-    `lower(btrim(document_references.ref_id))` equals the normalized query.
-- **Exact flag (`exact_match`).** True when the document's title, filename or reference equals the
-  normalized query, or the query is identifier-like and its tokens occur adjacently in the chunk
-  (`identifier_vector @@ phraseto_tsquery('simple', query)`). A query is identifier-like when it
-  contains a character that is neither a letter nor whitespace (digit, `-`, `/`, `.`, ...). A plain word
-  never makes a chunk exact through content alone.
+  - A document title, filename or reference equal to the query does NOT by itself make a chunk a
+    lexical candidate. Those document-exact hits reach results only through the anchor branch below.
+    The lexical `WHERE` clause is the FTS-or-identifier predicate above and nothing else.
+- **Exact flag (`exact_match`).** Set to 1 on a lexical-branch chunk when either holds: (a) its
+  document's title, authorized version filename or reference equals the normalized query
+  (`lower(btrim(documents.title))`, `lower(btrim(document_versions.original_filename))` of the chunk's
+  own version, or `lower(btrim(document_references.ref_id))`); or (b) the query is identifier-like and
+  its tokens occur adjacently in the chunk (`identifier_vector @@ phraseto_tsquery('simple', query)`).
+  A query is identifier-like (`is_identifier_like`, pure) when it contains a digit, or a connector
+  character from `- _ / . : #` that sits between two alphanumeric characters (Unicode letters count).
+  Examples: `ZON-2024-001`, `A/12`, `PERMIT_REF-1`, `BP.2026` are identifier-like; `setbacks`,
+  `What are the setbacks?`, `setbacks.`, `-foo-`, `a, b` and quoted text are not. Sentence punctuation
+  therefore never enables the phrase boost. A plain word never makes a chunk exact through content alone.
+  Exact is therefore a property of the lexical hit, not a second way to become a candidate.
 - **Normalization.** `normalize_exact_term`: NFC, runs of whitespace collapsed, trimmed, lower-cased.
   Empty results and results longer than 512 characters match nothing. Comparison is literal equality
   (no LIKE, no regex, no escaping required). Query text, normalized terms and config names are bound
@@ -1502,6 +1508,13 @@ Module: `src/dkms/adapters/db/postgres_search.py`. Function `keyword_candidates(
   `LIMIT 50` (`KEYWORD_CANDIDATE_LIMIT`). The two branches are combined with `UNION ALL`. They are disjoint, so
   each chunk appears at most once. `LIMIT` applies only after the scope predicate. `rank_position` is
   1-based and assigned after the query. No total count is computed.
+- **Accent handling (observed).** Measured by `test_accent_behaviour_on_spanish_and_simple_configs_is_recorded`
+  on the real Compose PostgreSQL: on the `spanish` config, `camión` and the unaccented `camion` both match a
+  chunk containing `camión`; `depósito` and `deposito` match likewise. No `unaccent` dictionary or custom
+  text search configuration is defined in `migrations/` (grep found none), so this comes from the built-in
+  spanish configuration. Accent-insensitive matching is therefore NOT a guarantee of the contract; on the
+  `und` (simple) config accents are NOT folded: `camión` and `depósito` match, `camion` and `deposito` do
+  not. Do not rely on accent folding for `und` documents.
 - **Empty or stopword-only queries.** Punctuation-only or stopword-only input produces no FTS match
   and an empty list, not a SQL error. Exact title/filename/reference equality can still produce
   results for such a query.

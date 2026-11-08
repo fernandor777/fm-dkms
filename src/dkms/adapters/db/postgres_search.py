@@ -175,13 +175,29 @@ def _document_exact(term: str) -> ColumnElement[bool]:
     )
 
 
-def is_identifier_like(query: str) -> bool:
-    """True when the query contains a digit or punctuation, e.g. ``ZON-2024-001`` or ``A/12``.
+_IDENTIFIER_CONNECTORS: Final = frozenset("-_/.:#")
 
-    Only identifier-like queries can make a chunk an exact in-content identifier hit. A plain word
-    such as ``setbacks`` is a lexical (FTS) match, never an exact identifier match.
+
+def is_identifier_like(query: str) -> bool:
+    """True when the query is an identifier: a digit, or a connector between alphanumerics.
+
+    Examples that are identifier-like: ``ZON-2024-001``, ``A/12``, ``PERMIT_REF-1``, ``BP.2026``.
+    Examples that are not: ``setbacks``, ``What are the setbacks?``, ``setbacks.``, ``-foo-``,
+    ``a, b``, ``"setbacks"``. Connectors are ``- _ / . : #`` and count only when both neighbours
+    are alphanumeric (Unicode letters included); a leading or trailing connector does not count.
+    The function is pure. Only identifier-like queries can make a chunk an exact in-content
+    identifier hit, so sentence punctuation no longer enables the phrase boost.
     """
-    return any(not ch.isalpha() and not ch.isspace() for ch in query.strip())
+    text = query.strip()
+    if any(ch.isdigit() for ch in text):
+        return True
+    return any(
+        ch in _IDENTIFIER_CONNECTORS
+        and 0 < index < len(text) - 1
+        and text[index - 1].isalnum()
+        and text[index + 1].isalnum()
+        for index, ch in enumerate(text)
+    )
 
 
 def _identifier_phrase(query: str) -> ColumnElement[bool]:

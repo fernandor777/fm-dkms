@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -23,8 +24,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from dkms.adapters.db.postgres_search import keyword_candidates
 from dkms.adapters.db.postgres_vector import (
+    VECTOR_CANDIDATE_LIMIT,
     count_other_profile_generations,
     load_active_profile,
+    vector_candidates,
 )
 from dkms.adapters.db.scope import ScopeNotFound, resolve_scope, search_read_transaction
 from dkms.adapters.db.session import build_sessionmaker
@@ -682,3 +685,226 @@ def test_other_tenant_mismatch_never_changes_the_count(
         )
     records = [r for r in caplog.records if r.name == SEARCH_LOGGER]
     assert [r.args for r in records] == [(1,)]
+
+
+# -- review-fix group 4: controlled angles (fake vectors, ordering and scope only) --------------
+
+_ANGLE_RE = re.compile(r"anglestep(\d+)")
+ANGLE_STEP_RADIANS = 0.01
+
+
+def _angle_vector(steps: int) -> list[float]:
+    """Unit vector at angle ``steps * 0.01`` rad from e0 (the query direction)."""
+    theta = steps * ANGLE_STEP_RADIANS
+    vector = [0.0] * DIM
+    vector[0] = math.cos(theta)
+    vector[1] = math.sin(theta)
+    return vector
+
+
+class AngleEmbedder(ControlledEmbedder):
+    """Fake provider (test only). A chunk token ``anglestepN`` places it at N*0.01 rad.
+
+    The query is e0 (angle 0), so cosine distance ``1 - cos(N*0.01)`` strictly increases with N:
+    the nearest chunk is the smallest N. Deterministic and labelled fake; no model output.
+    """
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for text_value in texts:
+            match = _ANGLE_RE.search(text_value)
+            if match is None:
+                raise AssertionError("AngleEmbedder chunk needs an anglestep token")
+            vectors.append(_angle_vector(int(match.group(1))))
+        return vectors
+
+    def embed_query(self, query: str) -> list[float]:
+        self.query_calls += 1
+        return _angle_vector(0)
+
+
+def _angle_doc(
+    env: Env,
+    tenant: str,
+    owner: str,
+    *,
+    title: str,
+    steps: int,
+    visibility: str = "PRIVATE",
+) -> Doc:
+    doc = _doc(env, tenant, owner, title=title, visibility=visibility)
+    _publish(env, doc, f"# {title}\n\nanglestep{steps} filler text.")
+    return doc
+
+
+def _search_service(env: ControlledEnv, engine_sessions: sessionmaker[Session]) -> SearchService:
+    return SearchService(engine_sessions, embedder=env.embedder)  # type: ignore[arg-type]
+
+
+def _in_scope_vector_ids(
+    sessions: sessionmaker[Session], identity: IdentityContext, tenant: str, limit: int
+) -> list[UUID]:
+    """Uncapped (test-only limit) vector candidates for ``identity``, same scope as production."""
+    with search_read_transaction(sessions) as session:
+        scope = resolve_scope(session, identity, _command("semantic"), "published")
+        profile_id, _ = load_active_profile(session, tenant)
+        rows = vector_candidates(
+            session, scope, _angle_vector(0), embedding_profile_id=profile_id, limit=limit
+        )
+    return [row.chunk_id for row in rows]
+
+
+def test_vector_cap_is_applied_after_scope_and_unauthorized_rows_never_fill_it(
+    db_engine: Engine,  # noqa: F811
+    s3_store: Any,  # noqa: F811
+) -> None:
+    env = ControlledEnv(db_engine, s3_store, AngleEmbedder())
+    sessions = build_sessionmaker(db_engine)
+    t1 = f"vec-cap-a-{uuid4().hex[:10]}"
+    t2 = f"vec-cap-b-{uuid4().hex[:10]}"
+    alice = _identity(t1, "alice")
+
+    # Nearer than every in-scope chunk (steps 1..7), each one unauthorized for alice.
+    _angle_doc(env, t2, "alice", title="Foreign near 1", steps=1, visibility="TENANT")
+    _angle_doc(env, t2, "alice", title="Foreign near 5", steps=5, visibility="TENANT")
+    _angle_doc(env, t1, "bob", title="Bob private near 2", steps=2)
+    _angle_doc(env, t1, "bob", title="Bob private near 3", steps=3)
+    # Staging generation: chunks and embeddings exist, the generation is not READY.
+    staged = _doc(env, t1, "alice", title="Staged near 4")
+    staged_version = env.add_version(staged, data=b"# Staged\n\nanglestep4 filler text.")
+    env.stage_version(staged, staged_version)
+    # Archived after publication (lifecycle excluded).
+    archived = _angle_doc(env, t1, "alice", title="Archived near 6", steps=6)
+    with env.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE documents SET lifecycle_status = 'ARCHIVED' "
+                "WHERE tenant_id = :t AND id = :d"
+            ),
+            {"t": t1, "d": archived.document_id},
+        )
+    # Uploaded only: no chunks, no embeddings.
+    env.add_version(_doc(env, t1, "alice", title="Unindexed"), data=b"anglestep7 unindexed.")
+
+    # In scope (60 chunks): alice private for even steps, bob TENANT-visible for odd steps.
+    in_scope: dict[int, UUID] = {}
+    for steps in range(10, 70):
+        owner = "alice" if steps % 2 == 0 else "bob"
+        visibility = "PRIVATE" if steps % 2 == 0 else "TENANT"
+        doc = _angle_doc(
+            env, t1, owner, title=f"In scope {steps}", steps=steps, visibility=visibility
+        )
+        in_scope[steps] = _chunk_of(env, doc.versions[0])
+
+    unlimited = _in_scope_vector_ids(sessions, alice, t1, limit=1000)
+    assert unlimited == [in_scope[steps] for steps in range(10, 70)], "scope before any LIMIT"
+
+    hits = _search_service(env, sessions).search(alice, _command("semantic", query="cap"))
+    expected = [in_scope[steps] for steps in range(10, 60)]
+    assert _ids(hits) == expected
+    assert len(hits) == VECTOR_CANDIDATE_LIMIT
+    assert [h.score for h in hits] == sorted((h.score for h in hits), reverse=True)
+    assert {h.score_type for h in hits} == {ScoreType.COSINE_SIMILARITY}
+
+
+def test_explicit_version_vector_limit_applies_after_requested_versions_including_superseded(
+    db_engine: Engine,  # noqa: F811
+    s3_store: Any,  # noqa: F811
+) -> None:
+    env = ControlledEnv(db_engine, s3_store, AngleEmbedder())
+    sessions = build_sessionmaker(db_engine)
+    t1 = f"vec-exp-{uuid4().hex[:10]}"
+    alice = _identity(t1, "alice")
+
+    superseded = _angle_doc(env, t1, "alice", title="Superseded", steps=5)
+    superseded_v1 = superseded.versions[0]
+    superseded_v2 = _publish(env, superseded, "# Superseded v2\n\nanglestep1 newer text.")
+    assert env.pointers(superseded)[0] == superseded_v2, "v1 must now be superseded"
+    requested_next = _angle_doc(env, t1, "alice", title="Requested next", steps=6)
+    requested_far = _angle_doc(env, t1, "alice", title="Requested far", steps=7)
+    _angle_doc(env, t1, "alice", title="Unrequested near", steps=2)
+    _angle_doc(env, t1, "alice", title="Unrequested mid", steps=3)
+
+    requested = (superseded_v1, requested_next.versions[0], requested_far.versions[0])
+    hits = _search_service(env, sessions).search(
+        alice,
+        _command("semantic", query="x", version_ids=requested, version_scope="explicit", limit=2),
+    )
+    assert _ids(hits) == [
+        _chunk_of(env, superseded_v1),
+        _chunk_of(env, requested_next.versions[0]),
+    ]
+
+    with search_read_transaction(sessions) as session:
+        scope = resolve_scope(
+            session,
+            alice,
+            _command("semantic", version_ids=requested, version_scope="explicit"),
+            "explicit",
+        )
+        profile_id, _ = load_active_profile(session, t1)
+        explicit_all = vector_candidates(
+            session, scope, _angle_vector(0), embedding_profile_id=profile_id, limit=1000
+        )
+    assert [row.chunk_id for row in explicit_all] == [
+        _chunk_of(env, superseded_v1),
+        _chunk_of(env, requested_next.versions[0]),
+        _chunk_of(env, requested_far.versions[0]),
+    ]
+    assert _chunk_of(env, superseded_v2) not in {row.chunk_id for row in explicit_all}
+
+
+def test_hybrid_with_disagreeing_keyword_and_vector_orders_has_exact_rrf_and_uuid_tie_break(
+    db_engine: Engine,  # noqa: F811
+    s3_store: Any,  # noqa: F811
+) -> None:
+    """Keyword order [X, K2, Y]; vector order [Y, Z, X, K2]. Z is vector-only.
+
+    RRF (k=60): X = 1/61 + 1/63 = Y (exact tie, broken by chunk ID ASC); K2 = 1/62 + 1/64;
+    Z = 1/62. Expected final order: the X/Y pair in UUID order, then K2, then Z.
+    """
+    env = ControlledEnv(db_engine, s3_store, AngleEmbedder())
+    sessions = build_sessionmaker(db_engine)
+    t1 = f"vec-rrf-{uuid4().hex[:10]}"
+    alice = _identity(t1, "alice")
+
+    # X: exact title match (keyword rank 1) and vector rank 3.
+    x_doc = _angle_doc(env, t1, "alice", title="Zorblax", steps=3)
+    # K2: many term occurrences (keyword rank 2) and vector rank 4.
+    k2_doc = _doc(env, t1, "alice", title="Filler notes")
+    _publish(env, k2_doc, "# Filler notes\n\nzorblax zorblax zorblax zorblax zorblax anglestep4")
+    # Y: the term once in a long text (keyword rank 3) and vector rank 1.
+    y_doc = _doc(env, t1, "alice", title="Plain record")
+    _publish(
+        env,
+        y_doc,
+        "# Plain record\n\nzorblax appears once in this longer sentence with many other filler "
+        "words to lower the density anglestep1.",
+    )
+    # Z: no keyword match (vector only) and vector rank 2.
+    z_doc = _angle_doc(env, t1, "alice", title="Vector only", steps=2)
+    x, y = _chunk_of(env, x_doc.versions[0]), _chunk_of(env, y_doc.versions[0])
+    k2, z = _chunk_of(env, k2_doc.versions[0]), _chunk_of(env, z_doc.versions[0])
+
+    with search_read_transaction(sessions) as session:
+        scope = resolve_scope(session, alice, _command("hybrid", query="zorblax"), "published")
+        keyword_order = [c.chunk_id for c in keyword_candidates(session, scope, "zorblax")]
+        profile_id, _ = load_active_profile(session, t1)
+        vector_order = [
+            row.chunk_id
+            for row in vector_candidates(
+                session, scope, _angle_vector(0), embedding_profile_id=profile_id, limit=50
+            )
+        ]
+    assert keyword_order == [x, k2, y], "precondition: keyword rank 1/2/3"
+    assert vector_order[:4] == [y, z, x, k2], "precondition: vector rank 1/2/3/4"
+
+    hits = _search_service(env, sessions).search(alice, _command("hybrid", query="zorblax"))
+    xy_pair = sorted([x, y])  # equal RRF scores: chunk ID ASC decides
+    assert _ids(hits) == [*xy_pair, k2, z]
+    by_id = {hit.chunk_id: hit for hit in hits}
+    assert by_id[x].score == pytest.approx(1 / 61 + 1 / 63, abs=1e-12)
+    assert by_id[y].score == pytest.approx(1 / 63 + 1 / 61, abs=1e-12)
+    assert by_id[k2].score == pytest.approx(1 / 62 + 1 / 64, abs=1e-12)
+    assert by_id[z].score == pytest.approx(1 / 62, abs=1e-12)
+    assert {hit.score_type for hit in hits} == {ScoreType.RRF}

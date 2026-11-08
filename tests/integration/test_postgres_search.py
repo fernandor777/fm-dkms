@@ -562,3 +562,563 @@ def test_gin_indexes_exist_and_are_usable_with_seqscan_disabled(corpus: Corpus) 
             )
         )
     assert "ix_chunks_search_vector" in plan, plan
+
+
+# -- review-fix group 4: isolated scenarios (each test has its own cloned database) ------------
+#
+# Fakes: the deterministic 1024-dim embedder and word tokenizer from helpers_indexing. Lexical
+# results depend only on text, language config and relational state, never on the embedder.
+
+
+def _keyword(
+    sessions: sessionmaker[Session],
+    identity: IdentityContext,
+    query: str,
+    *,
+    limit: int = KEYWORD_CANDIDATE_LIMIT,
+    collections: tuple[UUID, ...] | None = None,
+    document_types: tuple[str, ...] = (),
+    reference: tuple[str, str] | None = None,
+    version_ids: tuple[UUID, ...] = (),
+    version_scope: str = "published",
+) -> list[KeywordCandidate]:
+    """Run the lexical statement through the real scope (the test-only ``limit`` is uncapped)."""
+    command = SearchCommand(
+        query=query,
+        mode="keyword",
+        filters=SearchFilters(
+            collection_ids=collections,
+            document_types=document_types,
+            reference_type=reference[0] if reference else None,
+            reference_id=reference[1] if reference else None,
+            version_ids=version_ids,
+        ),
+        version_scope=version_scope,  # type: ignore[arg-type]
+        limit=KEYWORD_CANDIDATE_LIMIT,
+    )
+    with search_read_transaction(sessions) as session:
+        scope = resolve_scope(session, identity, command, version_scope)  # type: ignore[arg-type]
+        return keyword_candidates(session, scope, query, limit=limit)
+
+
+def _active_chunks(env: Env, version_id: UUID) -> list[UUID]:
+    rows = env.rows(
+        "SELECT c.id FROM chunks c JOIN document_versions v "
+        "ON v.id = c.document_version_id "
+        "AND v.active_index_generation_id = c.index_generation_id "
+        "WHERE v.id = :v ORDER BY c.ordinal",
+        {"v": version_id},
+    )
+    return [row[0] for row in rows]
+
+
+def _matching_active_chunks(env: Env, version_id: UUID) -> set[UUID]:
+    """Active chunks whose content contains the term (a test oracle, not the SQL under test)."""
+    rows = env.rows(
+        "SELECT c.id FROM chunks c JOIN document_versions v "
+        "ON v.id = c.document_version_id "
+        "AND v.active_index_generation_id = c.index_generation_id "
+        "WHERE v.id = :v AND c.content ILIKE '%zorblax%'",
+        {"v": version_id},
+    )
+    return {row[0] for row in rows}
+
+
+def _anchor_of(env: Env, version_id: UUID) -> UUID:
+    chunks = _active_chunks(env, version_id)
+    assert chunks, "the version must have an active generation with chunks"
+    return chunks[0]
+
+
+def _publish_doc(
+    env: Env,
+    tenant: str,
+    owner: str,
+    *,
+    title: str,
+    body: str,
+    filename: str = "guide.md",
+    language: str = "en",
+    visibility: str = "PRIVATE",
+    doc_type: str | None = None,
+    refs: tuple[tuple[str, str], ...] = (),
+) -> tuple[Doc, UUID]:
+    doc = _prepare(
+        env,
+        tenant,
+        owner,
+        title=title,
+        language=language,
+        visibility=visibility,
+        doc_type=doc_type,
+        refs=refs,
+    )
+    version = _publish(env, doc, body, filename=filename)
+    return doc, version
+
+
+def _ts_score(env: Env, chunk_id: UUID, query: str) -> float:
+    """Same expression as ``_keyword_score`` for an English chunk: the greater of both ranks."""
+    value = env.scalar(
+        "SELECT greatest(ts_rank_cd(search_vector, websearch_to_tsquery('english', :q)), "
+        "ts_rank_cd(identifier_vector, websearch_to_tsquery('simple', :q))) "
+        "FROM chunks WHERE id = :c",
+        {"q": query, "c": chunk_id},
+    )
+    return float(value)
+
+
+# -- item 1: keyword cap after scope (nearer-but-unauthorized rows) -------------------------------
+
+
+def test_keyword_cap_is_applied_after_scope_and_unauthorized_rows_never_fill_it(env: Env) -> None:
+    sessions = build_sessionmaker(env.engine)
+    t1 = f"lex-cap-a-{uuid4().hex[:10]}"
+    t2 = f"lex-cap-b-{uuid4().hex[:10]}"
+    alice = _identity(t1, "alice")
+    loud = "# Loud {n}\n\nzorblax zorblax zorblax zorblax zorblax zorblax."
+
+    # Unauthorized and scoring HIGHER than every in-scope chunk: repeated term, short text.
+    unauthorized: list[UUID] = []
+    for n in range(2):
+        _, v = _publish_doc(
+            env, t2, "alice", title=f"Foreign loud {n}", body=loud.format(n=n), visibility="TENANT"
+        )
+        unauthorized.append(_anchor_of(env, v))
+        _, v = _publish_doc(env, t1, "bob", title=f"Bob loud {n}", body=loud.format(n=n))
+        unauthorized.append(_anchor_of(env, v))
+    staged = _prepare(env, t1, "alice", title="Staged loud", language="en")
+    staged_version = _named_version(env, staged, loud.format(n=9).encode(), "staged.md")
+    env.stage_version(staged, staged_version)
+    unauthorized.extend(_active_or_staged_chunks(env, staged_version))
+
+    in_scope: list[UUID] = []
+    for n in range(60):
+        _, v = _publish_doc(
+            env,
+            t1,
+            "alice",
+            title=f"Ledger {n}",
+            body=f"# Ledger {n}\n\nThe zorblax entry {n} is recorded with ordinary words.",
+        )
+        in_scope.append(_anchor_of(env, v))
+
+    # Precondition: every unauthorized row outranks every in-scope row for this query.
+    best_in_scope = max(_ts_score(env, c, "zorblax") for c in in_scope)
+    assert min(_ts_score(env, c, "zorblax") for c in unauthorized) > best_in_scope
+
+    full = _keyword(sessions, alice, "zorblax", limit=1000)
+    assert_contract(full)
+    assert set(ids(full)) == set(in_scope), "scope before LIMIT: exactly the 60 in-scope rows"
+    assert not set(ids(full)) & set(unauthorized)
+
+    capped = _keyword(sessions, alice, "zorblax")
+    assert_contract(capped)
+    assert len(capped) == KEYWORD_CANDIDATE_LIMIT
+    assert ids(capped) == ids(full)[:KEYWORD_CANDIDATE_LIMIT]
+    assert not set(ids(capped)) & set(unauthorized)
+
+
+def _active_or_staged_chunks(env: Env, version_id: UUID) -> list[UUID]:
+    return [
+        row[0]
+        for row in env.rows(
+            "SELECT id FROM chunks WHERE document_version_id = :v", {"v": version_id}
+        )
+    ]
+
+
+# -- item 2: explicit versions, superseded, limit applied last -----------------------------------
+
+
+def test_keyword_explicit_versions_with_superseded_version_and_limit_last(env: Env) -> None:
+    sessions = build_sessionmaker(env.engine)
+    t1 = f"lex-exp-{uuid4().hex[:10]}"
+    alice = _identity(t1, "alice")
+
+    def parts(label: str) -> bytes:
+        return (
+            f"# {label}\n\n"
+            + "\n\n".join(
+                f"## Part {i}\n\nzorblax clause {i} governs the {label} text." for i in range(12)
+            )
+        ).encode()
+
+    def publish_version(doc: Doc, label: str, filename: str) -> UUID:
+        version = _named_version(env, doc, parts(label), filename)
+        env.publish(env.stage_version(doc, version))
+        return version
+
+    d = _prepare(env, t1, "alice", title="Superseded doc", language="en")
+    d_v1 = publish_version(d, "superseded-v1", "d-v1.md")
+    d_v2 = publish_version(d, "superseded-v2", "d-v2.md")
+    assert env.pointers(d)[0] == d_v2, "v1 must be superseded"
+
+    e = _prepare(env, t1, "alice", title="Requested E", language="en")
+    e_v1 = publish_version(e, "requested-e", "e-v1.md")
+    f = _prepare(env, t1, "alice", title="Unrequested F", language="en")
+    f_v1 = publish_version(f, "unrequested-f", "f-v1.md")
+
+    requested = (d_v1, e_v1)
+    requested_chunks = _matching_active_chunks(env, d_v1) | _matching_active_chunks(env, e_v1)
+    assert len(requested_chunks) > 3, "limit must be smaller than the matching chunks"
+
+    full = _keyword(
+        sessions,
+        alice,
+        "zorblax",
+        limit=1000,
+        version_ids=requested,
+        version_scope="explicit",
+    )
+    assert_contract(full)
+    assert set(ids(full)) == requested_chunks
+    assert not set(ids(full)) & (set(_active_chunks(env, d_v2)) | set(_active_chunks(env, f_v1)))
+
+    capped = _keyword(
+        sessions,
+        alice,
+        "zorblax",
+        limit=3,
+        version_ids=requested,
+        version_scope="explicit",
+    )
+    assert_contract(capped)
+    assert ids(capped) == ids(full)[:3]
+    assert set(ids(capped)) <= requested_chunks
+
+
+# -- item 3: filters combined with exact title, filename and reference hits ----------------------
+
+
+@dataclass
+class FilterGroup:
+    permit_ok: Doc  # passes every filter
+    letter: Doc  # fails document_types only
+    other_ref: Doc  # fails reference only (same ref_id, other ref_type)
+    outside: Doc  # fails collection only
+    v_ok: UUID
+    v_letter: UUID
+    v_other_ref: UUID
+    v_outside: UUID
+
+
+def _filter_group(
+    env: Env,
+    tenant: str,
+    collection: UUID,
+    collections_svc: CollectionService,
+    alice: IdentityContext,
+    *,
+    title: str,
+    filename: str,
+    ref_id: str,
+    tag: str,
+) -> FilterGroup:
+    body = f"# Overview {tag}\n\nThis page holds the listing only."
+    p_doc, v_ok = _publish_doc(
+        env,
+        tenant,
+        "alice",
+        title=title,
+        body=body,
+        filename=filename,
+        doc_type="permit",
+        refs=(("PERMIT", ref_id),),
+    )
+    l_doc, v_letter = _publish_doc(
+        env,
+        tenant,
+        "alice",
+        title=title,
+        body=body,
+        filename=filename,
+        doc_type="letter",
+        refs=(("PERMIT", ref_id),),
+    )
+    r_doc, v_other = _publish_doc(
+        env,
+        tenant,
+        "alice",
+        title=title,
+        body=body,
+        filename=filename,
+        doc_type="permit",
+        refs=(("OTHER", ref_id),),
+    )
+    o_doc, v_outside = _publish_doc(
+        env,
+        tenant,
+        "alice",
+        title=title,
+        body=body,
+        filename=filename,
+        doc_type="permit",
+        refs=(("PERMIT", ref_id),),
+    )
+    for doc in (p_doc, l_doc, r_doc):
+        collections_svc.attach(alice, collection, doc.document_id)
+    return FilterGroup(p_doc, l_doc, r_doc, o_doc, v_ok, v_letter, v_other, v_outside)
+
+
+def _assert_filter_group(
+    env: Env,
+    sessions: sessionmaker[Session],
+    alice: IdentityContext,
+    group: FilterGroup,
+    query: str,
+    *,
+    collection: UUID,
+    ref_id: str,
+) -> None:
+    anchors = {
+        "ok": _anchor_of(env, group.v_ok),
+        "letter": _anchor_of(env, group.v_letter),
+        "other_ref": _anchor_of(env, group.v_other_ref),
+        "outside": _anchor_of(env, group.v_outside),
+    }
+    everything = _keyword(sessions, alice, query)
+    assert_contract(everything)
+    assert set(ids(everything)) == set(anchors.values()), "positive control: all four anchor"
+    assert all(c.exact_match and c.keyword_score == 0.0 for c in everything)
+
+    all_filters = _keyword(
+        sessions,
+        alice,
+        query,
+        collections=(collection,),
+        document_types=("permit",),
+        reference=("PERMIT", ref_id),
+    )
+    assert ids(all_filters) == [anchors["ok"]]
+    assert all_filters[0].exact_match is True
+    assert all_filters[0].keyword_score == 0.0
+
+    # Each filter removed on its own admits exactly the documents that fail only that filter.
+    doc_type_only = _keyword(sessions, alice, query, document_types=("permit",))
+    assert set(ids(doc_type_only)) == {anchors["ok"], anchors["other_ref"], anchors["outside"]}
+    reference_only = _keyword(sessions, alice, query, reference=("PERMIT", ref_id))
+    assert set(ids(reference_only)) == {anchors["ok"], anchors["letter"], anchors["outside"]}
+    collection_only = _keyword(sessions, alice, query, collections=(collection,))
+    assert set(ids(collection_only)) == {anchors["ok"], anchors["letter"], anchors["other_ref"]}
+
+
+def test_title_filename_and_reference_anchors_respect_all_filters(env: Env) -> None:
+    sessions = build_sessionmaker(env.engine)
+    tenant = f"lex-flt-{uuid4().hex[:10]}"
+    alice = _identity(tenant, "alice")
+    collections_svc = CollectionService(sessions)
+    collection = collections_svc.create(
+        alice,
+        CreateCollectionCommand(
+            name="FLT", description=None, context_type=None, context_id=None, context_system=None
+        ),
+    ).id
+
+    title_group = _filter_group(
+        env,
+        tenant,
+        collection,
+        collections_svc,
+        alice,
+        title="Zorblax Registry",
+        filename="title-group.md",
+        ref_id="K-TITLE",
+        tag="t",
+    )
+    filename_group = _filter_group(
+        env,
+        tenant,
+        collection,
+        collections_svc,
+        alice,
+        title="Filename group",
+        filename="zorblax-registry-v2.pdf",
+        ref_id="K-FILE",
+        tag="f",
+    )
+    ref_group = _filter_group(
+        env,
+        tenant,
+        collection,
+        collections_svc,
+        alice,
+        title="Reference group",
+        filename="reference-group.md",
+        ref_id="ZR-4471",
+        tag="r",
+    )
+
+    _assert_filter_group(
+        env,
+        sessions,
+        alice,
+        title_group,
+        "Zorblax Registry",
+        collection=collection,
+        ref_id="K-TITLE",
+    )
+    _assert_filter_group(
+        env,
+        sessions,
+        alice,
+        filename_group,
+        "zorblax-registry-v2.pdf",
+        collection=collection,
+        ref_id="K-FILE",
+    )
+    _assert_filter_group(
+        env, sessions, alice, ref_group, "ZR-4471", collection=collection, ref_id="ZR-4471"
+    )
+
+
+# -- item 4: identical title, filename and reference across tenants and owners ------------------
+
+
+def test_identical_title_filename_and_reference_never_leak_across_tenants_or_owners(
+    env: Env,
+) -> None:
+    sessions = build_sessionmaker(env.engine)
+    t1 = f"lex-x-a-{uuid4().hex[:10]}"
+    t2 = f"lex-x-b-{uuid4().hex[:10]}"
+    alice = _identity(t1, "alice")
+    bob = _identity(t1, "bob")
+    admin = _identity(t1, "admin-1", admin=True)
+    other = _identity(t2, "alice")
+    title, filename, ref = "Zorblax Ledger", "ledger-2026.pdf", ("LEDGER", "LG-1")
+    body = "# Cover\n\nRoutine register text only."
+
+    _, mine_v = _publish_doc(
+        env, t1, "alice", title=title, body=body, filename=filename, refs=(ref,)
+    )
+    _, theirs_v = _publish_doc(
+        env,
+        t2,
+        "alice",
+        title=title,
+        body=body,
+        filename=filename,
+        refs=(ref,),
+        visibility="TENANT",
+    )
+    _, bob_v = _publish_doc(env, t1, "bob", title=title, body=body, filename="bob-notes.md")
+    mine, theirs, bobs = _anchor_of(env, mine_v), _anchor_of(env, theirs_v), _anchor_of(env, bob_v)
+
+    # Title, filename and reference each: own chunk only, never the other tenant or owner.
+    for query in (title, filename, ref[1]):
+        assert ids(_keyword(sessions, alice, query)) == [mine], query
+        assert ids(_keyword(sessions, other, query)) == [theirs], query
+        assert ids(_keyword(sessions, bob, query)) == ([bobs] if query == title else []), query
+        admin_found = ids(_keyword(sessions, admin, query))
+        assert len(admin_found) == len(set(admin_found)), query
+        assert set(admin_found) == ({mine, bobs} if query == title else {mine}), query
+    assert ids(_keyword(sessions, other, "Zorblax Ledger")) == [theirs]
+    assert theirs not in ids(_keyword(sessions, alice, title))
+    assert mine not in ids(_keyword(sessions, other, title))
+
+
+# -- item 5: language 'und', accents and punctuated natural-language queries ---------------------
+
+
+def test_und_language_chunk_matches_a_plain_term_on_the_simple_config(env: Env) -> None:
+    sessions = build_sessionmaker(env.engine)
+    tenant = f"lex-und-{uuid4().hex[:10]}"
+    alice = _identity(tenant, "alice")
+    _, version = _publish_doc(
+        env,
+        tenant,
+        "alice",
+        title="Unknown language notes",
+        body="# Notes\n\nThe plainterm appears once in this untagged text.",
+        language="und",
+    )
+    chunk = _anchor_of(env, version)
+    config = env.scalar("SELECT language_config FROM chunks WHERE id = :c", {"c": chunk})
+    assert config == "simple"
+    found = _keyword(sessions, alice, "plainterm")
+    assert ids(found) == [chunk]
+    assert found[0].exact_match is False
+    assert found[0].keyword_score > 0.0
+
+
+def _accent_probe(
+    env: Env, sessions: sessionmaker[Session], tenant: str, language: str
+) -> dict[str, bool]:
+    """Observed behaviour only: does each accented query match the accented chunk?"""
+    identity = _identity(tenant, "alice")
+    _, version = _publish_doc(
+        env,
+        tenant,
+        "alice",
+        title=f"Accent probe {language}",
+        body="# Notas\n\nEl camión llega al depósito del puerto.",
+        language=language,
+    )
+    chunk = _anchor_of(env, version)
+    matched = {}
+    for query in ("camión", "camion", "depósito", "deposito"):
+        matched[query] = chunk in ids(_keyword(sessions, identity, query))
+    return matched
+
+
+def test_accent_behaviour_on_spanish_and_simple_configs_is_recorded(env: Env) -> None:
+    sessions = build_sessionmaker(env.engine)
+    observed_es = _accent_probe(env, sessions, f"lex-acc-es-{uuid4().hex[:8]}", "es")
+    observed_und = _accent_probe(env, sessions, f"lex-acc-und-{uuid4().hex[:8]}", "und")
+    # Observed on real PostgreSQL (see docs/contracts.md, MVP-025 known limitations).
+    assert observed_es == EXPECTED_ES_ACCENTS, observed_es
+    assert observed_und == EXPECTED_UND_ACCENTS, observed_und
+
+
+# Observed on real PostgreSQL (Compose integration run, review-fix group 4): the spanish config
+# matches the unaccented query too.
+EXPECTED_ES_ACCENTS: dict[str, bool] = {
+    "camión": True,
+    "camion": True,
+    "depósito": True,
+    "deposito": True,
+}
+# Observed (run 2): the simple config does not fold accents.
+EXPECTED_UND_ACCENTS: dict[str, bool] = {
+    "camión": True,
+    "camion": False,
+    "depósito": True,
+    "deposito": False,
+}
+
+
+PUNCTUATED_BODY_PHRASE = "# Guide\n\nWhat are the setbacks? Setbacks apply to every lot."
+PUNCTUATED_BODY_TERMS = "# Notes\n\nSetbacks setbacks setbacks setbacks are discussed in full."
+
+
+def _punctuated_setup(env: Env) -> tuple[str, UUID, UUID, IdentityContext]:
+    tenant = f"lex-punct-{uuid4().hex[:10]}"
+    alice = _identity(tenant, "alice")
+    _, phrase_v = _publish_doc(
+        env, tenant, "alice", title="Setback guide", body=PUNCTUATED_BODY_PHRASE
+    )
+    _, terms_v = _publish_doc(
+        env, tenant, "alice", title="Setback notes", body=PUNCTUATED_BODY_TERMS
+    )
+    return tenant, _anchor_of(env, phrase_v), _anchor_of(env, terms_v), alice
+
+
+def test_punctuated_question_returns_the_same_set_as_the_unpunctuated_query(env: Env) -> None:
+    sessions = build_sessionmaker(env.engine)
+    _, phrase_chunk, terms_chunk, alice = _punctuated_setup(env)
+    plain = _keyword(sessions, alice, "What are the setbacks")
+    punct = _keyword(sessions, alice, "What are the setbacks?")
+    assert set(ids(plain)) == {phrase_chunk, terms_chunk}
+    assert set(ids(punct)) == set(ids(plain))
+
+
+def test_punctuated_question_keeps_the_same_order_as_the_unpunctuated_query(env: Env) -> None:
+    sessions = build_sessionmaker(env.engine)
+    _, phrase_chunk, terms_chunk, alice = _punctuated_setup(env)
+    plain = _keyword(sessions, alice, "What are the setbacks")
+    # Precondition: without '?' the higher FTS score ranks first; neither chunk is exact.
+    assert ids(plain) == [terms_chunk, phrase_chunk]
+    assert [c.exact_match for c in plain] == [False, False]
+    punct = _keyword(sessions, alice, "What are the setbacks?")
+    assert ids(punct) == ids(plain)
+    assert [c.exact_match for c in punct] == [c.exact_match for c in plain]
