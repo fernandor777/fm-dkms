@@ -75,6 +75,7 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY models/manifest.json ./models/manifest.json
 COPY tests ./tests
+COPY eval ./eval
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable --no-default-groups --group dev
 ENV PYTEST_ADDOPTS="-p no:cacheprovider"

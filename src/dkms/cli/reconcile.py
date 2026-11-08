@@ -5,8 +5,9 @@
 
 Default is a dry run: nothing changes unless ``--apply`` is given. ``--grace-hours`` (default 24,
 greater than 0, at most 87600) sets how long a lease or a BUILDING/FAILED generation must have
-been expired or old before it is a candidate. ``--limit`` bounds the number of candidates scanned.
-``--page-size`` (1..1000, default 100) bounds each keyset page.
+been expired or old before it is a candidate. ``--limit`` bounds the candidates scanned per phase
+(each sweep has two phases, so a run scans at most ``2 * limit`` rows). ``--page-size`` (1..1000,
+default 100) bounds each keyset page.
 
 The sweep runs as the runtime role (``DKMS_DATABASE_URL``): it updates ``upload_operations`` and
 ``index_generations``/``extractions`` status and inserts audit rows, all of which the runtime role
@@ -122,7 +123,10 @@ def add_reconcile_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
             "--limit",
             type=_positive_int,
             default=None,
-            help="maximum number of candidates to scan (default: unlimited)",
+            help=(
+                "maximum number of candidates to scan per phase, so at most 2x per run "
+                "(default: unlimited)"
+            ),
         )
         sub.add_argument(
             "--page-size",

@@ -1779,7 +1779,8 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
 - **`mode`:** `dry-run` (default; nothing changed) or `apply` (`--apply`).
 - **`grace_seconds`:** integer; `--grace-hours` multiplied by 3600, truncated.
 - **`counts`:** exact keys `scanned`, `eligible`, `applied`, `errors`, `skipped_by_reason`.
-  - `scanned`: candidate rows read by the scans (both states for each sweep).
+  - `scanned`: candidate rows read by the scans (both states for each sweep). `--limit` bounds each
+    state separately, so `scanned` is at most `2 * limit`; settled rows still count each run.
   - `eligible`: rows that have an action and passed every recheck (planned or applied). One row counts once.
   - `applied`: database transitions and object deletes performed in apply mode. A row can add two
     (for example the abandon and the original delete), so `applied` can exceed `eligible`.

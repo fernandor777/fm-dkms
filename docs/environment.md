@@ -256,7 +256,7 @@ python -m dkms.cli reconcile generations --apply
 |---|---|---|
 | `--apply` | off | Without it the sweep is a dry run. Nothing changes. |
 | `--grace-hours N` | `24` | Hours a lease must be expired (uploads) or a generation must be old (generations) before it is a candidate. Greater than 0, finite, at most 87600. Accepts decimals such as `0.5`. |
-| `--limit N` | unlimited | Maximum number of candidates scanned in this run. At least 1. |
+| `--limit N` | unlimited | Maximum number of candidates scanned per phase, so at most `2 * N` rows per run (uploads: ABANDONED then IN_PROGRESS; generations: FAILED then BUILDING). At least 1. Settled rows (ABANDONED leftovers, FAILED generations with no output) still cost one object-store check per run until a future retirement marker exists (not part of this change). |
 | `--page-size N` | `100` | Candidates read per database page, `1` to `1000`. |
 
 **Always dry-run first.** Read the JSON on stdout, check `mode` is `dry-run` and the planned actions

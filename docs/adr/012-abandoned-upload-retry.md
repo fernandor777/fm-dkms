@@ -71,6 +71,9 @@ cannot both apply to one row.
   to a client, because no version points to it.
 - Clients that send a fresh key on a 409 `UPLOAD_KEY_ABANDONED` must reload the document for an
   append. Step 3 can already have changed the expected version.
+- The sweep's `--limit` applies per phase (ABANDONED, then IN_PROGRESS), so settled ABANDONED rows
+  cannot starve expired IN_PROGRESS rows; they still cost one object check per run until a retirement
+  marker exists (not part of this change).
 - The contract snapshot (`problem_details.json`) and `tests/contract/test_error_codes_contract.py`
   change, as they did for ADR 004 `STORAGE_UNAVAILABLE`.
 

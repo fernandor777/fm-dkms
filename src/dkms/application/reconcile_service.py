@@ -5,7 +5,8 @@ internal capability, like the worker: it is cross-tenant and never impersonates 
 actor recorded in the audit trail is ``system:reconcile``.
 
 An operation is a candidate when it is ``IN_PROGRESS`` with a lease that expired beyond the grace
-period. The DB clock decides every time question.
+period. The DB clock decides every time question. Each sweep has one phase per state, scanned in
+order, and each phase has its own ``limit`` budget (see the end of this docstring).
 
 Per candidate, in order:
 
@@ -22,7 +23,10 @@ Per candidate, in order:
 
 Abandoned rows left behind by an earlier crash between steps 1 and 2 are swept first. They are
 processed with the same reference and key checks. The object listing is never used: only keys
-from the database are touched. Committed operation rows are retained.
+from the database are touched. Committed operation rows are retained. ``limit`` applies per phase:
+each phase (ABANDONED, then IN_PROGRESS) scans at most ``limit`` rows, so one run scans at most
+``2 * limit``. Settled ABANDONED rows still cost one object check per run until a retirement
+marker exists (not implemented).
 
 Generation sweep (MVP-029c): ``GenerationReconciler.sweep_generations(apply)`` uses the same
 report model and the same actor. Candidates are ``FAILED`` and ``BUILDING`` generations created
@@ -37,6 +41,10 @@ any ``FAILED`` generation that is not active, with no transaction open. Only obj
 the ``derived_generation_prefix`` of that generation's own row are deleted.
 ``GENERATION_OUTPUT_DELETED`` is written in its own transaction. No database row is ever deleted.
 READY and historical data are never candidates.
+
+``limit`` applies per phase here too: FAILED and BUILDING each scan at most ``limit`` rows, so one
+run scans at most ``2 * limit``. Settled FAILED rows still cost one listing per run until a
+retirement marker exists (not implemented).
 """
 
 from __future__ import annotations
@@ -326,12 +334,12 @@ class UploadReconciler:
     def sweep_uploads(self, apply: bool) -> UploadSweepReport:
         """Dry-run by default; ``apply=True`` performs the actions. Never raises for a row."""
         tally = _Tally()
-        budget = _Budget(self._limit)
+        # Each phase has its own budget, so settled ABANDONED rows cannot starve IN_PROGRESS rows.
         # Leftovers from an earlier crash first: their keys are settled before new abandons.
-        for candidate in self._candidates(_ABANDONED, budget):
+        for candidate in self._candidates(_ABANDONED, _Budget(self._limit)):
             tally.scanned += 1
             self._process_abandoned(candidate, apply, tally)
-        for candidate in self._candidates(_IN_PROGRESS, budget):
+        for candidate in self._candidates(_IN_PROGRESS, _Budget(self._limit)):
             tally.scanned += 1
             self._process_in_progress(candidate, apply, tally)
         return UploadSweepReport(
@@ -606,12 +614,12 @@ class GenerationReconciler:
     def sweep_generations(self, apply: bool) -> SweepReport:
         """Dry-run by default; ``apply=True`` performs the actions. Never raises for a row."""
         tally = _Tally()
-        budget = _Budget(self._limit)
+        # Each phase has its own budget, so settled FAILED rows cannot starve BUILDING rows.
         # FAILED first: their output is cleaned before any BUILDING row is failed in this run.
-        for candidate in self._candidates(_FAILED, budget):
+        for candidate in self._candidates(_FAILED, _Budget(self._limit)):
             tally.scanned += 1
             self._process_failed(candidate, apply, tally)
-        for candidate in self._candidates(_BUILDING, budget):
+        for candidate in self._candidates(_BUILDING, _Budget(self._limit)):
             tally.scanned += 1
             self._process_building(candidate, apply, tally)
         return SweepReport(

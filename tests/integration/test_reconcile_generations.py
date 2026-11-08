@@ -614,6 +614,33 @@ def test_limit_and_page_size_bound_the_scan(env: Env, owner_dsn: str) -> None:
     assert all(a.kind == OUTPUT_KIND for a in everything.actions if a.tenant_id == tenant)
 
 
+def test_settled_failed_generations_do_not_starve_expired_building_rows(
+    env: Env, owner_dsn: str
+) -> None:
+    tenant = _tenant()
+    for _ in range(3):
+        doc = env.new_document(tenant=tenant)
+        version_id, staged = _stage_failed(env, doc)
+        generation_id = staged.receipt.generation_id
+        # Settled: the FAILED generation's output is already gone, so it costs a listing only.
+        for key in _objects(env, _prefix(doc, version_id, generation_id)):
+            env.store.delete(key)
+        _age_generation(owner_dsn, generation_id)
+    doc = env.new_document(tenant=tenant)
+    _, building = _stage_building(env, doc)
+    building_id = building.receipt.generation_id
+    env.expire_lease(building.job_id)
+    _age_generation(owner_dsn, building_id)
+
+    # limit is per phase: the 3 settled FAILED rows fill only their own budget of 2.
+    report = _sweep(env, apply=True, limit=2)
+
+    assert report.counts.scanned == 3
+    assert (FAIL_KIND, "failed", None) in _tenant_actions(report, tenant)
+    assert _generation_status(env, building_id) == "FAILED"
+    assert _extraction_status(env, building_id) == "FAILED"
+
+
 def test_every_applied_action_has_its_audit_row(env: Env, owner_dsn: str) -> None:
     tenant = _tenant()
     doc = env.new_document(tenant=tenant)

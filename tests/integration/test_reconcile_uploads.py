@@ -462,6 +462,27 @@ def test_paging_and_limit_cover_both_tenants(env: Env) -> None:
     assert _ops_with_status(env, "ABANDONED") == 3
 
 
+def test_settled_abandoned_rows_do_not_starve_expired_in_progress_uploads(env: Env) -> None:
+    tenant = _tenant()
+    for index in range(3):
+        env.stuck_upload(tenant, f"settled-{index}", object_left=False)
+    assert env.sweep(apply=True).counts.applied == 3
+    assert _ops_with_status(env, "ABANDONED") == 3
+
+    live = env.stuck_upload(tenant, "live-0001", object_left=True)
+    assert env.object_exists(live["object_key"])
+
+    # limit is per phase: the 3 settled ABANDONED rows fill only their own budget of 2.
+    report = env.sweep(apply=True, limit=2)
+
+    assert report.counts.scanned == 3
+    assert ("abandon_upload", "abandoned", None) in _actions(report, tenant)
+    assert ("delete_original", "original_deleted", None) in _actions(report, tenant)
+    assert env.operation(tenant, "live-0001")["status"] == "ABANDONED"
+    assert not env.object_exists(live["object_key"])
+    _assert_actions_audited(env, report)
+
+
 # ---------------------------------------------------------------------------
 # Apply: abandon, object deletion, audit, idempotency
 # ---------------------------------------------------------------------------
