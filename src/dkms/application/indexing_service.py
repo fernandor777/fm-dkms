@@ -86,6 +86,7 @@ from dkms.ports.object_store import (
     StorageUnavailable,
 )
 from dkms.worker.handlers import RetryableJobError, TerminalJobError
+from dkms.worker.pause_seam import NoPause, PauseHook
 
 __all__ = [
     "EMBED_BATCH_SIZE",
@@ -160,6 +161,7 @@ class IndexingService:
         embed_batch_size: int = EMBED_BATCH_SIZE,
         repository_factory: RepositoryFactory = IndexingRepository,
         temp_root: Path | None = None,
+        pause: PauseHook | None = None,
     ) -> None:
         if embed_batch_size < 1:
             raise ValueError("embed_batch_size must be at least 1")
@@ -176,6 +178,7 @@ class IndexingService:
         self._embed_batch_size = embed_batch_size
         self._repository_factory = repository_factory
         self._temp_root = temp_root
+        self._pause: PauseHook = pause if pause is not None else NoPause()
 
     # -- public surface --------------------------------------------------------------
 
@@ -282,12 +285,14 @@ class IndexingService:
         generation_id = uuid4()
 
         self._queue.set_step(lease, JobStep.PARSE)
+        self._pause.reached("before_parse", should_stop)  # test-only seam (ADR 013)
         parsed = self._parsing.run(
             local,
             source.mime_type,
             language_hint=source.language,
             should_stop=should_stop,
         )
+        self._pause.reached("after_extraction", should_stop)  # test-only seam (ADR 013)
 
         self._queue.set_step(lease, JobStep.CHUNK)
         chunks = self._chunk(parsed, extraction_id)

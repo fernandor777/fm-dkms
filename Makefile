@@ -74,8 +74,8 @@ seed-profiles: ## Insert the initial embedding profile for TENANT (idempotent, M
 test-integration: ## Disposable Compose integration tests (MVP-004)
 	scripts/ci.sh
 
-test-e2e: ## Separate API + worker process E2E (MVP-030)
-	@echo "test-e2e: not implemented until MVP-030"; exit 1
+test-e2e: ## Process E2E: API + worker as OS processes, 3 repeats by default (MVP-030a)
+	scripts/ci-e2e.sh
 
 # The only target that may use the network. Downloads only missing or mismatching files of
 # models/manifest.json into DKMS_MODELS_DIR (default models/cache), verifying size and SHA-256.

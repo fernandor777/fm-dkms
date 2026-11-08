@@ -107,8 +107,19 @@ class Settings(BaseSettings):
     # Worker startup: max wait for the BGE-M3 load before the worker exits without claiming jobs.
     embedding_load_timeout_seconds: float = Field(default=600.0, gt=0)
 
+    # Test-only worker pause seam (ADR 013). Armed only when environment == "test"; elsewhere it
+    # is inert (see test_pause_seam). Both names are needed together.
+    worker_test_pause_step: Literal["before_parse", "after_extraction", "before_publish"] | None = (
+        None
+    )
+    worker_test_pause_file: Path | None = None
+
     @model_validator(mode="after")
     def _check_production_safety(self) -> Self:
+        if (self.worker_test_pause_step is None) != (self.worker_test_pause_file is None):
+            raise ValueError(
+                "DKMS_WORKER_TEST_PAUSE_STEP and DKMS_WORKER_TEST_PAUSE_FILE must be set together"
+            )
         if self.environment == "production":
             fake = {
                 "embedding_backend": self.embedding_backend,
@@ -138,6 +149,16 @@ class Settings(BaseSettings):
                 "DKMS_WORKER_HEARTBEAT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"
             )
         return self
+
+    def test_pause_seam(self) -> tuple[str, Path] | None:
+        """``(step, gate file)`` when the pause seam is armed; always None outside ``test``."""
+        if (
+            self.environment != "test"
+            or self.worker_test_pause_step is None
+            or self.worker_test_pause_file is None
+        ):
+            return None
+        return self.worker_test_pause_step, self.worker_test_pause_file
 
     def redacted(self) -> dict[str, Any]:
         """Return a log-safe mapping: secrets are replaced by a fixed mask."""

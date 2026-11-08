@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from dkms.adapters.embeddings.bge_m3 import provider_from_settings
 from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
 from dkms.adapters.indexing.chunker import TokenAwareChunker
+from dkms.adapters.indexing.fake_tokenizer import FakeWordTokenizer
 from dkms.adapters.indexing.hf_tokenizer import load_tokenizer_from_settings
 from dkms.adapters.storage.s3 import S3ObjectStore
 from dkms.application.indexing_service import IndexingService
@@ -44,6 +45,7 @@ from dkms.ports.object_store import ObjectStore
 from dkms.ports.tokenizer import TokenizerPort
 from dkms.worker.handlers import JobFailure, RetryableJobError, TerminalJobError
 from dkms.worker.parsing_step import ParsingStep
+from dkms.worker.pause_seam import PauseHook, pause_hook_from_settings
 from dkms.worker.pipeline import IndexingPipelineHandler, PublishFn
 
 __all__ = [
@@ -76,6 +78,11 @@ def build_object_store(settings: Settings) -> ObjectStore:
 
 
 def build_tokenizer(settings: Settings) -> TokenizerPort:
+    # Test-only (ADR 013): the test image has no BGE-M3 tokenizer, so a fake-backend worker in the
+    # test environment uses the deterministic word tokenizer. Every other configuration loads the
+    # pinned tokenizer.
+    if settings.environment == "test" and settings.embedding_backend == "fake":
+        return FakeWordTokenizer()
     try:
         return load_tokenizer_from_settings(settings)
     except (ModelArtifactError, ManifestError):
@@ -131,6 +138,7 @@ def build_service(
     embedder: EmbeddingProvider | None = None,
     chunker: Chunker | None = None,
     parsing: ParsingStep | None = None,
+    pause: PauseHook | None = None,
 ) -> IndexingService:
     """The staging service (stage only, no publication). Each keyword replaces one collaborator."""
     store = object_store if object_store is not None else build_object_store(settings)
@@ -149,6 +157,7 @@ def build_service(
         queue,
         settings,
         tokenizer_identity=tok.identity,
+        pause=pause if pause is not None else pause_hook_from_settings(settings),
     )
 
 
@@ -163,6 +172,7 @@ def build_pipeline(
     chunker: Chunker | None = None,
     parsing: ParsingStep | None = None,
     publish: PublishFn | None = None,
+    pause: PauseHook | None = None,
 ) -> PipelineComponents:
     """The real job handler (stage, then fenced publication). Keywords replace collaborators.
 
@@ -170,6 +180,7 @@ def build_pipeline(
     path (``publication_pending``). It is never set by the worker entry point.
     """
     embed = embedder if embedder is not None else build_embedder(settings)
+    hook = pause if pause is not None else pause_hook_from_settings(settings)
     service = build_service(
         settings,
         unit_of_work=unit_of_work,
@@ -179,9 +190,10 @@ def build_pipeline(
         embedder=embed,
         chunker=chunker,
         parsing=parsing,
+        pause=hook,
     )
     publish_fn = (
         publish if publish is not None else publish_adapter(PublicationService(unit_of_work))
     )
-    handler = IndexingPipelineHandler(service, queue, publish=publish_fn)
+    handler = IndexingPipelineHandler(service, queue, publish=publish_fn, pause=hook)
     return PipelineComponents(handler=handler, embedder=embed)

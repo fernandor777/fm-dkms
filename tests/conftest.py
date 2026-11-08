@@ -2,8 +2,8 @@
 
 Unit tests must not inherit DKMS_* settings from the developer's shell or a
 local .env file, so every test starts from clean defaults. Integration tests
-(marker ``integration``) receive their DKMS_TEST_* service DSNs, and ML tests
-(marker ``ml``) receive DKMS_MODELS_DIR, from the environment, so they keep it.
+(marker ``integration``) and process E2E tests (marker ``e2e``) receive their DKMS_TEST_* service
+DSNs, and ML tests (marker ``ml``) receive DKMS_MODELS_DIR, from the environment, so they keep it.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dkms.domain.identity import IdentityContext
 
 @pytest.fixture(autouse=True)
 def _clean_dkms_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    if any(request.node.get_closest_marker(m) is not None for m in ("integration", "ml")):
+    if any(request.node.get_closest_marker(m) is not None for m in ("integration", "e2e", "ml")):
         return
     for name in list(os.environ):
         if name.startswith("DKMS_"):

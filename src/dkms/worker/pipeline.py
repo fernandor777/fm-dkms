@@ -24,6 +24,7 @@ from dkms.application.job_queue import LeaseLost
 from dkms.domain.indexing import GenerationReceipt
 from dkms.domain.jobs import JobLease, JobStep
 from dkms.worker.handlers import RetryableJobError
+from dkms.worker.pause_seam import NoPause, PauseHook
 
 __all__ = [
     "LEASE_LOST_CODE",
@@ -53,10 +54,12 @@ class IndexingPipelineHandler:
         job_queue: LeaseProgress,
         *,
         publish: PublishFn,
+        pause: PauseHook | None = None,
     ) -> None:
         self._service = service
         self._queue = job_queue
         self._publish = publish
+        self._pause: PauseHook = pause if pause is not None else NoPause()
 
     def handle(self, lease: JobLease, should_stop: Callable[[], bool]) -> None:
         try:
@@ -65,6 +68,7 @@ class IndexingPipelineHandler:
             raise RetryableJobError(LEASE_LOST_CODE) from None
         try:
             self._queue.set_step(lease, JobStep.PUBLISH)
+            self._pause.reached("before_publish", should_stop)  # test-only seam (ADR 013)
             self._publish(lease, receipt)
         except LeaseLost:
             self._service.abandon_generation(lease, receipt.generation_id)
