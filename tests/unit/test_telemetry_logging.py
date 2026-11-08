@@ -412,3 +412,30 @@ def test_scrub_keeps_readable_identifiers_but_redacts_random_tokens_and_jwts() -
     assert scrub(base64.b64encode(os.urandom(48)).decode()) == REDACTED_TOKEN
     jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123_-xyzABC456"
     assert scrub(f"token was {jwt} ok") == f"token was {REDACTED_TOKEN} ok"
+
+
+def test_uuid_and_date_args_stay_readable_and_safe_lazy_args_are_kept() -> None:
+    import logging
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from dkms.telemetry.logging import RedactingFilter
+
+    op = uuid4()
+    when = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    record = logging.LogRecord(
+        "t", logging.ERROR, __file__, 1, "conflict operation_id=%s at %s", (op, when), None
+    )
+    assert RedactingFilter().filter(record) is True
+    assert str(op) in record.getMessage()
+    assert "2026-01-02" in record.getMessage()
+
+    counted = logging.LogRecord("t", logging.WARNING, __file__, 1, "count=%d", (1,), None)
+    RedactingFilter().filter(counted)
+    assert counted.args == (1,)
+
+    boom = logging.LogRecord(
+        "t", logging.ERROR, __file__, 1, "failed: %s", (ValueError("pw=x"),), None
+    )
+    RedactingFilter().filter(boom)
+    assert boom.getMessage() == "failed: ValueError"

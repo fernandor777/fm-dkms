@@ -28,8 +28,11 @@ import logging
 import re
 import sys
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from enum import Enum
 from typing import Any, Final
+from uuid import UUID
 
 MAX_STRING_CHARS: Final = 256
 TRUNCATION_SUFFIX: Final = "..."
@@ -163,12 +166,19 @@ def _clean_text(value: str) -> str:
     return truncate(scrub(value))
 
 
+_SAFE_SCALARS: Final = (UUID, datetime, date, time, timedelta, Decimal)
+
+
 def _sanitize(value: Any, depth: int = 0) -> Any:
     """Scrub strings, drop denylisted keys, bound recursion and reduce objects to type names."""
     if value is None or isinstance(value, bool | int | float):
         return value
     if isinstance(value, str):
         return _clean_text(value)
+    if isinstance(value, _SAFE_SCALARS):
+        return _clean_text(str(value))
+    if isinstance(value, Enum):
+        return _clean_text(str(value.value))
     if depth >= MAX_DEPTH:
         return "<truncated>"
     if isinstance(value, Mapping):
@@ -203,16 +213,30 @@ class RedactingFilter(logging.Filter):
             else:
                 # Sanitise args first (exceptions become type names), then format and scrub the
                 # final text, then drop the args.
+                keep_args = False
                 if isinstance(record.args, Mapping):
                     record.args = _sanitize(record.args)
                 elif isinstance(record.args, tuple):
-                    record.args = tuple(_sanitize(arg) for arg in record.args)
+                    record.args = tuple(
+                        arg
+                        if isinstance(arg, bool | int | float) or arg is None
+                        else _sanitize(arg)
+                        for arg in record.args
+                    )
+                    keep_args = all(
+                        a is None or isinstance(a, bool | int | float | str) for a in record.args
+                    )
                 try:
                     text = record.getMessage()
                 except Exception:
                     text = _UNFORMATTABLE
-                record.msg = scrub(text)
-                record.args = ()
+                    keep_args = False
+                scrubbed = scrub(text)
+                if not (keep_args and scrubbed == text):
+                    # Lazy args are kept only when the formatted text needs no scrubbing, so
+                    # handlers and tests can still read them; otherwise freeze the clean text.
+                    record.msg = scrubbed
+                    record.args = ()
             if record.exc_info and record.exc_info[0] is not None:
                 # Text mode appends exc_text; keep only the class name so exception text
                 # (which may carry SQL bind values) never reaches the output.
