@@ -59,6 +59,12 @@ JOB_DEAD: Final = "JOB_DEAD"
 UPLOAD_ABANDONED: Final = "UPLOAD_ABANDONED"
 ORIGINAL_ORPHAN_DELETED: Final = "ORIGINAL_ORPHAN_DELETED"
 
+# Generation reconciliation (MVP-029c; actor system:reconcile). GENERATION_ABANDONED is written with
+# the BUILDING -> FAILED transition (metadata carries the error code). GENERATION_OUTPUT_DELETED is
+# written in its own transaction after the derived objects of a FAILED generation were deleted.
+GENERATION_ABANDONED: Final = "GENERATION_ABANDONED"
+GENERATION_OUTPUT_DELETED: Final = "GENERATION_OUTPUT_DELETED"
+
 _QUERY_HASH_CONTEXT: Final = b"dkms-audit-query-v1|"
 
 

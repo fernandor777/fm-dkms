@@ -23,6 +23,20 @@ Per candidate, in order:
 Abandoned rows left behind by an earlier crash between steps 1 and 2 are swept first. They are
 processed with the same reference and key checks. The object listing is never used: only keys
 from the database are touched. Committed operation rows are retained.
+
+Generation sweep (MVP-029c): ``GenerationReconciler.sweep_generations(apply)`` uses the same
+report model and the same actor. Candidates are ``FAILED`` and ``BUILDING`` generations created
+before the grace cutoff (``index_generations`` has no update timestamp, so ``created_at`` is the
+age). A just-failed generation waits out grace too, in case its worker is still writing
+output. Per ``BUILDING`` candidate, one short transaction locks
+job, version and generation in that order (the order used by the job reaper and publication),
+rechecks the generation, skips a job whose lease is live (``live_job``) or a version whose active
+pointer names the generation (``active_pointer``), and in apply mode sets ``FAILED`` (with the
+extraction) and writes ``GENERATION_ABANDONED``. Apply mode then deletes the derived objects of
+any ``FAILED`` generation that is not active, with no transaction open. Only objects listed under
+the ``derived_generation_prefix`` of that generation's own row are deleted.
+``GENERATION_OUTPUT_DELETED`` is written in its own transaction. No database row is ever deleted.
+READY and historical data are never candidates.
 """
 
 from __future__ import annotations
@@ -31,7 +45,7 @@ import json
 import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID, uuid4
 
@@ -42,9 +56,18 @@ from dkms.adapters.db.repositories import (
     UploadOperationRepository,
     database_now,
 )
-from dkms.adapters.db.repositories.reconcile import ReconcileRepository, UploadCandidate
+from dkms.adapters.db.repositories.reconcile import (
+    GenerationCandidate,
+    GenerationScope,
+    ReconcileRepository,
+    UploadCandidate,
+)
 from dkms.adapters.storage.errors import StorageObjectError
-from dkms.adapters.storage.keys import original_key_matches, parse_original_key
+from dkms.adapters.storage.keys import (
+    derived_generation_prefix,
+    original_key_matches,
+    parse_original_key,
+)
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.domain import audit
 from dkms.domain.documents import UploadOperationStatus
@@ -53,11 +76,14 @@ from dkms.ports.object_store import ObjectStore, StorageNotFound
 
 __all__ = [
     "SCHEMA_VERSION",
+    "CODE_GENERATION_ABANDONED",
     "MODE_APPLY",
     "MODE_DRY_RUN",
+    "GenerationReconciler",
     "ReconcileHooks",
     "SweepAction",
     "SweepCounts",
+    "SweepReport",
     "UploadReconciler",
     "UploadSweepReport",
 ]
@@ -73,19 +99,36 @@ REASON_RENEWED_OR_CHANGED: Final = "renewed_or_changed"
 REASON_KEY_REFERENCED: Final = "key_referenced"
 REASON_MALFORMED_KEY: Final = "malformed_key"
 REASON_NO_OBJECT: Final = "no_object"
+REASON_LIVE_JOB: Final = "live_job"
+REASON_ACTIVE_POINTER: Final = "active_pointer"
+REASON_KEY_OUTSIDE_PREFIX: Final = "key_outside_prefix"
 
 # action kinds and results (closed sets)
 KIND_ABANDON_UPLOAD: Final = "abandon_upload"
 KIND_DELETE_ORIGINAL: Final = "delete_original"
+KIND_FAIL_GENERATION: Final = "fail_generation"
+KIND_DELETE_GENERATION_OUTPUT: Final = "delete_generation_output"
 RESULT_PLANNED: Final = "planned"
 RESULT_ABANDONED: Final = "abandoned"
 RESULT_ABANDONED_NO_OBJECT: Final = "abandoned_no_object"
 RESULT_ORIGINAL_DELETED: Final = "original_deleted"
+RESULT_FAILED: Final = "failed"
+RESULT_OUTPUT_DELETED: Final = "output_deleted"
 RESULT_AUDIT_FAILED: Final = "audit_failed"
 RESULT_ERROR: Final = "error"
 
+# Error code stored in the GENERATION_ABANDONED audit metadata (index_generations has no error
+# column). Same shape as the job error codes: uppercase letters, digits and underscores.
+CODE_GENERATION_ABANDONED: Final = "GENERATION_ABANDONED"
+
 _IN_PROGRESS: Final = UploadOperationStatus.IN_PROGRESS.value
 _ABANDONED: Final = UploadOperationStatus.ABANDONED.value
+_BUILDING: Final = "BUILDING"
+_FAILED: Final = "FAILED"
+
+# Listing bound for generation output. The S3 adapter skips objects modified at or after this
+# instant, so every object under the prefix is listed. It is a listing filter, not a time decision.
+_LIST_ALL_BEFORE: Final = datetime(9999, 12, 31, tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -93,7 +136,8 @@ class ReconcileHooks:
     """Optional synchronization point for race tests. Production leaves it None.
 
     ``before_lock`` runs with no transaction open, after a candidate was scanned and before its
-    row lock is taken. It receives the operation ID.
+    row lock is taken. It receives the operation ID (upload sweep) or the generation ID
+    (generation sweep).
     """
 
     before_lock: Callable[[UUID], None] | None = None
@@ -158,6 +202,11 @@ class UploadSweepReport:
     def to_json(self) -> str:
         """Stable serialisation: sorted keys, so the same report always yields the same text."""
         return json.dumps(self.to_dict(), sort_keys=True, indent=2)
+
+
+# One report model for every sweep (schema_version 1). For generation actions the
+# ``operation_id`` field carries the generation ID; the action kind names the subject.
+SweepReport = UploadSweepReport
 
 
 @dataclass(frozen=True)
@@ -487,5 +536,322 @@ class UploadReconciler:
             "upload reconcile row failed kind=%s operation_id=%s error=%s",
             kind,
             cand.operation_id,
+            type(exc).__name__,
+        )
+
+
+# ---------------------------------------------------------------------- generations (MVP-029c)
+
+_DECISION_SKIP: Final = "skip"
+_DECISION_PLANNED: Final = "planned"
+_DECISION_FAILED: Final = "failed"
+
+
+@dataclass(frozen=True)
+class _Decision:
+    """Outcome of the locked transaction for one BUILDING candidate. Tallied after commit."""
+
+    kind: str  # skip | planned | failed
+    reason: str | None = None
+
+
+class GenerationReconciler:
+    """Sweeps FAILED and BUILDING index generations (MVP-029c). One instance per process.
+
+    Holds no transaction. Trusted and cross-tenant, like ``UploadReconciler``. Only the derived
+    prefix of each generation's own row is ever deleted; no database row is deleted.
+    """
+
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        object_store: ObjectStore,
+        *,
+        grace: timedelta = timedelta(hours=24),
+        page_size: int = 100,
+        limit: int | None = None,
+        hooks: ReconcileHooks | None = None,
+    ) -> None:
+        if grace <= timedelta(0):
+            raise ValueError("grace must be positive")
+        if page_size < 1:
+            raise ValueError("page_size must be positive")
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be positive when given")
+        self._uow = UnitOfWork(session_factory)
+        self._store = object_store
+        self._grace = grace
+        self._page_size = page_size
+        self._limit = limit
+        self._hooks = hooks or ReconcileHooks()
+
+    def sweep_generations(self, apply: bool) -> SweepReport:
+        """Dry-run by default; ``apply=True`` performs the actions. Never raises for a row."""
+        tally = _Tally()
+        budget = _Budget(self._limit)
+        # FAILED first: their output is cleaned before any BUILDING row is failed in this run.
+        for candidate in self._candidates(_FAILED, budget):
+            tally.scanned += 1
+            self._process_failed(candidate, apply, tally)
+        for candidate in self._candidates(_BUILDING, budget):
+            tally.scanned += 1
+            self._process_building(candidate, apply, tally)
+        return SweepReport(
+            mode=MODE_APPLY if apply else MODE_DRY_RUN,
+            grace_seconds=int(self._grace.total_seconds()),
+            counts=SweepCounts(
+                scanned=tally.scanned,
+                eligible=tally.eligible,
+                applied=tally.applied,
+                errors=tally.errors,
+                skipped_by_reason=dict(sorted(tally.skipped.items())),
+            ),
+            actions=tally.actions,
+        )
+
+    # ------------------------------------------------------------------ scan
+
+    def _candidates(self, status: str, budget: _Budget) -> Iterator[GenerationCandidate]:
+        """Keyset pages ``(created_at, id)``. Each page is its own short read transaction."""
+        after: tuple[datetime, UUID] | None = None
+        while True:
+            allowance = budget.allowance(self._page_size)
+            if allowance <= 0:
+                return
+            with self._uow.transaction() as session:
+                page = ReconcileRepository(session).scan_generation_page(
+                    status=status, grace=self._grace, after=after, page_size=allowance
+                )
+            budget.charge(len(page))
+            yield from page
+            if len(page) < allowance:
+                return
+            last = page[-1]
+            after = (last.created_at, last.generation_id)
+
+    # ------------------------------------------------------------------ BUILDING
+
+    def _process_building(self, cand: GenerationCandidate, apply: bool, tally: _Tally) -> None:
+        try:
+            decision = self._abandon_if_still_building(cand, apply)
+        except Exception as exc:
+            self._row_error(tally, KIND_FAIL_GENERATION, cand, exc)
+            return
+        if decision.kind == _DECISION_SKIP:
+            assert decision.reason is not None
+            tally.skip(decision.reason)
+            return
+        tally.eligible += 1
+        if decision.kind == _DECISION_PLANNED:
+            tally.act(KIND_FAIL_GENERATION, cand.generation_id, cand.tenant_id, RESULT_PLANNED)
+            return
+        # The FAILED transition is committed. Its output is settled next, with no transaction open.
+        # The row was already counted as eligible above, so the output step does not count it again.
+        tally.applied += 1
+        tally.act(KIND_FAIL_GENERATION, cand.generation_id, cand.tenant_id, RESULT_FAILED)
+        try:
+            self._settle_output(cand, apply=True, tally=tally, count_eligible=False)
+        except Exception as exc:
+            self._row_error(tally, KIND_DELETE_GENERATION_OUTPUT, cand, exc)
+
+    def _abandon_if_still_building(self, cand: GenerationCandidate, apply: bool) -> _Decision:
+        """One short transaction: lock job, version, generation (in that order), then recheck."""
+        if self._hooks.before_lock is not None:
+            self._hooks.before_lock(cand.generation_id)
+        with self._uow.transaction() as session:
+            repo = ReconcileRepository(session)
+            job = repo.lock_job(tenant_id=cand.tenant_id, job_id=cand.job_id)
+            found, active_id = repo.lock_version_active(
+                tenant_id=cand.tenant_id, document_id=cand.document_id, version_id=cand.version_id
+            )
+            gen = repo.lock_generation(
+                tenant_id=cand.tenant_id, generation_id=cand.generation_id, grace=self._grace
+            )
+            if (
+                gen is None
+                or gen.status != _BUILDING
+                or not gen.aged
+                or gen.job_id != cand.job_id
+                or gen.document_id != cand.document_id
+                or gen.version_id != cand.version_id
+            ):
+                return _Decision(_DECISION_SKIP, REASON_RENEWED_OR_CHANGED)
+            if job is None or not found:
+                return _Decision(_DECISION_SKIP, REASON_RENEWED_OR_CHANGED)
+            if job.lease_live:
+                return _Decision(_DECISION_SKIP, REASON_LIVE_JOB)
+            if active_id == cand.generation_id:
+                return _Decision(_DECISION_SKIP, REASON_ACTIVE_POINTER)
+            if not apply:
+                return _Decision(_DECISION_PLANNED)
+            if not repo.fail_generation(tenant_id=cand.tenant_id, generation_id=cand.generation_id):
+                raise RuntimeError("generation changed under lock")
+            repo.fail_generation_extractions(
+                tenant_id=cand.tenant_id, generation_id=cand.generation_id
+            )
+            now = database_now(session)
+            AuditRepository(session).insert(
+                event_id=uuid4(),
+                tenant_id=cand.tenant_id,
+                actor_user_id=SYSTEM_RECONCILE_USER_ID,
+                request_id=_request_id(cand.generation_id),
+                action=audit.GENERATION_ABANDONED,
+                outcome=audit.SUCCESS,
+                document_id=cand.document_id,
+                document_version_id=cand.version_id,
+                collection_id=None,
+                metadata={
+                    "error_code": CODE_GENERATION_ABANDONED,
+                    "age_seconds": _age_seconds(now, cand.created_at),
+                },
+            )
+            return _Decision(_DECISION_FAILED)
+
+    # ------------------------------------------------------------------ FAILED output
+
+    def _process_failed(self, cand: GenerationCandidate, apply: bool, tally: _Tally) -> None:
+        try:
+            self._settle_output(cand, apply=apply, tally=tally, count_eligible=True)
+        except Exception as exc:
+            self._row_error(tally, KIND_DELETE_GENERATION_OUTPUT, cand, exc)
+
+    def _settle_output(
+        self,
+        cand: GenerationCandidate,
+        *,
+        apply: bool,
+        tally: _Tally,
+        count_eligible: bool,
+    ) -> None:
+        """Delete the derived objects of a FAILED, non-active generation (apply only).
+
+        The scope is read again here, so the decision never relies on the scan snapshot. Objects
+        are listed under the prefix built from the generation's own row. Nothing is deleted when
+        the listing is empty, which is what makes a second run a no-op.
+        """
+        scope = self._read_scope(cand)
+        if (
+            scope is None
+            or scope.status != _FAILED
+            or scope.document_id != cand.document_id
+            or scope.version_id != cand.version_id
+        ):
+            tally.skip(REASON_RENEWED_OR_CHANGED)
+            return
+        if scope.is_active:
+            tally.skip(REASON_ACTIVE_POINTER)
+            return
+        prefix = derived_generation_prefix(
+            cand.tenant_id, scope.document_id, scope.version_id, cand.generation_id
+        )
+        for key in scope.extraction_keys:
+            if not key.startswith(prefix):
+                tally.skip(REASON_KEY_OUTSIDE_PREFIX)
+        keys = self._list_output(prefix, tally)
+        if not keys:
+            return
+        if count_eligible:
+            tally.eligible += 1
+        if not apply:
+            tally.act(
+                KIND_DELETE_GENERATION_OUTPUT, cand.generation_id, cand.tenant_id, RESULT_PLANNED
+            )
+            return
+        self._delete_output(cand, keys, tally)
+
+    def _list_output(self, prefix: str, tally: _Tally) -> list[str]:
+        """Every object under the exact prefix. Keys outside it are skipped, never returned."""
+        keys: list[str] = []
+        for obj in self._store.iter_objects(prefix, older_than=_LIST_ALL_BEFORE):
+            if not obj.key.startswith(prefix):
+                tally.skip(REASON_KEY_OUTSIDE_PREFIX)
+                continue
+            keys.append(obj.key)
+        return keys
+
+    def _delete_output(self, cand: GenerationCandidate, keys: list[str], tally: _Tally) -> None:
+        """Delete the listed keys, then write ``GENERATION_OUTPUT_DELETED`` in its own transaction.
+
+        A failure part-way keeps the deletes already made: they are audited with their count and
+        the row is counted as an error. The next run lists and deletes what is left.
+        """
+        deleted = 0
+        try:
+            for key in keys:
+                self._store.delete(key)
+                deleted += 1
+        except Exception as exc:
+            if deleted:
+                tally.applied += 1
+                self._audit_output_or_count(cand, deleted, tally)
+            self._row_error(tally, KIND_DELETE_GENERATION_OUTPUT, cand, exc)
+            return
+        tally.applied += 1
+        try:
+            self._record_output_deleted(cand, deleted)
+        except Exception as exc:
+            tally.errors += 1
+            logger.error(
+                "generation output audit failed generation_id=%s error=%s",
+                cand.generation_id,
+                type(exc).__name__,
+            )
+            tally.act(
+                KIND_DELETE_GENERATION_OUTPUT,
+                cand.generation_id,
+                cand.tenant_id,
+                RESULT_AUDIT_FAILED,
+                type(exc).__name__,
+            )
+            return
+        tally.act(
+            KIND_DELETE_GENERATION_OUTPUT, cand.generation_id, cand.tenant_id, RESULT_OUTPUT_DELETED
+        )
+
+    def _audit_output_or_count(
+        self, cand: GenerationCandidate, deleted: int, tally: _Tally
+    ) -> None:
+        try:
+            self._record_output_deleted(cand, deleted)
+        except Exception as exc:
+            tally.errors += 1
+            logger.error(
+                "generation output audit failed generation_id=%s error=%s",
+                cand.generation_id,
+                type(exc).__name__,
+            )
+
+    # ------------------------------------------------------------------ helpers
+
+    def _read_scope(self, cand: GenerationCandidate) -> GenerationScope | None:
+        with self._uow.transaction() as session:
+            return ReconcileRepository(session).read_generation_scope(
+                tenant_id=cand.tenant_id, generation_id=cand.generation_id
+            )
+
+    def _record_output_deleted(self, cand: GenerationCandidate, objects: int) -> None:
+        with self._uow.transaction() as session:
+            AuditRepository(session).insert(
+                event_id=uuid4(),
+                tenant_id=cand.tenant_id,
+                actor_user_id=SYSTEM_RECONCILE_USER_ID,
+                request_id=_request_id(cand.generation_id),
+                action=audit.GENERATION_OUTPUT_DELETED,
+                outcome=audit.SUCCESS,
+                document_id=cand.document_id,
+                document_version_id=cand.version_id,
+                collection_id=None,
+                metadata={"objects": objects},
+            )
+
+    def _row_error(
+        self, tally: _Tally, kind: str, cand: GenerationCandidate, exc: BaseException
+    ) -> None:
+        tally.errors += 1
+        tally.act(kind, cand.generation_id, cand.tenant_id, RESULT_ERROR, type(exc).__name__)
+        logger.warning(
+            "generation reconcile row failed kind=%s generation_id=%s error=%s",
+            kind,
+            cand.generation_id,
             type(exc).__name__,
         )
