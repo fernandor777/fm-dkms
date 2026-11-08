@@ -34,7 +34,7 @@ import sys
 import threading
 import uuid
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, fields, is_dataclass
 from dataclasses import field as dataclass_field
@@ -264,14 +264,14 @@ class ReadService:
     # ------------------------------------------------------------------ helpers
 
     @contextmanager
-    def _read_transaction(self) -> Iterator[Session]:
+    def _read_transaction(self) -> Generator[Session]:
         """One short READ ONLY transaction, committed (a no-op) on exit."""
         with self._session_factory.begin() as session:
             session.execute(text("SET TRANSACTION READ ONLY"))
             yield session
 
     @contextmanager
-    def _write_transaction(self) -> Iterator[Session]:
+    def _write_transaction(self) -> Generator[Session]:
         with self._session_factory.begin() as session:
             yield session
 

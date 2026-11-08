@@ -20,7 +20,7 @@ import logging
 import math
 import queue
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Final, cast
@@ -342,7 +342,7 @@ class SearchService:
     @contextmanager
     def _ranked_snapshot(
         self, identity: IdentityContext, command: SearchCommand
-    ) -> Iterator[tuple[Session, CandidateSet, list[SearchHit]]]:
+    ) -> Generator[tuple[Session, CandidateSet, list[SearchHit]]]:
         """Validate, embed (outside any transaction), then select and fuse in one snapshot.
 
         Yields the open REPEATABLE READ session, the candidates and the fused hits. Both public
