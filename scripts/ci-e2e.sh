@@ -6,9 +6,11 @@
 # the first failing run. The API and worker run as child processes inside the test container, so
 # no service is added to the Compose topology.
 #
-# A trap saves ps.txt, compose.log and exit_code.txt, then removes ONLY this project
-# (`down -v --remove-orphans`). The project name always starts with "dkms-e2e-", so this script can
-# never address the persistent dev stack (dkms-dev) or the integration project (dkms-test-*).
+# A trap saves ps.txt, compose.log, exit_code.txt and teardown_exit_code.txt, then removes ONLY this
+# project (`down -v --remove-orphans`). The project name always starts with "dkms-e2e-", so this script
+# can never address the persistent dev stack (dkms-dev) or the integration project (dkms-test-*).
+# If that teardown fails, the script prints the leaked project and manual cleanup command and exits 3
+# when the suite passed (a failing suite keeps its own exit code).
 #
 # Usage: scripts/ci-e2e.sh            (or `make test-e2e`)
 # Env:   DKMS_E2E_REPEAT (default 3, at least 1), DKMS_CI_LOG_ROOT (default ./.ci-logs)
@@ -41,7 +43,16 @@ cleanup() {
   echo "$rc" >"$LOG_DIR/exit_code.txt"
   "${COMPOSE[@]}" down -v --remove-orphans --timeout 20 >"$LOG_DIR/down.log" 2>&1
   local down_rc=$?
+  echo "$down_rc" >"$LOG_DIR/teardown_exit_code.txt"
   echo "ci-e2e: project $PROJECT logs saved to $LOG_DIR (teardown exit $down_rc, suite exit $rc)" >&2
+  if [[ "$down_rc" -ne 0 ]]; then
+    echo "ci-e2e: TEARDOWN FAILED (exit $down_rc): project $PROJECT may have leaked containers, volumes or ports." >&2
+    echo "ci-e2e: manual cleanup: docker compose -p $PROJECT -f compose.test.yaml down -v --remove-orphans" >&2
+    # A failed teardown must not leave a green gate; a failing suite keeps its own exit code.
+    if [[ "$rc" -eq 0 ]]; then
+      rc=3
+    fi
+  fi
   exit "$rc"
 }
 trap cleanup EXIT

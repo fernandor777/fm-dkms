@@ -91,6 +91,10 @@ The test stack (`compose.test.yaml`) publishes no host ports. PostgreSQL data is
 `down -v --remove-orphans` on that project only. It exits with the `test` service's exit
 code. Logs are gitignored.
 
+Teardown failure: if `down -v` fails in `scripts/ci.sh`, `scripts/ci-ml-integration.sh`, `scripts/ci-ml-eval.sh` or
+`scripts/ci-e2e.sh`, the run exits 3 when the suite itself passed (a failing suite keeps its own exit code). The script
+prints the leaked project name and the manual cleanup command, and writes `teardown_exit_code.txt` next to `exit_code.txt`.
+
 ### Commands
 
 | Command | Behaviour |

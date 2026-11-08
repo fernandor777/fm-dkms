@@ -39,7 +39,16 @@ cleanup() {
   echo "$rc" >"$LOG_DIR/exit_code.txt"
   "${COMPOSE[@]}" down -v --remove-orphans --timeout 20 >"$LOG_DIR/down.log" 2>&1
   local down_rc=$?
+  echo "$down_rc" >"$LOG_DIR/teardown_exit_code.txt"
   echo "ml eval: project $PROJECT logs saved to $LOG_DIR (teardown exit $down_rc, runner exit $rc)" >&2
+  if [[ "$down_rc" -ne 0 ]]; then
+    echo "ml eval: TEARDOWN FAILED (exit $down_rc): project $PROJECT may have leaked containers, volumes or ports." >&2
+    echo "ml eval: manual cleanup: docker compose -p $PROJECT -f compose.test.yaml down -v --remove-orphans" >&2
+    # A failed teardown must not leave a green run; a failing runner keeps its own exit code.
+    if [[ "$rc" -eq 0 ]]; then
+      rc=3
+    fi
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
