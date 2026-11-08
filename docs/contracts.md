@@ -359,8 +359,8 @@ Protocol and rationale: `docs/adr/004-upload-acceptance.md`. No HTTP route yet (
   API-surface change in this issue.
 - **Application errors:** `dkms.application.document_service.UploadError(code, status, detail,
   headers)`. `code` is a plain string equal to an `ErrorCode` value (`IDEMPOTENCY_KEY_REUSED`,
-  `UPLOAD_IN_PROGRESS`, `COLLECTION_NOT_FOUND`, `COLLECTION_ARCHIVED`, `DOCUMENT_NOT_FOUND`,
-  `STORAGE_UNAVAILABLE`, `INTERNAL_ERROR`). The service does not import `dkms.api`, so it imports no
+  `UPLOAD_IN_PROGRESS`, `UPLOAD_KEY_ABANDONED`, `COLLECTION_NOT_FOUND`, `COLLECTION_ARCHIVED`,
+  `DOCUMENT_NOT_FOUND`, `STORAGE_UNAVAILABLE`, `INTERNAL_ERROR`). The service does not import `dkms.api`, so it imports no
   FastAPI. The route maps `UploadError` to `ProblemError`. Domain `ValidationError` is raised for an
   invalid `Idempotency-Key` (1..128 printable ASCII, no spaces) and invalid commands, and maps to 422.
 - **Entry point:** `DocumentService(session_factory, store, settings, *, hooks=None,
@@ -413,7 +413,7 @@ plan 7.1-7.3 and the 012a service contract above. Endpoint documentation: `docs/
   errors map from `UploadError` to the same `code` and `status`, with its `headers` (for example
   `Retry-After` on `UPLOAD_IN_PROGRESS`). An `UploadError.code` that is not an `ErrorCode` value
   becomes `INTERNAL_ERROR` 500. Notable cases: `IDEMPOTENCY_KEY_REUSED` 409, `UPLOAD_IN_PROGRESS`
-  409 with `Retry-After`, `COLLECTION_NOT_FOUND` 404 (same body for missing and not-manageable
+  409 with `Retry-After`, `UPLOAD_KEY_ABANDONED` 409 without `Retry-After` (MVP-029a, ADR 012), `COLLECTION_NOT_FOUND` 404 (same body for missing and not-manageable
   collections), `COLLECTION_ARCHIVED` 409, `STORAGE_UNAVAILABLE` 503 (retry with the same key),
   `UNSUPPORTED_FILE_TYPE` 415, `UPLOAD_LIMIT_EXCEEDED` 413, `INVALID_DOCUMENT` 422.
 - **Client disconnect:** the handler returns an empty 499 (no body). Temp files are removed by the
@@ -1719,3 +1719,45 @@ Query text, titles, filenames, headers and SQL binds are never written to audit 
   `dkms_search_failures_total{reason}`, `dkms_search_latency_seconds{mode}`, `dkms_audit_write_failures_total`.
   Label values are the closed sets declared in `src/dkms/telemetry/metrics.py`. Tenant, user, document,
   version, job and request IDs are never labels.
+
+## Upload error codes and abandoned keys (MVP-029a)
+
+Decision record: `docs/adr/012-abandoned-upload-retry.md`. Applies to `POST /v1/documents` and
+`POST /v1/documents/{document_id}/versions`, which share `dkms.application.upload_protocol`.
+
+- **New code:** `UPLOAD_KEY_ABANDONED` (`ErrorCode`, `DEFAULT_STATUS` 409, plan 7.3 snapshot in
+  `tests/contract/snapshots/problem_details.json`). `UploadError` code `CODE_UPLOAD_KEY_ABANDONED`.
+- **Shape:** `application/problem+json` like every 409. **No `Retry-After` header.** The detail text
+  tells the client to use a new `Idempotency-Key`.
+- **State:** `upload_operations.status = 'ABANDONED'` is terminal for the key
+  (`tenant_id, actor_user_id, endpoint_scope, idempotency_key`). `reserve()` never takes it over.
+  Reconciliation (MVP-029b) is the only writer of this status; until then no code writes it.
+- **No re-allocation:** the abandoned row keeps its document, version and object key. A new key
+  allocates fresh IDs through the normal path. The fence of a late request that still holds the old
+  reservation raises the same `UPLOAD_KEY_ABANDONED` (`FenceLost`, never released), so it cannot publish.
+- **Unchanged:** expired `IN_PROGRESS` takeover (same IDs and key), `COMMITTED` replay, and
+  `UPLOAD_IN_PROGRESS` with `Retry-After` for a live lease.
+
+Evaluation order for a request whose key already has a row (decided in the pre-check, then again in
+`reserve()`):
+
+| Order | Check | Result |
+|---|---|---|
+| 1 | Request hash differs from the stored hash | `IDEMPOTENCY_KEY_REUSED` 409 (wins over ABANDONED) |
+| 2 | Stored status `COMMITTED` | replay (access re-checked); no later check applies |
+| 3 | Pre-checks: collections (create); document writable and expected version current (append) | `COLLECTION_NOT_FOUND`/`COLLECTION_ARCHIVED`, `DOCUMENT_NOT_FOUND`, or `VERSION_CONFLICT`; nothing reserved |
+| 4 | Stored status `ABANDONED` (in `reserve()`, or in the fence of a late request) | `UPLOAD_KEY_ABANDONED` 409 |
+| 5 | `IN_PROGRESS` with a live lease | `UPLOAD_IN_PROGRESS` 409 with `Retry-After` |
+| 6 | `IN_PROGRESS` with an expired lease, or no row | takeover or new reservation |
+
+Step 3 can answer a retry of an abandoned key with a precondition error first. Those errors write
+nothing, and the key stays ABANDONED.
+
+| Status | Code | Retry guidance |
+|---|---|---|
+| 409 | `IDEMPOTENCY_KEY_REUSED` | Different request under the same key: use a new key or the original request |
+| 409 | `UPLOAD_IN_PROGRESS` | Same key, live lease: retry the same key after `Retry-After` |
+| 409 | `UPLOAD_KEY_ABANDONED` | Terminal for this key: use a new `Idempotency-Key` |
+| 409 | `VERSION_CONFLICT` (append) | Reload the document and retry with a new key |
+| 503 | `STORAGE_UNAVAILABLE` | Retry with the same key (reservation was released) |
+

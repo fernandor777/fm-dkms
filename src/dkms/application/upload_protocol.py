@@ -11,8 +11,9 @@ Transactions, in order:
 1. ``reserve``: one transaction. ``INSERT .. ON CONFLICT DO NOTHING`` on the idempotency key, then
    ``SELECT .. FOR UPDATE`` of the winning row. Same key and different request hash is a 409.
    COMMITTED returns the stored result after re-checking current access (``ReplayAccess``). A live
-   IN_PROGRESS lease is a 409 with Retry-After. An expired or ABANDONED reservation is taken over
-   under the row lock, reusing its allocated IDs and object key.
+   IN_PROGRESS lease is a 409 with Retry-After. An ABANDONED reservation is a terminal 409
+   ``UPLOAD_KEY_ABANDONED`` (ADR 012): the key is never re-allocated. An expired IN_PROGRESS
+   reservation is taken over under the row lock, reusing its allocated IDs and object key.
 2. ``put_original``: object IO with NO transaction open.
 3. ``refresh_lease_if_due``: optional tiny transaction, fenced by the reservation token.
 4. ``finalize``: the caller's final transaction, committed once. It starts with ``fence``.
@@ -65,6 +66,7 @@ _IDEMPOTENCY_KEY: Final = re.compile(r"[\x21-\x7e]{1,128}")
 # maps them to ProblemError. Importing ErrorCode here would pull FastAPI into the service.
 CODE_IDEMPOTENCY_KEY_REUSED: Final = "IDEMPOTENCY_KEY_REUSED"
 CODE_UPLOAD_IN_PROGRESS: Final = "UPLOAD_IN_PROGRESS"
+CODE_UPLOAD_KEY_ABANDONED: Final = "UPLOAD_KEY_ABANDONED"
 CODE_COLLECTION_NOT_FOUND: Final = "COLLECTION_NOT_FOUND"
 CODE_COLLECTION_ARCHIVED: Final = "COLLECTION_ARCHIVED"
 CODE_DOCUMENT_NOT_FOUND: Final = "DOCUMENT_NOT_FOUND"
@@ -167,6 +169,19 @@ def in_progress_error(remaining: timedelta) -> UploadError:
         409,
         "An upload with this Idempotency-Key is already in progress.",
         headers={"Retry-After": str(seconds)},
+    )
+
+
+def key_abandoned_error() -> UploadError:
+    """Terminal for the key: the reservation was abandoned by reconciliation (ADR 012).
+
+    No Retry-After: retrying the same key can never succeed, so the client must use a new key.
+    """
+    return UploadError(
+        CODE_UPLOAD_KEY_ABANDONED,
+        409,
+        "This Idempotency-Key belongs to an abandoned upload and cannot be reused. "
+        "Use a new Idempotency-Key.",
     )
 
 
@@ -309,16 +324,17 @@ class UploadProtocol:
                     token=row.updated_at,
                     lease_until=_lease_until(row),
                 )
-            if row.status not in (
-                UploadOperationStatus.IN_PROGRESS.value,
-                UploadOperationStatus.ABANDONED.value,
-            ):
+            if row.status == UploadOperationStatus.ABANDONED.value:
+                # Terminal for this key (ADR 012). Decided after the hash check above, so a
+                # different request still gets IDEMPOTENCY_KEY_REUSED. Never re-allocated.
+                raise key_abandoned_error()
+            if row.status != UploadOperationStatus.IN_PROGRESS.value:
                 raise internal_error()
             now = database_now(session)
             lease_until = _lease_until(row)
-            if row.status == UploadOperationStatus.IN_PROGRESS.value and lease_until > now:
+            if lease_until > now:
                 raise in_progress_error(lease_until - now)
-            # Expired lease or ABANDONED: take over under the row lock, same IDs and key.
+            # Expired IN_PROGRESS lease: take over under the row lock, same IDs and key.
             lease = ops.set_lease(operation_id=row.id, lease_seconds=LEASE_SECONDS)
             return Reservation(
                 operation_id=row.id,
@@ -388,7 +404,8 @@ class UploadProtocol:
 
         None means this request still owns the reservation. COMMITTED (another request finished)
         returns the stored replay. A takeover or a changed token by another request raises
-        UPLOAD_IN_PROGRESS; this request must not publish.
+        UPLOAD_IN_PROGRESS; an ABANDONED row raises UPLOAD_KEY_ABANDONED. Either way this request
+        must not publish.
         """
         row = UploadOperationRepository(session).lock_by_id(
             tenant_id=identity.tenant_id, operation_id=reserved.operation_id
@@ -397,6 +414,10 @@ class UploadProtocol:
             raise internal_error()
         if row.status == UploadOperationStatus.COMMITTED.value:
             return self.replay(session, identity, row, access)
+        if row.status == UploadOperationStatus.ABANDONED.value:
+            # Reconciliation abandoned this reservation (ADR 012): terminal, never a retry hint.
+            abandoned = key_abandoned_error()
+            raise FenceLost(abandoned.code, abandoned.status, abandoned.detail)
         if (
             row.status != UploadOperationStatus.IN_PROGRESS.value
             or row.updated_at != reserved.token

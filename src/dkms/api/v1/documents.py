@@ -71,7 +71,7 @@ CREATE_DOCUMENT_RESPONSES: dict[int | str, dict[str, Any]] = {
     404: _problem_response("A requested collection was not found or is not accessible."),
     409: _problem_response(
         "IDEMPOTENCY_KEY_REUSED (different request), UPLOAD_IN_PROGRESS (Retry-After set), "
-        "or COLLECTION_ARCHIVED."
+        "UPLOAD_KEY_ABANDONED (use a new Idempotency-Key), or COLLECTION_ARCHIVED."
     ),
     413: _problem_response("Body, file, metadata or extracted-text limit exceeded."),
     415: _problem_response("Not multipart, or unsupported or mismatched file type."),

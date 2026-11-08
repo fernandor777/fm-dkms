@@ -5,6 +5,7 @@
       "enum": [
         "IDEMPOTENCY_KEY_REUSED",
         "UPLOAD_IN_PROGRESS",
+        "UPLOAD_KEY_ABANDONED",
         "COLLECTION_NOT_FOUND",
         "DOCUMENT_NOT_FOUND",
         "VERSION_CONFLICT",

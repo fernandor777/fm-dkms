@@ -6,6 +6,7 @@ from dkms.api.errors import DEFAULT_STATUS, ErrorCode
 PLAN_CODES = {
     "IDEMPOTENCY_KEY_REUSED",
     "UPLOAD_IN_PROGRESS",
+    "UPLOAD_KEY_ABANDONED",
     "COLLECTION_NOT_FOUND",
     "DOCUMENT_NOT_FOUND",
     "VERSION_CONFLICT",
@@ -38,6 +39,7 @@ def test_plan_statuses_for_listed_codes() -> None:
     expected = {
         "IDEMPOTENCY_KEY_REUSED": 409,
         "UPLOAD_IN_PROGRESS": 409,
+        "UPLOAD_KEY_ABANDONED": 409,
         "COLLECTION_NOT_FOUND": 404,
         "DOCUMENT_NOT_FOUND": 404,
         "VERSION_CONFLICT": 409,

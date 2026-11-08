@@ -42,9 +42,10 @@ then new rows. Upload takes no `processing_jobs` lock.
   `replayed=True`. Nothing else is evaluated and the object store is not called.
 - `IN_PROGRESS` with `lease_until > clock_timestamp()`: `UPLOAD_IN_PROGRESS` 409 with
   `Retry-After = max(1, ceil(remaining seconds))`.
-- New row, or `IN_PROGRESS` with an expired lease, or `ABANDONED`: the request owns the
-  reservation. Takeover sets a new 15-minute lease and a new token. The stored IDs and object key
-  are reused.
+- New row, or `IN_PROGRESS` with an expired lease: the request owns the reservation. Takeover sets
+  a new 15-minute lease and a new token. The stored IDs and object key are reused.
+- `ABANDONED` (amended by ADR 012, MVP-029a): `UPLOAD_KEY_ABANDONED` 409 with no `Retry-After`. The
+  key is terminal and is never taken over.
 
 ### Fencing token
 

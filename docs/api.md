@@ -40,6 +40,9 @@ Responses:
 - `409 IDEMPOTENCY_KEY_REUSED`: the key was used with a different request.
 - `409 UPLOAD_IN_PROGRESS`: another request with the same key is still running. Retry after the
   `Retry-After` seconds.
+- `409 UPLOAD_KEY_ABANDONED`: the key belongs to an upload that was abandoned by reconciliation.
+  No `Retry-After`: retrying with the same key never succeeds. Use a new `Idempotency-Key`. Nothing is
+  written for the abandoned key, and no document or version IDs from it are reused.
 - `409 COLLECTION_ARCHIVED`: a listed collection is archived.
 - `413 UPLOAD_LIMIT_EXCEEDED`: file, metadata or body is over its limit.
 - `415 UNSUPPORTED_FILE_TYPE`: body is not multipart, or the file type is not supported.
@@ -92,6 +95,9 @@ Responses:
 - `409 IDEMPOTENCY_KEY_REUSED`: the key was used with a different document, file or metadata.
 - `409 UPLOAD_IN_PROGRESS`: another request with the same key is still running. Retry after the
   `Retry-After` seconds.
+- `409 UPLOAD_KEY_ABANDONED`: the key belongs to an upload that was abandoned by reconciliation.
+  No `Retry-After`: retrying with the same key never succeeds. Use a new `Idempotency-Key`. Nothing is
+  written for the abandoned key, and no document or version IDs from it are reused.
 - `413 UPLOAD_LIMIT_EXCEEDED`: file, metadata or body is over its limit.
 - `415 UNSUPPORTED_FILE_TYPE`: body is not multipart, or the file type is not supported.
 - `422 VALIDATION_ERROR`: malformed document ID, missing or invalid key, malformed multipart or

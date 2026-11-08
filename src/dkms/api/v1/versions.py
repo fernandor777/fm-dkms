@@ -75,7 +75,8 @@ APPEND_VERSION_RESPONSES: dict[int | str, dict[str, Any]] = {
     ),
     409: _problem_response(
         "VERSION_CONFLICT (expected_current_version_id is not the current version), "
-        "IDEMPOTENCY_KEY_REUSED (different request), or UPLOAD_IN_PROGRESS (Retry-After set)."
+        "IDEMPOTENCY_KEY_REUSED (different request), UPLOAD_IN_PROGRESS (Retry-After set), "
+        "or UPLOAD_KEY_ABANDONED (use a new Idempotency-Key)."
     ),
     413: _problem_response("Body, file or metadata limit exceeded."),
     415: _problem_response("Not multipart, or unsupported or mismatched file type."),
