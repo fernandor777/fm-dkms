@@ -18,6 +18,8 @@ HEADER_USER_ROLES: Final = "X-User-Roles"
 # Internal worker identity (plan 8.2). It is never obtainable from headers: any user ID in the
 # reserved ``system:`` namespace is rejected by the trusted-header adapter (MVP-009).
 SYSTEM_WORKER_USER_ID: Final = "system:worker"
+# Internal upload reconciliation identity (MVP-029b). Same reserved namespace, never from headers.
+SYSTEM_RECONCILE_USER_ID: Final = "system:reconcile"
 RESERVED_USER_ID_PREFIX: Final = "system:"
 
 

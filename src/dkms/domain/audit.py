@@ -53,6 +53,12 @@ SEARCH_EXECUTED: Final = "SEARCH_EXECUTED"
 # Worker terminalization (same transaction as the job transition, actor system:worker)
 JOB_DEAD: Final = "JOB_DEAD"
 
+# Upload reconciliation (MVP-029b; actor system:reconcile, same transaction as the DB change).
+# UPLOAD_ABANDONED is written with the IN_PROGRESS -> ABANDONED transition. ORIGINAL_ORPHAN_DELETED
+# is written in its own transaction after an unreferenced original was deleted from storage.
+UPLOAD_ABANDONED: Final = "UPLOAD_ABANDONED"
+ORIGINAL_ORPHAN_DELETED: Final = "ORIGINAL_ORPHAN_DELETED"
+
 _QUERY_HASH_CONTEXT: Final = b"dkms-audit-query-v1|"
 
 
