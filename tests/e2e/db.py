@@ -37,6 +37,8 @@ __all__ = [
     "create_e2e_database",
     "drop_database",
     "migrate",
+    "audit_rows",
+    "object_keys",
     "seed_profiles",
 ]
 
@@ -117,6 +119,32 @@ class E2EDatabase:
                 return int(result.rowcount)
         finally:
             engine.dispose()
+
+
+def audit_rows(db: E2EDatabase, request_id: str | None = None) -> list[dict[str, Any]]:
+    """Audit rows (read-only), optionally only those written for one request ID."""
+    if request_id is None:
+        rows = db.read(
+            "SELECT tenant_id, actor_user_id, request_id, action, outcome, document_id, "
+            "collection_id, document_version_id, metadata FROM audit_events ORDER BY occurred_at"
+        )
+    else:
+        rows = db.read(
+            "SELECT tenant_id, actor_user_id, request_id, action, outcome, document_id, "
+            "collection_id, document_version_id, metadata FROM audit_events "
+            "WHERE request_id = :r ORDER BY occurred_at",
+            {"r": request_id},
+        )
+    return rows
+
+
+def object_keys(db: E2EDatabase, document_id: str) -> list[str]:
+    """Stored object keys of one document's versions (for leakage checks only)."""
+    rows = db.read(
+        "SELECT object_key FROM document_versions WHERE document_id = :d",
+        {"d": document_id},
+    )
+    return [str(row["object_key"]) for row in rows]
 
 
 def create_e2e_database(admin_dsn: str, runtime_base_dsn: str) -> E2EDatabase:

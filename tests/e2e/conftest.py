@@ -34,6 +34,7 @@ from e2e.runner import (
     WorkerProcess,
     service_environment,
 )
+from e2e.world import World, build_world
 
 E2E_DIR = Path(__file__).resolve().parent
 SEEDED_TENANTS: tuple[str, ...] = (factories.TENANT_A, factories.TENANT_B)
@@ -179,3 +180,37 @@ def client_for(api: ApiProcess) -> Iterator[Callable[[str], ApiClient]]:
     yield _client
     for client in opened:
         client.close()
+
+
+@pytest.fixture(scope="module")
+def seeded_world(
+    _db_env: _DbEnv,
+    e2e_config: ServiceConfig,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[World]:
+    """One database, one API process, one worker process and the seeded world, per module.
+
+    Matrix and leakage cases share this world; mutating cases use scratch resources (world.py).
+    """
+    db = create_e2e_database(_db_env.admin_dsn, _db_env.runtime_dsn)
+    processes: list[ManagedProcess] = []
+    world: World | None = None
+    try:
+        migrate(db)
+        seed_profiles(db, SEEDED_TENANTS)
+        log_dir = tmp_path_factory.mktemp("seeded-world-logs")
+        env = service_environment(e2e_config, database_url=db.runtime_url)
+        api = ApiProcess(env=env, log_dir=log_dir)
+        processes.append(api)
+        api.start_and_wait_ready()
+        worker = WorkerProcess(name="worker", env=env, log_dir=log_dir)
+        processes.append(worker)
+        worker.start_and_wait_started()
+        world = build_world(db, api, worker)
+        yield world
+    finally:
+        if world is not None:
+            world.close()
+        for process in reversed(processes):
+            process.close()
+        drop_database(_db_env.admin_dsn, db.name)

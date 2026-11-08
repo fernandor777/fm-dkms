@@ -33,6 +33,7 @@ PERSONAS: Final[dict[str, Callable[[], IdentityContext]]] = {
     "bob": factories.tenant_a_bob,  # same tenant, not owner
     "tenant_b_alice": factories.tenant_b_alice,  # same subject id as alice, tenant B
     "tenant_a_admin": factories.tenant_a_admin,  # DKMS_ADMIN inside tenant A
+    "tenant_b_admin": factories.tenant_b_admin,  # DKMS_ADMIN inside tenant B
 }
 
 

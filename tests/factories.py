@@ -68,6 +68,10 @@ def tenant_a_admin() -> IdentityContext:
     return make_identity(TENANT_A, USER_ADMIN, frozenset({Role.DKMS_ADMIN.value}))
 
 
+def tenant_b_admin() -> IdentityContext:
+    return make_identity(TENANT_B, USER_ADMIN, frozenset({Role.DKMS_ADMIN.value}))
+
+
 def make_external_reference(
     ref_type: str = "PROCESS_DEFINITION",
     ref_id: str = "BUILDING_PERMIT",
