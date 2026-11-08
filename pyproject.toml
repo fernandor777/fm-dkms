@@ -74,8 +74,10 @@ warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "--strict-markers"
 markers = [
+    "unit: host unit tests with no network, Docker, weights or PostgreSQL",
     "integration: requires real PostgreSQL/pgvector and HTTP S3 emulator services",
     "e2e: runs separate API and worker processes against disposable services",
     "ml: requires the ml extra and real Docling/Tesseract/BGE-M3 artifacts",

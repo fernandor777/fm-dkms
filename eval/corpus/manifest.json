@@ -1,0 +1,338 @@
+{
+  "generator_version": "mvp-031a-1",
+  "corpus_sha256": "6a49ca436d16bb0b00db098e6b712ddbd660d27e571805ea4bc6d5fb54519c63",
+  "documents": [
+    {
+      "id": "permit-guide-en-pdf",
+      "filename": "permit-guide-en.pdf",
+      "mime_type": "application/pdf",
+      "language": "en",
+      "kind": "native_pdf",
+      "folder": "permits-en",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "BP-2024-00417",
+      "page_count": 2,
+      "expected_phrases": [
+        {
+          "text": "Residential Building Permit Guide",
+          "page": 1
+        },
+        {
+          "text": "BP-2024-00417",
+          "page": 1
+        },
+        {
+          "text": "setbacks from the property line",
+          "page": 1
+        },
+        {
+          "text": "Plan review usually takes ten business days",
+          "page": 1
+        },
+        {
+          "text": "Inspection Fee Schedule",
+          "page": 2
+        },
+        {
+          "text": "Framing",
+          "page": 2
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "c0a2e03bb1693a6c44813d9ac7c0e326b26d201e7cced9b67d733637af585ade"
+    },
+    {
+      "id": "licencia-guia-es-pdf",
+      "filename": "licencia-guia-es.pdf",
+      "mime_type": "application/pdf",
+      "language": "es",
+      "kind": "native_pdf",
+      "folder": "licencias-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "LIC-ES-2023-0098",
+      "page_count": 2,
+      "expected_phrases": [
+        {
+          "text": "Guía de licencias de construcción",
+          "page": 1
+        },
+        {
+          "text": "LIC-ES-2023-0098",
+          "page": 1
+        },
+        {
+          "text": "planos firmados por un profesional",
+          "page": 1
+        },
+        {
+          "text": "Calendario de inspecciones",
+          "page": 2
+        },
+        {
+          "text": "Las inspecciones eléctricas se realizan",
+          "page": 2
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "9e8bdc844699ddb4c104d9c29fddf0f82576df648ce13622b8cdf865b26aabce"
+    },
+    {
+      "id": "inspection-scan-en",
+      "filename": "inspection-scan-en.pdf",
+      "mime_type": "application/pdf",
+      "language": "en",
+      "kind": "scan_pdf",
+      "folder": "permits-en",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "INS-2024-00733",
+      "page_count": 1,
+      "expected_phrases": [
+        {
+          "text": "Final inspection",
+          "page": 1
+        },
+        {
+          "text": "passed",
+          "page": 1
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "7cca182f56dbc744d77bd3d58699295b767614c8e07a294b3798920c9944a0c9"
+    },
+    {
+      "id": "licencia-escaneada-es",
+      "filename": "licencia-escaneada-es.pdf",
+      "mime_type": "application/pdf",
+      "language": "es",
+      "kind": "scan_pdf",
+      "folder": "licencias-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "LIC-ES-2023-0455",
+      "page_count": 1,
+      "expected_phrases": [
+        {
+          "text": "aprobada",
+          "page": 1
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "7bfaab21b9cbe58aac5dc99d0e5dfc98df9161d8551a10b66c2af2f4a30b410a"
+    },
+    {
+      "id": "zoning-procedure-docx",
+      "filename": "zoning-procedure.docx",
+      "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "language": "en",
+      "kind": "docx",
+      "folder": "shared",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "ZON-2025-00112",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "Zoning Verification Procedure",
+          "page": null
+        },
+        {
+          "text": "ZON-2025-00112",
+          "page": null
+        },
+        {
+          "text": "Required Documents",
+          "page": null
+        },
+        {
+          "text": "site plan",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "ad4399dc22aebfcb6c16e0b0e664fb637414ecab28bb03519bfba0229298eb3f"
+    },
+    {
+      "id": "inspection-checklist-en-txt",
+      "filename": "inspection-checklist-en.txt",
+      "mime_type": "text/plain",
+      "language": "en",
+      "kind": "txt",
+      "folder": "permits-en",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "CHK-2025-00582",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "CHK-2025-00582",
+          "page": null
+        },
+        {
+          "text": "confirm header sizes and bracing",
+          "page": null
+        },
+        {
+          "text": "confirm box fill and grounding",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "0f9efe376b4827bfc2e220775127757323fb6e2e0655a97918d6fdc35bda3c17"
+    },
+    {
+      "id": "zonificacion-es-txt",
+      "filename": "zonificacion-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "licencias-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "ZON-ES-2025-0310",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "ZON-ES-2025-0310",
+          "page": null
+        },
+        {
+          "text": "uso comercial en zona residencial",
+          "page": null
+        },
+        {
+          "text": "horarios de obra",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "d7aea151593b4aea053ee377f2d50245056e978ed99e33bb545ebbb3dd56911b"
+    },
+    {
+      "id": "fee-schedule-en-md",
+      "filename": "fee-schedule-en.md",
+      "mime_type": "text/markdown",
+      "language": "en",
+      "kind": "md",
+      "folder": "shared",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "FEE-2026-0007",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "FEE-2026-0007",
+          "page": null
+        },
+        {
+          "text": "Plan review fee: 250 USD per submission",
+          "page": null
+        },
+        {
+          "text": "reinspection fee of 80 USD",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "29ca807f8213896411de0e52495ee3924a3e0d95cb6a80858feb12d13dd5e4f8"
+    },
+    {
+      "id": "fee-schedule-en-md-v2",
+      "filename": "fee-schedule-en-v2.md",
+      "mime_type": "text/markdown",
+      "language": "en",
+      "kind": "md",
+      "folder": "shared",
+      "version": 2,
+      "supersedes": "fee-schedule-en-md",
+      "identifier": "FEE-2026-0007",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "FEE-2026-0007",
+          "page": null
+        },
+        {
+          "text": "Plan review fee: 300 USD per submission",
+          "page": null
+        },
+        {
+          "text": "reinspection fee of 95 USD",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "4c0b1c55fc29dff69bf2aec6ee87b0556c66e88079f46a41cc3b73692a5bd48c"
+    },
+    {
+      "id": "plan-revision-es-md",
+      "filename": "plan-revision-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "licencias-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "PR-ES-2026-0042",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "PR-ES-2026-0042",
+          "page": null
+        },
+        {
+          "text": "tarda diez días hábiles",
+          "page": null
+        },
+        {
+          "text": "planos firmados y una copia de la escritura",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "77c98e71659f393fb672bb2e50da4507ae6a14d2a12862ac412e2d7a58d1e3e7"
+    }
+  ]
+}

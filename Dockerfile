@@ -142,6 +142,7 @@ CMD ["python", "-m", "dkms.worker"]
 FROM worker AS test-ml
 USER root
 COPY tests ./tests
+COPY eval ./eval
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable --no-default-groups --extra ml --group dev
 ENV PYTEST_ADDOPTS="-p no:cacheprovider"
