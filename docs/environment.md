@@ -338,6 +338,9 @@ sweeps also have their own integration suites (`test_reconcile_uploads.py`, `tes
 (`scripts/ci-e2e.sh`, three repetitions of the process E2E suite against separate API and worker processes with
 real PostgreSQL and S3). It stops at the first failing step, marks later steps `NOT RUN` and exits non-zero. Every step
 writes `<step>.log` and `<step>.exit` plus a `summary.txt` (command, exit code, log path) under
-`.ci-logs/verify-<epoch>-<pid>/`. Each Compose project is named `dkms-test-*` or `dkms-e2e-*` and is torn down
+`.ci-logs/verify-<epoch>-<pid>/`. The gate reads `DKMS_E2E_REPEAT` (default 3), refuses any value below 3 or
+non-integer with exit 2 before running a step, passes the validated value to the e2e step and records it as
+`e2e_repeat=<n>` at the top of `summary.txt`. `make test-e2e` alone may still be run with fewer repeats (for example
+`DKMS_E2E_REPEAT=1`) for local debugging; such runs are not release-gate evidence. Each Compose project is named `dkms-test-*` or `dkms-e2e-*` and is torn down
 (`down -v`) without touching the persistent `dkms-dev` stack. The E2E suite uses the `text_only` parser and the fake
 embedding provider; real OCR and BGE-M3 quality are MVP-031 evidence, not part of this gate.

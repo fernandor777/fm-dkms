@@ -6,15 +6,22 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 export PATH="$HOME/.local/bin:$PATH"
+# Fail closed: the release gate requires at least 3 consecutive green e2e runs. Refuse before running anything.
+REPEAT="${DKMS_E2E_REPEAT:-3}"
+if ! [[ "$REPEAT" =~ ^[1-9][0-9]*$ ]] || [ "$REPEAT" -lt 3 ]; then
+  echo "verify: DKMS_E2E_REPEAT must be an integer >= 3 for the release gate (got '$REPEAT'); nothing was run" >&2
+  echo "verify: for a single local e2e run use 'make test-e2e' with DKMS_E2E_REPEAT=1 instead" >&2
+  exit 2
+fi
 OUT="${DKMS_CI_LOG_ROOT:-$REPO_ROOT/.ci-logs}/verify-$(date +%s)-$$"
 mkdir -p "$OUT"
 SUMMARY="$OUT/summary.txt"
-: >"$SUMMARY"
+printf 'e2e_repeat=%s\n' "$REPEAT" >"$SUMMARY"
 rc=0
 for step in check test-unit test-integration test-e2e; do
   cmd="make $step"
   echo "verify: $cmd" >&2
-  $cmd >"$OUT/$step.log" 2>&1
+  DKMS_E2E_REPEAT="$REPEAT" $cmd >"$OUT/$step.log" 2>&1
   code=$?
   printf '%s\t%s\texit=%s\tlog=%s\n' "$step" "$cmd" "$code" "$OUT/$step.log" >>"$SUMMARY"
   echo "$code" >"$OUT/$step.exit"
