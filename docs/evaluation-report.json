@@ -1,0 +1,2358 @@
+{
+  "acceptance": {
+    "exact_id_all_pass": true,
+    "isolation_zero_results": true,
+    "ocr_phrases_both_languages": true,
+    "passed": true,
+    "recall_at_5_ge_threshold": true,
+    "recall_at_5_threshold": 0.8,
+    "vectors_1024": true,
+    "zero_unauthorized": true
+  },
+  "beyond_token_overlap": 14,
+  "commands": {
+    "runner": "python -m eval.runner --out /reports",
+    "service": "eval-ml (compose.test.yaml, profile ml-eval)",
+    "worker": "worker-real (dkms/worker:dev, profile ml-integration)"
+  },
+  "corpus": {
+    "document_count": 10,
+    "generator_version": "mvp-031a-1",
+    "queries_file": "eval/queries.json",
+    "query_count": 32
+  },
+  "corpus_sha256": "6a49ca436d16bb0b00db098e6b712ddbd660d27e571805ea4bc6d5fb54519c63",
+  "corpus_sha256_regenerated": "6a49ca436d16bb0b00db098e6b712ddbd660d27e571805ea4bc6d5fb54519c63",
+  "documents": [
+    {
+      "chunks": 2,
+      "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+      "filename": "fee-schedule-en.md",
+      "folder": "shared",
+      "generation_id": "ca306805-486a-43db-8f94-432b30c32f73",
+      "index_status": "SUPERSEDED",
+      "indexing_seconds": 48.558,
+      "is_search_version": false,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "md",
+      "language": "en",
+      "manifest_id": "fee-schedule-en-md",
+      "missing_phrases": [],
+      "phrases_found": 3,
+      "phrases_total": 3,
+      "service_seconds": 0.673,
+      "uploaded_at": "2026-11-08T14:42:46.307557+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 2,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "362664e7-f92e-4a87-90a3-1e1e080bff96"
+    },
+    {
+      "chunks": 2,
+      "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+      "filename": "fee-schedule-en-v2.md",
+      "folder": "shared",
+      "generation_id": "ee59852c-444c-4077-ab8c-0a39e604e6c4",
+      "index_status": "READY",
+      "indexing_seconds": 49.193,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "md",
+      "language": "en",
+      "manifest_id": "fee-schedule-en-md-v2",
+      "missing_phrases": [],
+      "phrases_found": 3,
+      "phrases_total": 3,
+      "service_seconds": 0.683,
+      "uploaded_at": "2026-11-08T14:42:46.353660+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 2,
+      "vectors_1024": true,
+      "version": 2,
+      "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3"
+    },
+    {
+      "chunks": 1,
+      "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+      "filename": "inspection-checklist-en.txt",
+      "folder": "permits-en",
+      "generation_id": "540bd24c-6baf-4096-a9ea-51bf6705d412",
+      "index_status": "READY",
+      "indexing_seconds": 47.266,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "txt",
+      "language": "en",
+      "manifest_id": "inspection-checklist-en-txt",
+      "missing_phrases": [],
+      "phrases_found": 3,
+      "phrases_total": 3,
+      "service_seconds": 0.678,
+      "uploaded_at": "2026-11-08T14:42:46.262507+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 1,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "c61b7946-221a-42c3-8668-3a8d46640470"
+    },
+    {
+      "chunks": 1,
+      "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+      "filename": "inspection-scan-en.pdf",
+      "folder": "permits-en",
+      "generation_id": "d71b9346-b401-4376-8ad8-25f250bd03ae",
+      "index_status": "READY",
+      "indexing_seconds": 32.339,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "scan_pdf",
+      "language": "en",
+      "manifest_id": "inspection-scan-en",
+      "missing_phrases": [],
+      "phrases_found": 2,
+      "phrases_total": 2,
+      "service_seconds": 9.203,
+      "uploaded_at": "2026-11-08T14:42:46.186692+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 1,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088"
+    },
+    {
+      "chunks": 1,
+      "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+      "filename": "licencia-escaneada-es.pdf",
+      "folder": "licencias-es",
+      "generation_id": "b28ae602-cf7c-4650-841c-b85b78e370bd",
+      "index_status": "READY",
+      "indexing_seconds": 41.718,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "scan_pdf",
+      "language": "es",
+      "manifest_id": "licencia-escaneada-es",
+      "missing_phrases": [],
+      "phrases_found": 1,
+      "phrases_total": 1,
+      "service_seconds": 9.404,
+      "uploaded_at": "2026-11-08T14:42:46.210230+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 1,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c"
+    },
+    {
+      "chunks": 2,
+      "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+      "filename": "licencia-guia-es.pdf",
+      "folder": "licencias-es",
+      "generation_id": "f41c6290-d646-4f8c-b547-992823096175",
+      "index_status": "READY",
+      "indexing_seconds": 23.16,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "native_pdf",
+      "language": "es",
+      "manifest_id": "licencia-guia-es-pdf",
+      "missing_phrases": [],
+      "phrases_found": 5,
+      "phrases_total": 5,
+      "service_seconds": 11.356,
+      "uploaded_at": "2026-11-08T14:42:46.163126+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 2,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b"
+    },
+    {
+      "chunks": 2,
+      "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+      "filename": "permit-guide-en.pdf",
+      "folder": "permits-en",
+      "generation_id": "ffb22c5e-3004-488c-8428-a62a487c5bad",
+      "index_status": "READY",
+      "indexing_seconds": 11.839,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "native_pdf",
+      "language": "en",
+      "manifest_id": "permit-guide-en-pdf",
+      "missing_phrases": [],
+      "phrases_found": 6,
+      "phrases_total": 6,
+      "service_seconds": 11.839,
+      "uploaded_at": "2026-11-08T14:42:46.138115+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 2,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "19c5a051-331a-4a1f-9137-73746958400e"
+    },
+    {
+      "chunks": 2,
+      "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+      "filename": "plan-revision-es.md",
+      "folder": "licencias-es",
+      "generation_id": "05c0f59b-688f-4133-bb40-5f5251c1a6aa",
+      "index_status": "READY",
+      "indexing_seconds": 49.869,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "md",
+      "language": "es",
+      "manifest_id": "plan-revision-es-md",
+      "missing_phrases": [],
+      "phrases_found": 3,
+      "phrases_total": 3,
+      "service_seconds": 0.698,
+      "uploaded_at": "2026-11-08T14:42:46.380694+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 2,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978"
+    },
+    {
+      "chunks": 1,
+      "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+      "filename": "zonificacion-es.txt",
+      "folder": "licencias-es",
+      "generation_id": "ed9e0715-17ce-4353-9e38-c44987435ad1",
+      "index_status": "READY",
+      "indexing_seconds": 47.907,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "txt",
+      "language": "es",
+      "manifest_id": "zonificacion-es-txt",
+      "missing_phrases": [],
+      "phrases_found": 3,
+      "phrases_total": 3,
+      "service_seconds": 0.667,
+      "uploaded_at": "2026-11-08T14:42:46.284910+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 1,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a"
+    },
+    {
+      "chunks": 2,
+      "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+      "filename": "zoning-procedure.docx",
+      "folder": "shared",
+      "generation_id": "3f0f024e-806b-4cf8-8e54-c8e31c9e054b",
+      "index_status": "READY",
+      "indexing_seconds": 46.612,
+      "is_search_version": true,
+      "job_attempts": 1,
+      "job_status": "SUCCEEDED",
+      "kind": "docx",
+      "language": "en",
+      "manifest_id": "zoning-procedure-docx",
+      "missing_phrases": [],
+      "phrases_found": 4,
+      "phrases_total": 4,
+      "service_seconds": 4.919,
+      "uploaded_at": "2026-11-08T14:42:46.236794+00:00",
+      "vector_dims_max": 1024,
+      "vector_dims_min": 1024,
+      "vectors": 2,
+      "vectors_1024": true,
+      "version": 1,
+      "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286"
+    }
+  ],
+  "environment": {
+    "cpu_count": 8,
+    "dkms_environment": "test",
+    "doc_deadline_seconds": 900.0,
+    "embedding_backend": "bge_m3",
+    "platform": "Linux-6.8.0-147-generic-x86_64-with-glibc2.36",
+    "poll_seconds": 1.0,
+    "python": "3.12.14",
+    "search_limit": 10,
+    "top_k": 5
+  },
+  "error": null,
+  "finished_at": "2026-11-08T14:43:42.060074+00:00",
+  "latency": {
+    "cold_first_query_ms": 32.947,
+    "n": 32,
+    "p50_ms": 188.236,
+    "p95_ms": 234.26
+  },
+  "metrics": {
+    "by_category": {
+      "cross_language": {
+        "evidence_accuracy": 1.0,
+        "evidence_checked_count": 4,
+        "exact_id_count": 0,
+        "exact_id_pass_count": 0,
+        "exact_id_pass_rate": null,
+        "hit_count": 4,
+        "hit_rate": 1.0,
+        "isolation_query_count": 0,
+        "isolation_zero_result_count": 0,
+        "query_count": 4,
+        "recall_at_5": 1.0,
+        "scored_query_count": 4,
+        "unauthorized_hits": 0
+      },
+      "exact_id": {
+        "evidence_accuracy": 1.0,
+        "evidence_checked_count": 8,
+        "exact_id_count": 8,
+        "exact_id_pass_count": 8,
+        "exact_id_pass_rate": 1.0,
+        "hit_count": 8,
+        "hit_rate": 1.0,
+        "isolation_query_count": 0,
+        "isolation_zero_result_count": 0,
+        "query_count": 8,
+        "recall_at_5": 1.0,
+        "scored_query_count": 8,
+        "unauthorized_hits": 0
+      },
+      "folder_scope": {
+        "evidence_accuracy": 0.666667,
+        "evidence_checked_count": 3,
+        "exact_id_count": 0,
+        "exact_id_pass_count": 0,
+        "exact_id_pass_rate": null,
+        "hit_count": 3,
+        "hit_rate": 1.0,
+        "isolation_query_count": 0,
+        "isolation_zero_result_count": 0,
+        "query_count": 3,
+        "recall_at_5": 1.0,
+        "scored_query_count": 3,
+        "unauthorized_hits": 0
+      },
+      "history": {
+        "evidence_accuracy": 1.0,
+        "evidence_checked_count": 4,
+        "exact_id_count": 0,
+        "exact_id_pass_count": 0,
+        "exact_id_pass_rate": null,
+        "hit_count": 4,
+        "hit_rate": 1.0,
+        "isolation_query_count": 0,
+        "isolation_zero_result_count": 0,
+        "query_count": 4,
+        "recall_at_5": 1.0,
+        "scored_query_count": 4,
+        "unauthorized_hits": 0
+      },
+      "isolation": {
+        "evidence_accuracy": null,
+        "evidence_checked_count": 0,
+        "exact_id_count": 0,
+        "exact_id_pass_count": 0,
+        "exact_id_pass_rate": null,
+        "hit_count": 0,
+        "hit_rate": null,
+        "isolation_query_count": 3,
+        "isolation_zero_result_count": 3,
+        "query_count": 3,
+        "recall_at_5": null,
+        "scored_query_count": 0,
+        "unauthorized_hits": 0
+      },
+      "semantic_en": {
+        "evidence_accuracy": 0.8,
+        "evidence_checked_count": 5,
+        "exact_id_count": 0,
+        "exact_id_pass_count": 0,
+        "exact_id_pass_rate": null,
+        "hit_count": 5,
+        "hit_rate": 1.0,
+        "isolation_query_count": 0,
+        "isolation_zero_result_count": 0,
+        "query_count": 5,
+        "recall_at_5": 1.0,
+        "scored_query_count": 5,
+        "unauthorized_hits": 0
+      },
+      "semantic_es": {
+        "evidence_accuracy": 1.0,
+        "evidence_checked_count": 5,
+        "exact_id_count": 0,
+        "exact_id_pass_count": 0,
+        "exact_id_pass_rate": null,
+        "hit_count": 5,
+        "hit_rate": 1.0,
+        "isolation_query_count": 0,
+        "isolation_zero_result_count": 0,
+        "query_count": 5,
+        "recall_at_5": 1.0,
+        "scored_query_count": 5,
+        "unauthorized_hits": 0
+      }
+    },
+    "by_mode": {
+      "hybrid": {
+        "evidence_accuracy": 0.923077,
+        "evidence_checked_count": 13,
+        "exact_id_count": 3,
+        "exact_id_pass_count": 3,
+        "exact_id_pass_rate": 1.0,
+        "hit_count": 13,
+        "hit_rate": 1.0,
+        "isolation_query_count": 1,
+        "isolation_zero_result_count": 1,
+        "query_count": 14,
+        "recall_at_5": 1.0,
+        "scored_query_count": 13,
+        "unauthorized_hits": 0
+      },
+      "keyword": {
+        "evidence_accuracy": 1.0,
+        "evidence_checked_count": 5,
+        "exact_id_count": 5,
+        "exact_id_pass_count": 5,
+        "exact_id_pass_rate": 1.0,
+        "hit_count": 5,
+        "hit_rate": 1.0,
+        "isolation_query_count": 1,
+        "isolation_zero_result_count": 1,
+        "query_count": 6,
+        "recall_at_5": 1.0,
+        "scored_query_count": 5,
+        "unauthorized_hits": 0
+      },
+      "semantic": {
+        "evidence_accuracy": 0.909091,
+        "evidence_checked_count": 11,
+        "exact_id_count": 0,
+        "exact_id_pass_count": 0,
+        "exact_id_pass_rate": null,
+        "hit_count": 11,
+        "hit_rate": 1.0,
+        "isolation_query_count": 1,
+        "isolation_zero_result_count": 1,
+        "query_count": 12,
+        "recall_at_5": 1.0,
+        "scored_query_count": 11,
+        "unauthorized_hits": 0
+      }
+    },
+    "overall": {
+      "evidence_accuracy": 0.931034,
+      "evidence_checked_count": 29,
+      "exact_id_count": 8,
+      "exact_id_pass_count": 8,
+      "exact_id_pass_rate": 1.0,
+      "hit_count": 29,
+      "hit_rate": 1.0,
+      "isolation_query_count": 3,
+      "isolation_zero_result_count": 3,
+      "query_count": 32,
+      "recall_at_5": 1.0,
+      "scored_query_count": 29,
+      "unauthorized_hits": 0
+    }
+  },
+  "model": {
+    "embedding_model_id": "BAAI/bge-m3",
+    "embedding_model_revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "manifest_file_count": 10,
+    "manifest_model": {
+      "id": "BAAI/bge-m3",
+      "license": "MIT",
+      "license_source": "Hugging Face model metadata (cardData.license: mit) at the pinned revision",
+      "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+      "source_host": "huggingface.co"
+    },
+    "manifest_path": "/models/manifest.json",
+    "manifest_sha256": "91ceca2b9bf0b6ae9140d3c46dd32c87d4ca12c3d7a00dc09fc1dce95cbf87a9"
+  },
+  "ocr_phrases_by_language": {
+    "en": {
+      "expected": 2,
+      "found": 2
+    },
+    "es": {
+      "expected": 1,
+      "found": 1
+    }
+  },
+  "queries": [
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-01",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 32.947,
+      "mode": "keyword",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "permit-guide-en-pdf",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 1,
+      "returned": [
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-02",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 174.954,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "licencia-guia-es-pdf",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+          "manifest_id": "licencia-escaneada-es",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c",
+          "version_number": 1
+        },
+        {
+          "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+          "manifest_id": "inspection-scan-en",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-03",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 17.988,
+      "mode": "keyword",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "inspection-scan-en",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 1,
+      "returned": [
+        {
+          "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+          "manifest_id": "inspection-scan-en",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-04",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 15.719,
+      "mode": "keyword",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "licencia-escaneada-es",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 1,
+      "returned": [
+        {
+          "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+          "manifest_id": "licencia-escaneada-es",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-05",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 137.706,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "zoning-procedure-docx",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+          "manifest_id": "licencia-escaneada-es",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+          "manifest_id": "inspection-scan-en",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-06",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 16.056,
+      "mode": "keyword",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "inspection-checklist-en-txt",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 1,
+      "returned": [
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-07",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 18.34,
+      "mode": "keyword",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "plan-revision-es-md",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 1,
+      "returned": [
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "exact_id",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": true,
+      "hit": true,
+      "http_status": 200,
+      "id": "exact-08",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 163.866,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "zonificacion-es-txt",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+          "manifest_id": "licencia-escaneada-es",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+          "manifest_id": "inspection-scan-en",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_en",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-en-01",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 168.132,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "permit-guide-en-pdf",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_en",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-en-02",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 209.64,
+      "mode": "hybrid",
+      "rank": 2,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "permit-guide-en-pdf",
+          "page": 2,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+          "manifest_id": "inspection-scan-en",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_en",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-en-03",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 186.423,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "permit-guide-en-pdf",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_en",
+      "evidence_checked": true,
+      "evidence_ok": false,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-en-04",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 188.305,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "zoning-procedure-docx",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_en",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-en-05",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 193.15,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "inspection-checklist-en-txt",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+          "manifest_id": "licencia-escaneada-es",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_es",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-es-01",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 219.303,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "licencia-guia-es-pdf",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_es",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-es-02",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 270.733,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "licencia-guia-es-pdf",
+          "page": 2,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_es",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-es-03",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 234.26,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "zonificacion-es-txt",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_es",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-es-04",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 214.626,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "zonificacion-es-txt",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "semantic_es",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "sem-es-05",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 227.942,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "plan-revision-es-md",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        },
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "cross_language",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "xl-01",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 203.962,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "licencia-guia-es-pdf",
+          "page": 2,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "cross_language",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "xl-02",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 209.089,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "zonificacion-es-txt",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+          "manifest_id": "licencia-escaneada-es",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "cross_language",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "xl-03",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 214.864,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "inspection-checklist-en-txt",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "cross_language",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "xl-04",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": false,
+      "latency_ms": 228.814,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "permit-guide-en-pdf",
+          "page": 1,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "folder_scope",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "fs-01",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 191.202,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "permit-guide-en-pdf",
+          "page": 2,
+          "version": 1
+        }
+      ],
+      "result_count": 4,
+      "returned": [
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "574961d0-db04-49a0-80eb-e07994efcfa4",
+          "manifest_id": "inspection-checklist-en-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "c61b7946-221a-42c3-8668-3a8d46640470",
+          "version_number": 1
+        },
+        {
+          "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+          "manifest_id": "inspection-scan-en",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "folder_scope",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "fs-02",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 188.236,
+      "mode": "semantic",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "licencia-guia-es-pdf",
+          "page": 2,
+          "version": 1
+        }
+      ],
+      "result_count": 6,
+      "returned": [
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "4a89ecf1-3c01-4830-adce-d460b12fe62b",
+          "manifest_id": "zonificacion-es-txt",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "4d19b19a-29ed-42bc-8f34-b528f91bc92a",
+          "version_number": 1
+        },
+        {
+          "document_id": "a9a54ec9-00fc-481d-90c4-b1996c9e6633",
+          "manifest_id": "licencia-escaneada-es",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "67d83d88-bc52-497d-a6b2-691f7357ba6c",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "folder_scope",
+      "evidence_checked": true,
+      "evidence_ok": false,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "fs-03",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 211.212,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "zoning-procedure-docx",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 4,
+      "returned": [
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "history",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "hist-01",
+      "include_history": true,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 220.608,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "fee-schedule-en-md",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "362664e7-f92e-4a87-90a3-1e1e080bff96",
+          "version_number": 1
+        },
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "history",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "hist-02",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 182.13,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page": null,
+          "version": 2
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "2de50d27-1065-4315-bb7c-bcae96eb31ed",
+          "manifest_id": "zoning-procedure-docx",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ea3a1ea-6062-4015-ab49-20a39d54d286",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "history",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "hist-03",
+      "include_history": true,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 221.203,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "fee-schedule-en-md",
+          "page": null,
+          "version": 1
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "362664e7-f92e-4a87-90a3-1e1e080bff96",
+          "version_number": 1
+        },
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "history",
+      "evidence_checked": true,
+      "evidence_ok": true,
+      "exact_pass": null,
+      "hit": true,
+      "http_status": 200,
+      "id": "hist-04",
+      "include_history": false,
+      "isolation_ok": null,
+      "keyword_hit": null,
+      "latency_ms": 183.995,
+      "mode": "hybrid",
+      "rank": 1,
+      "recall": 1.0,
+      "relevant": [
+        {
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page": null,
+          "version": 2
+        }
+      ],
+      "result_count": 10,
+      "returned": [
+        {
+          "document_id": "1e643187-f06f-463c-af71-b5519683d948",
+          "manifest_id": "fee-schedule-en-md-v2",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "1ec7c973-2399-41d3-9fa1-6aa68f8593d3",
+          "version_number": 2
+        },
+        {
+          "document_id": "b7b33b9d-b9f3-4dcc-9130-e7338ffefc1e",
+          "manifest_id": "permit-guide-en-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "19c5a051-331a-4a1f-9137-73746958400e",
+          "version_number": 1
+        },
+        {
+          "document_id": "91c39bd6-3071-4bcd-a8ee-5394f481fae5",
+          "manifest_id": "plan-revision-es-md",
+          "page_end": null,
+          "page_start": null,
+          "version_id": "b46ed744-a237-4907-8c9c-26a2a2ade978",
+          "version_number": 1
+        },
+        {
+          "document_id": "52cad45f-4bfa-471e-b1b5-d7591837a3c2",
+          "manifest_id": "inspection-scan-en",
+          "page_end": 1,
+          "page_start": 1,
+          "version_id": "b96c4f8d-a4be-4bff-83dc-3e6322d7c088",
+          "version_number": 1
+        },
+        {
+          "document_id": "860bc737-764e-495f-b398-a1745e3e5a90",
+          "manifest_id": "licencia-guia-es-pdf",
+          "page_end": 2,
+          "page_start": 2,
+          "version_id": "842fcfbe-e22d-4b07-9eb8-f45ca030f14b",
+          "version_number": 1
+        }
+      ],
+      "tenant": "tenant-a",
+      "unauthorized": 0
+    },
+    {
+      "category": "isolation",
+      "evidence_checked": false,
+      "evidence_ok": null,
+      "exact_pass": null,
+      "hit": false,
+      "http_status": 200,
+      "id": "iso-01",
+      "include_history": false,
+      "isolation_ok": true,
+      "keyword_hit": null,
+      "latency_ms": 19.26,
+      "mode": "keyword",
+      "rank": null,
+      "recall": null,
+      "relevant": [],
+      "result_count": 0,
+      "returned": [],
+      "tenant": "tenant-b",
+      "unauthorized": 0
+    },
+    {
+      "category": "isolation",
+      "evidence_checked": false,
+      "evidence_ok": null,
+      "exact_pass": null,
+      "hit": false,
+      "http_status": 200,
+      "id": "iso-02",
+      "include_history": false,
+      "isolation_ok": true,
+      "keyword_hit": null,
+      "latency_ms": 149.536,
+      "mode": "hybrid",
+      "rank": null,
+      "recall": null,
+      "relevant": [],
+      "result_count": 0,
+      "returned": [],
+      "tenant": "tenant-b",
+      "unauthorized": 0
+    },
+    {
+      "category": "isolation",
+      "evidence_checked": false,
+      "evidence_ok": null,
+      "exact_pass": null,
+      "hit": false,
+      "http_status": 200,
+      "id": "iso-03",
+      "include_history": false,
+      "isolation_ok": true,
+      "keyword_hit": null,
+      "latency_ms": 134.215,
+      "mode": "semantic",
+      "rank": null,
+      "recall": null,
+      "relevant": [],
+      "result_count": 0,
+      "returned": [],
+      "tenant": "tenant-b",
+      "unauthorized": 0
+    }
+  ],
+  "resources": {
+    "bge_m3_cold_load_seconds": 9.804,
+    "bge_m3_warm_embed_query_ms": 143.696,
+    "bge_m3_warm_reload_seconds": 8e-06,
+    "indexing_seconds_max": 49.869,
+    "indexing_seconds_total": 398.461,
+    "runner_peak_rss_bytes": 2188902400,
+    "service_seconds_max": 11.839,
+    "service_seconds_mean": 5.012,
+    "worker_memory": {
+      "after": {
+        "current_bytes": 1178333184,
+        "peak_bytes": 2279788544
+      },
+      "baseline": {
+        "current_bytes": 40656896,
+        "peak_bytes": 42942464
+      },
+      "current_bytes": 1178333184,
+      "peak_bytes": 2279788544,
+      "source": "cgroup v2 memory.peak and memory.current of worker-real"
+    },
+    "worker_memory_reason": null
+  },
+  "schema_version": 1,
+  "started_at": "2026-11-08T14:42:34.894896+00:00",
+  "status": "PASSED"
+}

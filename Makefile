@@ -86,8 +86,11 @@ models-fetch: ## Download and hash-verify pinned model artifacts (MVP-020a; netw
 models-verify: ## Verify pinned model artifacts offline (MVP-020a)
 	$(UV_RUN) python -m dkms.cli models verify
 
-test-ml: ## Real Docling/Tesseract + BGE-M3 gate (MVP-031)
-	@echo "test-ml: not implemented until MVP-031"; exit 1
+# Fail-closed: the offline real-model tests (tests/ml in the test-ml container, network none), then
+# the retrieval evaluation against real PostgreSQL/S3 and the real worker. Never uses fakes.
+test-ml: ## Real Docling/Tesseract + BGE-M3 gate: ml tests + retrieval evaluation (MVP-031)
+	docker compose -p dkms-ml-$$(date +%s)-$$$$ -f compose.test.yaml --profile ml run --rm --build test-ml pytest -m ml -v tests/ml
+	scripts/ci-ml-eval.sh
 
 test-ml-integration: ## Real BGE-M3 worker process through PostgreSQL/S3 publication and reindex
 	scripts/ci-ml-integration.sh

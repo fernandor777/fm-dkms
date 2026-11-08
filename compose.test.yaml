@@ -177,14 +177,64 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  # MVP-031 retrieval evaluation runner (profile `ml-eval`, started only by scripts/ci-ml-eval.sh).
+  # Same runtime as test-ml-integration: internal network only (Postgres, S3 emulator), pinned
+  # models read-only, tmpfs /tmp. The API runs in-process with real Settings (bge_m3) against the
+  # runtime role; the separate worker-real container does parsing and embedding. Reports are
+  # written to a bind mount so they survive `down -v`.
+  eval-ml:
+    build:
+      context: .
+      target: test-ml
+    image: dkms/test-ml:dev
+    profiles: ["ml-eval"]
+    command: ["python", "-m", "eval.runner", "--out", "/reports"]
+    environment:
+      DKMS_TEST_RUN_ID: ${DKMS_TEST_RUN_ID:-unset}
+      DKMS_ENVIRONMENT: test
+      DKMS_DATABASE_URL: postgresql+psycopg://dkms_runtime:dkms-test-only@postgres:5432/dkms
+      DKMS_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_S3_BUCKET: dkms-test
+      DKMS_S3_REGION: us-east-1
+      DKMS_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_S3_SECRET_ACCESS_KEY: dkms-test-only
+      DKMS_MODELS_DIR: /models/cache
+      DKMS_EMBEDDING_MANIFEST_PATH: /models/manifest.json
+      DKMS_EMBEDDING_BACKEND: bge_m3
+      DKMS_EVAL_DOC_DEADLINE_SECONDS: ${DKMS_EVAL_DOC_DEADLINE_SECONDS:-900}
+      DKMS_EVAL_WORKER_MEMORY_FILE: /reports/worker-memory.json
+      HF_HOME: /models/huggingface
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      DOCLING_ARTIFACTS_PATH: /models/docling
+    read_only: true
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 536870912
+      - ./models:/models:ro
+      - ${DKMS_EVAL_REPORT_DIR:-./.ci-logs/eval-reports}:/reports
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3dev:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
   # The actual production worker target processes the test runner's queued upload and reindex.
-  # Its profile is started only by ci-ml-integration.sh after Postgres/S3/migrations are ready.
+  # Its profile is started only by ci-ml-integration.sh (ml-integration) or ci-ml-eval.sh (ml-eval)
+  # after Postgres/S3/migrations are ready. Both profiles share this definition on purpose.
   worker-real:
     build:
       context: .
       target: worker
     image: dkms/worker:dev
-    profiles: ["ml-integration"]
+    profiles: ["ml-integration", "ml-eval"]
     command: ["python", "-m", "dkms.worker"]
     environment:
       DKMS_ENVIRONMENT: development
