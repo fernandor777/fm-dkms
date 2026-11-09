@@ -355,3 +355,13 @@ non-integer with exit 2 before running a step, passes the validated value to the
 `DKMS_E2E_REPEAT=1`) for local debugging; such runs are not release-gate evidence. Each Compose project is named `dkms-test-*` or `dkms-e2e-*` and is torn down
 (`down -v`) without touching the persistent `dkms-dev` stack. The E2E suite uses the `text_only` parser and the fake
 embedding provider; real OCR and BGE-M3 quality are MVP-031 evidence, not part of this gate.
+
+## Trusted ingress gateway (MVP-032b)
+
+`make test-gateway` (`scripts/ci-gateway.sh`) starts a disposable project `dkms-gw-<ts>-<pid>` from
+`compose.test.yaml` with profile `gateway`: the real API (`api-gw`, no `DKMS_DEV_IDENTITY`), a test-only
+auth stub, an nginx gateway (`infra/gateway/`, image pinned by digest) and a second gateway whose auth
+upstream is a closed port. The `test-gateway` runner sits on the `edge` network only. After the tests the
+script greps the `api-gw` log: no `GWMARK-DENIED` request may appear and at least one `GWMARK-ALLOWED`
+must. Logs go to `.ci-logs/<project>/`; teardown removes only that project (exit 3 if teardown fails after
+a green run). The target is not part of `make verify`. Design, guarantees and limits: `docs/gateway.md`.

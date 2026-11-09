@@ -8,7 +8,7 @@ UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
-        test-e2e models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles
+        test-e2e test-gateway models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -73,6 +73,9 @@ seed-profiles: ## Insert the initial embedding profile for TENANT (idempotent, M
 
 test-integration: ## Disposable Compose integration tests (MVP-004)
 	scripts/ci.sh
+
+test-gateway: ## Trusted ingress gateway proof: real nginx + spoofed headers (MVP-032b; not part of verify)
+	scripts/ci-gateway.sh
 
 test-e2e: ## Process E2E: API + worker as OS processes, 3 repeats by default (MVP-030a)
 	scripts/ci-e2e.sh

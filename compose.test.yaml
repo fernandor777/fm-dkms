@@ -269,6 +269,147 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  # ---- Trusted ingress gateway example (MVP-032b). Profile `gateway`, started only by
+  # scripts/ci-gateway.sh. Never started by make test-integration / test-e2e (profile-gated).
+  #
+  # Topology: the existing `default` network (internal: true) is the BACKEND network: api-gw,
+  # postgres, s3dev, migrate, storage-init and auth-stub live only there. `edge` (internal: true) holds
+  # ONLY the gateways and the test runner. The API is deliberately not attached to `edge`, so the
+  # runner cannot name or route to api-gw, postgres or s3dev. Existing services are untouched.
+  # No Docker socket is mounted anywhere.
+
+  # TEST ONLY auth upstream (bearer-token table). Not authentication.
+  auth-stub:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    profiles: ["gateway"]
+    command: ["python", "/gateway-test/auth_stub.py"]
+    volumes:
+      - ./tests/gateway/auth_stub.py:/gateway-test/auth_stub.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9000/healthz', timeout=2).status == 200 else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 1s
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: "no"
+
+  # The real API as the gateway's only upstream. No DKMS_DEV_IDENTITY: it trusts the identity
+  # headers the gateway sets, exactly as in a pilot deployment. Runtime DB role, fake backends.
+  api-gw:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    profiles: ["gateway"]
+    command: ["uvicorn", "--factory", "dkms.main:create_app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DKMS_ENVIRONMENT: test
+      DKMS_DATABASE_URL: postgresql+psycopg://dkms_runtime:dkms-test-only@postgres:5432/dkms
+      DKMS_STORAGE_BACKEND: s3
+      DKMS_S3_ENDPOINT_URL: http://s3dev:5000
+      DKMS_S3_BUCKET: dkms-test
+      DKMS_S3_REGION: us-east-1
+      DKMS_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_S3_SECRET_ACCESS_KEY: dkms-test-only
+      DKMS_EMBEDDING_BACKEND: fake
+      DKMS_PARSER_BACKEND: text_only
+      DKMS_SEARCH_SEMANTIC_ENABLED: "false"
+      DKMS_AUDIT_HASH_KEY: gateway-audit-hash-key-not-a-secret-0123456789
+      PYTHONUNBUFFERED: "1"
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3dev:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  gateway:
+    image: nginxinc/nginx-unprivileged:1.28-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
+    profiles: ["gateway"]
+    command: ["nginx", "-c", "/etc/nginx/dkms/nginx.conf", "-g", "daemon off;"]
+    volumes:
+      - ./infra/gateway:/etc/nginx/dkms:ro
+    networks: [default, edge]
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 1s
+    depends_on:
+      api-gw:
+        condition: service_healthy
+      auth-stub:
+        condition: service_healthy
+    restart: "no"
+
+  # Same nginx.conf, but the auth upstream is a closed port: proves the gateway fails closed when
+  # its auth provider is down. TEST ONLY.
+  gateway-deadauth:
+    image: nginxinc/nginx-unprivileged:1.28-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
+    profiles: ["gateway"]
+    command: ["nginx", "-c", "/etc/nginx/dkms/nginx.conf", "-g", "daemon off;"]
+    volumes:
+      - ./infra/gateway:/etc/nginx/dkms:ro
+      - ./tests/gateway/upstream-auth-dead.conf:/etc/nginx/dkms/upstream-auth.conf:ro
+    networks: [default, edge]
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 1s
+    depends_on:
+      api-gw:
+        condition: service_healthy
+    restart: "no"
+
+  # Runner on the edge network ONLY: it reaches the gateways over HTTP and nothing else (no Postgres,
+  # no S3, no API). Assertions are made through HTTP; the "API never saw it" check reads the api-gw
+  # log from the host in scripts/ci-gateway.sh.
+  test-gateway:
+    build:
+      context: .
+      target: test
+    image: dkms/test:dev
+    profiles: ["gateway"]
+    command: ["pytest", "-m", "gateway", "-v", "tests/gateway"]
+    environment:
+      DKMS_TEST_RUN_ID: ${DKMS_TEST_RUN_ID:-unset}
+      DKMS_TEST_GATEWAY_URL: http://gateway:8080
+      DKMS_TEST_GATEWAY_DEADAUTH_URL: http://gateway-deadauth:8080
+    networks: [edge]
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      gateway:
+        condition: service_healthy
+      gateway-deadauth:
+        condition: service_healthy
+    restart: "no"
+
 networks:
   default:
+    internal: true
+  edge:
     internal: true
