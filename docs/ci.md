@@ -9,7 +9,7 @@ implementation for GitHub Actions; it is not the contract.
 | Stage | When | Commands (in order) | Needs |
 |---|---|---|---|
 | fast | every commit | `make check`, `make repo-checks`, `make test-unit` (`make ci-local` runs these three in order) | Python 3.12, uv at the Dockerfile `UV_VERSION` pin. No Docker, no network. |
-| integration | every commit | `make test-integration`, `make test-gateway`, `DKMS_E2E_REPEAT=3 make test-e2e` | Docker with Compose v2. Disposable projects only. |
+| integration | every commit | `make test-integration`, `make test-gateway`, `make test-s3-provider`, `DKMS_E2E_REPEAT=3 make test-e2e` | Docker with Compose v2. Disposable projects only. `make test-s3-provider` (MVP-032f) runs the S3 adapter against SeaweedFS, a container test server, not a production provider. It is not part of `make verify`. |
 | build smoke | every commit (or nightly) | `make build`, `make wheel-smoke`, `make container-smoke` | Docker with BuildKit. `container-smoke` needs the images from `make build`. |
 | release gate | manual or scheduled only; **REQUIRED for release** | `make models-verify`, `make test-ml`, `make test-ml-integration` | Pre-provisioned model artifacts (`models/manifest.json`), about 8 GiB free RAM, Docker. |
 

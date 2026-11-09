@@ -8,7 +8,7 @@ UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
-        test-e2e test-gateway models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles \
+        test-e2e test-gateway test-s3-provider models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles \
         wheel-smoke container-smoke repo-checks ci-local supply-chain
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
@@ -88,6 +88,9 @@ test-integration: ## Disposable Compose integration tests (MVP-004)
 
 test-gateway: ## Trusted ingress gateway proof: real nginx + spoofed headers (MVP-032b; not part of verify)
 	scripts/ci-gateway.sh
+
+test-s3-provider: ## S3 provider contract: real S3 adapter + tests against SeaweedFS (MVP-032f; not part of verify)
+	scripts/ci-s3-provider.sh
 
 test-e2e: ## Process E2E: API + worker as OS processes, 3 repeats by default (MVP-030a)
 	scripts/ci-e2e.sh

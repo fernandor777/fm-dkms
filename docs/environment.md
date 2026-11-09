@@ -119,6 +119,13 @@ All credentials in the Compose files are dev-only placeholders (`CHANGE_ME`, or
 non-`DKMS_` keys in `.env`. The S3 emulator is a local/test convenience. It does not validate
 production IAM, encryption, object locking or durability.
 
+### Second S3 implementation (MVP-032f)
+
+`make test-s3-provider` runs the real S3 adapter against SeaweedFS (pinned `chrislusf/seaweedfs`
+4.53) with authentication on and a private bucket. It is a container test server with test-only
+credentials and tmpfs storage. It is not a production provider, and the real-provider smoke is
+deferred. See `docs/s3-provider-smoke.md` for the results, Moto vs SeaweedFS differences and limits.
+
 ## ML worker image (MVP-004b)
 
 `make build-ml` builds `dkms/worker:dev` and `dkms/test-ml:dev`. `make build` still builds only

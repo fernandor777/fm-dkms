@@ -45,7 +45,7 @@ REPO = Path(__file__).resolve().parents[1]
 DEV_COMPOSE = REPO / "compose.yaml"
 TEST_COMPOSE = REPO / "compose.test.yaml"
 DEV_PROFILES = ["ml"]
-TEST_PROFILES = ["gateway", "ml", "ml-integration", "ml-eval"]
+TEST_PROFILES = ["gateway", "ml", "ml-integration", "ml-eval", "s3-provider"]
 
 # Compose services that are not required to be read-only, cap-dropped, no-new-privileges.
 EXCLUDED_SERVICES = {

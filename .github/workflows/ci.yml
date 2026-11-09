@@ -93,6 +93,15 @@ jobs:
           set -e
           echo "$rc" > .ci-logs/integration/gateway-exit_code.txt
           exit "$rc"
+      - name: make test-s3-provider
+        run: |
+          mkdir -p .ci-logs/integration
+          set +e
+          make test-s3-provider 2>&1 | tee .ci-logs/integration/test-s3-provider.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "$rc" > .ci-logs/integration/s3-provider-exit_code.txt
+          exit "$rc"
       - name: make test-e2e (3 repeats)
         env:
           DKMS_E2E_REPEAT: "3"

@@ -18,7 +18,7 @@ from dkms.domain.identity import IdentityContext
 
 @pytest.fixture(autouse=True)
 def _clean_dkms_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    keep = ("integration", "e2e", "ml", "gateway")
+    keep = ("integration", "e2e", "ml", "gateway", "s3_provider")
     if any(request.node.get_closest_marker(m) is not None for m in keep):
         return
     for name in list(os.environ):

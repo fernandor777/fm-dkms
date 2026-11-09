@@ -1,0 +1,20 @@
+{
+  "identities": [
+    {
+      "name": "TEST-ONLY-dkms-s3-provider",
+      "credentials": [
+        {
+          "accessKey": "dkms-test-only",
+          "secretKey": "dkms-test-only-secret-not-real"
+        }
+      ],
+      "actions": [
+        "Read:dkms-test",
+        "Write:dkms-test",
+        "List:dkms-test",
+        "Tagging:dkms-test",
+        "Admin:dkms-test"
+      ]
+    }
+  ]
+}

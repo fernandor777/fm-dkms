@@ -91,7 +91,10 @@ services:
       context: .
       target: test
     image: dkms/test:dev
-    command: ["pytest", "-m", "integration", "-v"]
+    # Explicit paths: the test image has no scripts/, so collecting tests/unit (which loads
+    # scripts/repo_checks.py, MVP-032d) fails the whole run. Every integration-marked test lives
+    # in tests/integration and tests/security.
+    command: ["pytest", "-m", "integration", "-v", "tests/integration", "tests/security"]
     environment:
       DKMS_TEST_RUN_ID: ${DKMS_TEST_RUN_ID:-unset}
       DKMS_TEST_DATABASE_URL: postgresql://dkms:dkms-test-only@postgres:5432/dkms
@@ -433,6 +436,105 @@ services:
         condition: service_healthy
       gateway-deadauth:
         condition: service_healthy
+    restart: "no"
+
+  # ---- S3 provider contract (MVP-032f). Profile `s3-provider`, started only by
+  # scripts/ci-s3-provider.sh (`make test-s3-provider`). Never started by make test-integration.
+  #
+  # SeaweedFS is a REAL S3-compatible server, used instead of Moto to exercise the production S3
+  # adapter against a second implementation. This is a CONTAINER TEST SERVER, not a production
+  # provider: test-only credentials, tmpfs storage (no durability), no TLS, no IAM policy, no
+  # encryption at rest. Pinned: chrislusf/seaweedfs 4.53 (weed 4.53, commit 4ab66fb76).
+  # Auth is ENABLED through the identities file infra/seaweedfs/s3.json (one TEST-ONLY identity
+  # with bucket-scoped actions; anonymous requests have no grant and are denied).
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    profiles: ["s3-provider"]
+    # The image entrypoint drops from root to the `seaweed` user with su-exec and chowns /data.
+    # Both need capabilities that `cap_drop: ALL` removes, so the service starts directly as
+    # the image's own non-root `seaweed` user (uid 1000); /data is a tmpfs owned by that uid.
+    user: "1000:1000"
+    # -volume.max=8 is explicit: with the default (0 = derived from free disk space) a 1 GiB
+    # tmpfs gives ONE volume slot, and the filer's own metadata-log volume can take it before the
+    # bucket's first volume is grown. That made the first bucket writes fail intermittently.
+    command:
+      - server
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -ip.bind=0.0.0.0
+      - -volume.max=8
+      - -master.telemetry=false
+    volumes:
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /data:uid=1000,gid=1000,mode=0700,size=4g
+      - /tmp
+    healthcheck:
+      # S3 answers an unsigned request with 403 AccessDenied: the listener, the filer and auth are up.
+      test: ["CMD", "sh", "-c", "wget -q -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q ' 403 '"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 2s
+    restart: "no"
+
+  # Creates the private test bucket on SeaweedFS with the TEST identity (same storage_init.py as
+  # the Moto stack). One-shot: scripts/ci-s3-provider.sh runs it and requires exit 0.
+  storage-init-sw:
+    build:
+      context: .
+      target: api
+    image: dkms/api:dev
+    profiles: ["s3-provider"]
+    command: ["python", "/infra/storage_init.py"]
+    environment:
+      DKMS_S3_ENDPOINT_URL: http://seaweedfs:8333
+      DKMS_S3_BUCKET: dkms-test
+      DKMS_S3_REGION: us-east-1
+      DKMS_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_S3_SECRET_ACCESS_KEY: dkms-test-only-secret-not-real
+    volumes:
+      - ./infra:/infra:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    restart: "no"
+
+  # Provider-contract runner (MVP-032f). Runs the existing S3 adapter tests and tests/s3_provider
+  # against SeaweedFS only. It does not depend on s3dev or postgres.
+  test-s3-provider:
+    build:
+      context: .
+      target: test
+    image: dkms/test:dev
+    profiles: ["s3-provider"]
+    command: ["pytest", "-v", "tests/integration/test_s3_adapter.py", "tests/s3_provider"]
+    environment:
+      DKMS_TEST_RUN_ID: ${DKMS_TEST_RUN_ID:-unset}
+      DKMS_TEST_S3_ENDPOINT_URL: http://seaweedfs:8333
+      DKMS_TEST_S3_BUCKET: dkms-test
+      DKMS_TEST_S3_REGION: us-east-1
+      DKMS_TEST_S3_ACCESS_KEY_ID: dkms-test-only
+      DKMS_TEST_S3_SECRET_ACCESS_KEY: dkms-test-only-secret-not-real
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+      storage-init-sw:
+        condition: service_completed_successfully
     restart: "no"
 
 networks:

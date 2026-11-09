@@ -81,6 +81,7 @@ markers = [
     "integration: requires real PostgreSQL/pgvector and HTTP S3 emulator services",
     "e2e: runs separate API and worker processes against disposable services",
     "gateway: trusted ingress gateway proxy tests (compose profile gateway, scripts/ci-gateway.sh)",
+    "s3_provider: S3 provider contract tests against SeaweedFS (compose profile s3-provider, scripts/ci-s3-provider.sh)",
     "ml: requires the ml extra and real Docling/Tesseract/BGE-M3 artifacts",
     "security: security and tenant-isolation tests",
 ]
