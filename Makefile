@@ -8,7 +8,8 @@ UV_RUN := $(UV) run --frozen
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
-        test-e2e test-gateway models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles
+        test-e2e test-gateway models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles \
+        wheel-smoke container-smoke
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -145,6 +146,15 @@ export ML_SMOKE_SCRIPT
 test-ml-smoke: ## Worker image smoke: Tesseract langs, CPU torch, offline imports, OCR (MVP-004b; not the ML gate)
 	@docker image inspect dkms/worker:dev >/dev/null 2>&1 || { echo "error: run make build-ml first"; exit 1; }
 	docker run --rm --network none --read-only --tmpfs /tmp:size=512m --entrypoint sh dkms/worker:dev -c "$$ML_SMOKE_SCRIPT"
+
+# MVP-032c: wheel import smoke in a fresh venv outside the repo (builds into a temp dir, not dist/).
+wheel-smoke: ## Build wheel, install locked deps + wheel in a fresh venv, import with python -I (MVP-032c)
+	scripts/wheel_smoke.sh
+
+# MVP-032c: inspects already-built images (no build) and the Compose hardening. Exits 2 if
+# dkms/api:dev or dkms/s3dev:dev is missing; run `make build` first.
+container-smoke: ## Image lock/hardening and Compose hardening smoke on built images (MVP-032c)
+	python3 scripts/container_smoke.py
 
 demo: ## Idempotent demo workflow (MVP-033)
 	@echo "demo: not implemented until MVP-033"; exit 1

@@ -365,3 +365,64 @@ upstream is a closed port. The `test-gateway` runner sits on the `edge` network 
 script greps the `api-gw` log: no `GWMARK-DENIED` request may appear and at least one `GWMARK-ALLOWED`
 must. Logs go to `.ci-logs/<project>/`; teardown removes only that project (exit 3 if teardown fails after
 a green run). The target is not part of `make verify`. Design, guarantees and limits: `docs/gateway.md`.
+
+## Image and container hardening (MVP-032c)
+
+Three commands check what was built and how it runs. None of them is a security certification.
+
+- `make wheel-smoke` (`scripts/wheel_smoke.sh`): builds the `dkms` wheel into a temp directory (not `dist/`,
+  not the working tree), creates a fresh venv outside the repository, installs the locked runtime
+  dependencies (`uv export --frozen --no-dev --no-emit-project --no-hashes | uv pip install -r -`) and then the
+  wheel with `--no-deps`. It imports `dkms` and `dkms.main` with `python -I` from an empty directory, builds
+  `create_app` from a minimal `Settings` (`DKMS_ENVIRONMENT=test`) and checks that the modules load from the
+  venv site-packages, not the repository, and that the installed and app versions equal `pyproject.toml`.
+  `uv.lock` is hashed before and after; the script fails if it changes. It needs network or a warm uv
+  cache for the build backend and locked wheels.
+- `make container-smoke` (`scripts/container_smoke.py`, stdlib only): inspects the already-built images and
+  does not build anything. It exits 2 with a message if `dkms/api:dev` or `dkms/s3dev:dev` is missing;
+  `dkms/worker:dev` is checked when present and reported as `not present, not checked` otherwise.
+- Compose hardening is checked statically from `docker compose ... config --format json`, for `compose.yaml`
+  (profile `ml`) and `compose.test.yaml` (profiles `gateway`, `ml`, `ml-integration`, `ml-eval`).
+
+### What runs read-only, non-root and with capabilities dropped
+
+Every runtime service in `compose.yaml` (`api`, `worker`, `migrate`, `storage-init`, `s3dev`) and every service in
+`compose.test.yaml` has `read_only: true`, `cap_drop: [ALL]` and `security_opt: ["no-new-privileges:true"]`. `postgres`
+is excluded in both files because it needs its own capabilities for its entrypoint. `/tmp` is a `tmpfs` where the
+service needs it. The images run as `dkms` (uid 10001).
+
+For each image, `make container-smoke` runs a container with `--network none --read-only --cap-drop ALL
+--security-opt no-new-privileges` and checks:
+
+- the configured user and the uid inside the container are not root;
+- writing to `/app` fails with a read-only error, and `/tmp` is writable only with `--tmpfs`;
+- the image environment has no non-empty variable whose name contains `PASSWORD`, `SECRET`, `TOKEN`, `KEY` or
+  `DSN`, and `DKMS_DEBUG` is not enabled. The one allowlisted name is `GPG_KEY`, the public release-signing
+  key fingerprint from the official Python image;
+- `dkms/api:dev` defines a `HEALTHCHECK`;
+- the Python version equals `.python-version`;
+- the distributions installed in the image (`importlib.metadata`, run inside the container) equal the set from
+  `uv export --frozen` for that image, matched by normalised name and version, with `dkms` added for the images
+  that install the project. The `s3dev` set uses `--group s3dev` and the `worker` set uses `--extra ml`. Any extra,
+  missing or mismatched distribution is a failure that names it. `pip`, `setuptools` and `wheel` are tolerated only
+  when present and are listed in the output.
+
+The same command also checks that the `Dockerfile` `PYTHON_IMAGE` and `UV_VERSION` equal `infra/images.lock.json`,
+and that `uv.lock` matches `uv_lock_sha256` in that file. `scripts/lock_images.py` writes that hash from the
+current `uv.lock`, so a mismatch means the lock file must be re-inspected after a lock change. The check fails
+rather than being informational. `make container-smoke` does not rebuild images: run `make build` (and `make
+build-ml` for the worker) first.
+
+### Limits
+
+- The document parser (Docling) is bounded only by the existing limits (`DKMS_MAX_PDF_PAGES`,
+  `DKMS_MAX_EXTRACTED_CHARS`, the upload size limit and the parser timeout and memory limit). It is not
+  sandboxed beyond container isolation. A hostile file can still consume the bounded resources.
+- The worker has no network in the ML test runs (`network_mode: none` or an internal network). The dev Compose
+  file does not restrict egress, so the worker can reach any network it is given in that mode.
+- Secrets are injected at run time. The dev Compose file uses `CHANGE_ME` placeholders; the test Compose file
+  uses `dkms-test-only`. Neither is a real secret, and neither is stored in an image.
+- The container checks run on the images present on this host, on Linux amd64. They do not scan images for
+  vulnerabilities and do not produce a licence summary; those remain open MVP-032 items.
+- These checks show configuration and runtime state at the time they run. They are not a security review, and this
+  section makes no claim that the system is secure.

@@ -6,6 +6,7 @@
 # on the test project removes everything it created. No Docker socket is mounted.
 
 services:
+  # postgres is excluded from cap_drop/no-new-privileges: it needs its own capabilities (MVP-032c).
   postgres:
     image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
     environment:
@@ -30,6 +31,8 @@ services:
       target: s3dev
     image: dkms/s3dev:dev
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     healthcheck:
@@ -54,6 +57,8 @@ services:
     volumes:
       - ./infra:/infra:ro
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     depends_on:
@@ -72,6 +77,8 @@ services:
     environment:
       DKMS_MIGRATION_DATABASE_URL: postgresql+psycopg://dkms:dkms-test-only@postgres:5432/dkms
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     depends_on:
@@ -95,6 +102,8 @@ services:
       DKMS_TEST_S3_ACCESS_KEY_ID: dkms-test-only
       DKMS_TEST_S3_SECRET_ACCESS_KEY: dkms-test-only
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     depends_on:
@@ -125,6 +134,8 @@ services:
       DKMS_MODELS_DIR: /models/cache
       DKMS_EMBEDDING_MANIFEST_PATH: /models/manifest.json
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - type: tmpfs
         target: /tmp
@@ -160,6 +171,8 @@ services:
       TRANSFORMERS_OFFLINE: "1"
       DOCLING_ARTIFACTS_PATH: /models/docling
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - type: tmpfs
         target: /tmp
@@ -208,6 +221,8 @@ services:
       TRANSFORMERS_OFFLINE: "1"
       DOCLING_ARTIFACTS_PATH: /models/docling
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - type: tmpfs
         target: /tmp
@@ -252,6 +267,8 @@ services:
       TRANSFORMERS_OFFLINE: "1"
       DOCLING_ARTIFACTS_PATH: /models/docling
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - type: tmpfs
         target: /tmp
@@ -295,6 +312,8 @@ services:
       retries: 30
       start_period: 1s
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     restart: "no"
@@ -323,6 +342,8 @@ services:
       DKMS_AUDIT_HASH_KEY: gateway-audit-hash-key-not-a-secret-0123456789
       PYTHONUNBUFFERED: "1"
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     depends_on:
@@ -344,6 +365,8 @@ services:
       - ./infra/gateway:/etc/nginx/dkms:ro
     networks: [default, edge]
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     healthcheck:
@@ -370,6 +393,8 @@ services:
       - ./tests/gateway/upstream-auth-dead.conf:/etc/nginx/dkms/upstream-auth.conf:ro
     networks: [default, edge]
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     healthcheck:
@@ -399,6 +424,8 @@ services:
       DKMS_TEST_GATEWAY_DEADAUTH_URL: http://gateway-deadauth:8080
     networks: [edge]
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     depends_on:
