@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     # production; required in production. When unset, search audit rows carry no query_hash.
     audit_hash_key: SecretStr | None = None
 
+    # DEV-ONLY identity fixture: a request with none of the X-User-Id, X-Tenant-Id or X-User-Roles
+    # headers is authenticated as the fixed dev user/tenant (domain.identity). It is never a
+    # substitute for the trusted ingress. Rejected when environment == "production".
+    dev_identity: bool = False
+
     # Readiness (GET /health/ready, MVP-028c): per-check wall-clock bound for db, storage, models.
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
@@ -136,6 +141,8 @@ class Settings(BaseSettings):
                 raise ValueError("DKMS_DEBUG must be false when DKMS_ENVIRONMENT=production")
             if self.audit_hash_key is None:
                 raise ValueError("DKMS_AUDIT_HASH_KEY is required when DKMS_ENVIRONMENT=production")
+            if self.dev_identity:
+                raise ValueError("DKMS_DEV_IDENTITY must be false when DKMS_ENVIRONMENT=production")
         if (
             self.audit_hash_key is not None
             and len(self.audit_hash_key.get_secret_value().encode("utf-8"))

@@ -8,6 +8,7 @@ no connections. Settings are stored on ``app.state.settings``.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -20,6 +21,8 @@ from dkms.api.v1 import health as health_api
 from dkms.api.v1 import router as v1_router
 from dkms.config import Settings
 from dkms.telemetry.logging import configure_logging, is_configured
+
+logger = logging.getLogger("dkms.main")
 
 
 @asynccontextmanager
@@ -57,6 +60,11 @@ def create_app(
         # Starlette debug mode renders tracebacks; it is intentionally never enabled.
         debug=False,
     )
+    if resolved.dev_identity:
+        logger.warning(
+            "DEV-ONLY identity fixture is enabled: requests without identity headers are "
+            "authenticated as a fixed user (DKMS_DEV_IDENTITY=true)"
+        )
     app.state.settings = resolved
     app.state.services = services if services is not None else ServiceContainer(resolved)
     app.state.readiness_gate = health_api.ReadinessGate()

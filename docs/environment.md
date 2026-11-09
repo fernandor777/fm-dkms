@@ -220,6 +220,13 @@ Ordering and credentials (MVP-006 review round 2):
 | `DKMS_AUDIT_HASH_KEY` | unset | Secret of at least 32 bytes for the keyed `query_hash` in `SEARCH_EXECUTED` audit rows. Required when `DKMS_ENVIRONMENT=production` (startup fails without it). Optional elsewhere: without it search audit rows carry no `query_hash`. Changing it breaks equality with earlier hashes. |
 | `DKMS_SEARCH_SEMANTIC_ENABLED` | `true` | `false` runs keyword-only: no query embedder is built and no model is loaded. `semantic` and `hybrid` return 503 `EMBEDDING_UNAVAILABLE`; `keyword` is unaffected. |
 | `DKMS_READINESS_TIMEOUT_SECONDS` | `2.0` | Wall-clock bound for each readiness check (`db`, `storage`, `models`). Positive, at most 30. |
+| `DKMS_DEV_IDENTITY` | `false` | DEV-ONLY fixture. When `true`, a request with none of `X-User-Id`, `X-Tenant-Id`, `X-User-Roles` is authenticated as user `dev-user` in tenant `dev-tenant` with no admin role. Rejected when `DKMS_ENVIRONMENT=production`. |
+
+`DKMS_DEV_IDENTITY` is for local development and tests only and defaults to `false`. Setting it to
+`true` outside production logs a startup WARNING and a WARNING per fixture use. It is never a
+substitute for the trusted ingress: a request with any identity header is parsed strictly as before,
+and partial or spoofed headers are still rejected. The fixture user and tenant ids are `dev-user`
+and `dev-tenant`; they are fixed, well-known values and never a real credential.
 
 Operations notes:
 

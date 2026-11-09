@@ -52,6 +52,18 @@ class IdentityRejectedError(Exception):
         self.reason = reason
 
 
+_IDENTITY_HEADER_NAMES: Final = frozenset({_USER_ID_NAME, _TENANT_ID_NAME, _USER_ROLES_NAME})
+
+
+def has_identity_headers(headers: Iterable[tuple[bytes, bytes]]) -> bool:
+    """True when any of ``X-User-Id``, ``X-Tenant-Id`` or ``X-User-Roles`` is present.
+
+    Case-insensitive on the raw ASGI pairs, so a partial or spoofed identity is still visible
+    here and is never silently replaced by the DEV-ONLY fixture.
+    """
+    return any(raw_name.lower() in _IDENTITY_HEADER_NAMES for raw_name, _ in headers)
+
+
 def _required(values: list[bytes], header: str) -> bytes:
     if len(values) > 1:
         raise IdentityRejectedError(f"duplicate {header} header")

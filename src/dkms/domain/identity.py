@@ -22,6 +22,12 @@ SYSTEM_WORKER_USER_ID: Final = "system:worker"
 SYSTEM_RECONCILE_USER_ID: Final = "system:reconcile"
 RESERVED_USER_ID_PREFIX: Final = "system:"
 
+# DEV ONLY. Fixture identity used when ``DKMS_DEV_IDENTITY=true`` and a request carries none of the
+# identity headers. These are fixed, well-known values, never a real credential, and production
+# config rejects the switch. They pass the opaque-ID validators and are outside ``system:``.
+DEV_IDENTITY_USER_ID: Final = "dev-user"
+DEV_IDENTITY_TENANT_ID: Final = "dev-tenant"
+
 
 class Role(StrEnum):
     """Trusted roles. Only ``DKMS_ADMIN`` grants cross-owner access (plan section 2)."""
@@ -80,6 +86,20 @@ def system_worker_identity(tenant_id: str, request_id: str) -> IdentityContext:
     return IdentityContext(
         tenant_id=tenant_id,
         user_id=SYSTEM_WORKER_USER_ID,
+        roles=frozenset(),
+        request_id=request_id,
+    )
+
+
+def dev_identity_context(request_id: str) -> IdentityContext:
+    """DEV ONLY fixture identity (``DKMS_DEV_IDENTITY``). Grants no admin role.
+
+    Built through the normal ``IdentityContext`` constructor, so it is validated like any identity.
+    The dependency only calls it when the switch is on and no identity header is present.
+    """
+    return IdentityContext(
+        tenant_id=DEV_IDENTITY_TENANT_ID,
+        user_id=DEV_IDENTITY_USER_ID,
         roles=frozenset(),
         request_id=request_id,
     )

@@ -14,12 +14,13 @@ from fastapi import Request
 
 from dkms.adapters.identity.trusted_headers import (
     IdentityRejectedError,
+    has_identity_headers,
     parse_trusted_headers,
 )
 from dkms.api.errors import ErrorCode, ProblemError, get_request_id
 from dkms.api.services import ServiceContainer
 from dkms.config import Settings
-from dkms.domain.identity import IdentityContext
+from dkms.domain.identity import IdentityContext, dev_identity_context
 
 logger = logging.getLogger("dkms.api.identity")
 
@@ -54,8 +55,14 @@ def get_identity(request: Request) -> IdentityContext:
     if not isinstance(getattr(request.app.state, "settings", None), Settings):
         raise ProblemError(ErrorCode.INTERNAL_ERROR)
     request_id = get_request_id(request.scope)
+    headers = request.scope.get("headers", [])
+    # DEV-ONLY fixture (DKMS_DEV_IDENTITY): applies only when no identity header is present at all.
+    # Any header present (full, partial or duplicate) goes through the normal parser unchanged.
+    if request.app.state.settings.dev_identity and not has_identity_headers(headers):
+        logger.warning("dev identity used request_id=%s", request_id)
+        return dev_identity_context(request_id)
     try:
-        return parse_trusted_headers(request.scope.get("headers", []), request_id)
+        return parse_trusted_headers(headers, request_id)
     except IdentityRejectedError as exc:
         logger.warning("identity rejected request_id=%s reason=%s", request_id, exc.reason)
         raise ProblemError(ErrorCode.UNAUTHENTICATED) from None
