@@ -426,3 +426,8 @@ build-ml` for the worker) first.
   vulnerabilities and do not produce a licence summary; those remain open MVP-032 items.
 - These checks show configuration and runtime state at the time they run. They are not a security review, and this
   section makes no claim that the system is secure.
+
+## CI and repository checks (MVP-032d)
+
+The CI stages, exit codes, artifacts and caching rules are in `docs/ci.md`. Run `make ci-local`
+before pushing; it runs `make check`, `make repo-checks` and `make test-unit` in order.

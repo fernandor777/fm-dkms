@@ -1,0 +1,4 @@
+# actionlint config: declares the self-hosted runner label used by the release gate (MVP-032d).
+self-hosted-runner:
+  labels:
+    - dkms-ml

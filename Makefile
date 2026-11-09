@@ -9,7 +9,7 @@ UV_RUN := $(UV) run --frozen
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
         test-e2e test-gateway models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles \
-        wheel-smoke container-smoke
+        wheel-smoke container-smoke repo-checks ci-local
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -29,13 +29,24 @@ bootstrap: ## Create .venv from the frozen lock (never rewrites uv.lock)
 
 check: ## Lock consistency, Ruff lint/format, mypy, migration checksums (offline)
 	$(UV) lock --check
-	$(UV_RUN) ruff check src tests migrations scripts/migration_checksums.py
-	$(UV_RUN) ruff format --check src tests migrations scripts/migration_checksums.py
+	$(UV_RUN) ruff check src tests migrations scripts/migration_checksums.py scripts/repo_checks.py
+	$(UV_RUN) ruff format --check src tests migrations scripts/migration_checksums.py scripts/repo_checks.py
 	$(UV_RUN) mypy
 	$(UV_RUN) python scripts/migration_checksums.py --check
 
 test-unit: ## Unit and contract tests (no network, Docker, weights or Postgres)
 	$(UV_RUN) pytest tests/unit tests/contract
+
+# MVP-032d: one migration head, OpenAPI snapshot, lock cleanliness, checksums. Offline; no Docker.
+# Runs in the locked venv (uv run --frozen) because the OpenAPI check imports the application.
+repo-checks: ## Repository checks: migration head, OpenAPI snapshot, lock, checksums (MVP-032d)
+	$(UV_RUN) python scripts/repo_checks.py
+
+# Quick pre-push gate (MVP-032d): the fast stage in order; make stops at the first failing command.
+ci-local: ## Quick pre-push gate: check, repo-checks, test-unit (stops on first failure)
+	$(MAKE) check
+	$(MAKE) repo-checks
+	$(MAKE) test-unit
 
 infra-up: ## Start persistent dev Postgres + S3 emulator, init bucket (MVP-004)
 	$(DEV_COMPOSE) up -d --wait
