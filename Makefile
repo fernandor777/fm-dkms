@@ -9,7 +9,7 @@ UV_RUN := $(UV) run --frozen
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
         test-e2e test-gateway models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles \
-        wheel-smoke container-smoke repo-checks ci-local
+        wheel-smoke container-smoke repo-checks ci-local supply-chain
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -166,6 +166,11 @@ wheel-smoke: ## Build wheel, install locked deps + wheel in a fresh venv, import
 # dkms/api:dev or dkms/s3dev:dev is missing; run `make build` first.
 container-smoke: ## Image lock/hardening and Compose hardening smoke on built images (MVP-032c)
 	python3 scripts/container_smoke.py
+
+# MVP-032e: SBOM, Grype advisory scan, license summary and image manifest. Not part of check/verify.
+# Needs built dkms/api:dev, dkms/s3dev:dev, dkms/worker:dev and network for the Grype DB download.
+supply-chain: ## SBOM + advisory scan + license summary + image manifest (MVP-032e; network; not in check)
+	scripts/supply_chain.sh
 
 demo: ## Idempotent demo workflow (MVP-033)
 	@echo "demo: not implemented until MVP-033"; exit 1

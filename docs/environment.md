@@ -431,3 +431,11 @@ build-ml` for the worker) first.
 
 The CI stages, exit codes, artifacts and caching rules are in `docs/ci.md`. Run `make ci-local`
 before pushing; it runs `make check`, `make repo-checks` and `make test-unit` in order.
+
+## Supply-chain evidence (MVP-032e)
+
+SBOMs (Syft, CycloneDX JSON), a Grype advisory scan, a license summary and an image manifest for
+the dkms api, s3dev and worker images plus the pinned gateway and pgvector images are in
+`docs/supply-chain/`. Regenerate with `make supply-chain` (needs built `dkms/*:dev` images and
+network for the Grype DB). The results are point-in-time, depend on the recorded Grype DB date and
+are not a security assurance. See `docs/supply-chain/README.md` for files, commands and limits.
