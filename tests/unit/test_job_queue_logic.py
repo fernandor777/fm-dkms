@@ -117,3 +117,42 @@ def test_valid_error_code_is_accepted() -> None:
     from dkms.application.job_queue import _validate_code
 
     assert _validate_code("PARSER_TIMEOUT") == "PARSER_TIMEOUT"
+
+
+def test_dead_letter_codes_are_public_and_legacy_lease_expired_still_validates() -> None:
+    """ADR-014 decision 4: WORKER_CRASH_LOOP is written; LEASE_EXPIRED stays readable."""
+    from dkms.application.job_queue import (
+        LEASE_EXPIRED_CODE,
+        WORKER_CRASH_LOOP_CODE,
+        _validate_code,
+    )
+
+    assert WORKER_CRASH_LOOP_CODE == "WORKER_CRASH_LOOP"
+    assert LEASE_EXPIRED_CODE == "LEASE_EXPIRED"
+    assert _validate_code(WORKER_CRASH_LOOP_CODE) == "WORKER_CRASH_LOOP"
+    assert _validate_code(LEASE_EXPIRED_CODE) == "LEASE_EXPIRED"
+
+
+def test_legacy_lease_expired_job_row_is_readable_through_the_job_view() -> None:
+    """A historical row carrying LEASE_EXPIRED is not rewritten and still serialises (API read)."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from dkms.api.schemas.processing import JobView
+    from dkms.domain.jobs import JobKind
+
+    now = datetime(2026, 11, 10, tzinfo=UTC)
+    view = JobView(
+        id=uuid4(),
+        document_version_id=uuid4(),
+        kind=JobKind.INDEX_VERSION,
+        status=JobStatus.DEAD,
+        step=None,
+        attempts=1,
+        max_attempts=1,
+        last_error_code="LEASE_EXPIRED",
+        last_error_detail=None,
+        next_attempt_at=None,
+        updated_at=now,
+    )
+    assert view.last_error_code == "LEASE_EXPIRED"

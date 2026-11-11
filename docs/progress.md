@@ -461,3 +461,9 @@ Files: src/dkms/adapters/db/repositories/publication.py (insert_complete_status)
 Design decision: no code path deletes index_generations rows (grep: none), so the cleanup requirement is moot and no DELETE grant was added to dkms_runtime. Revisit if a generation-delete path is ever added.
 Validation: make check exit 0; make test-integration exit 0 (740 passed, 1 deselected); make repo-checks exit 0 (8/8); no OpenAPI change.
 Next: S11-013a (poison-job fixture, Haiku high).
+
+Issue: S11-013a — Status: ACCEPTED (driver reviewed reaper change and test edits)
+Files: src/dkms/application/job_queue.py (WORKER_CRASH_LOOP_CODE at the three reaper sites; LEASE_EXPIRED_CODE kept as legacy), docs/contracts.md, tests/integration/test_poison_job_dead_letter.py (3 tests), tests/unit/test_job_queue_logic.py (+2), tests/integration/test_job_queue.py and tests/integration/test_audit_028b2.py (assertions moved from LEASE_EXPIRED to WORKER_CRASH_LOOP; intended behaviour change).
+Stale-worker publish rejection: covered by existing fencing tests (test_indexing_repository.py, test_publication.py), not re-tested in this ticket.
+Validation: make check exit 0; make test-integration exit 0 (743 passed, 1 deselected); make repo-checks exit 0; uv run pytest tests/unit/test_job_queue_logic.py exit 0 (23 passed).
+Next: S11-013b (parser timeout < lease validation, Haiku medium).

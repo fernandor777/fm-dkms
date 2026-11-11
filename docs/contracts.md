@@ -571,6 +571,12 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   | Terminal failure, or retryable at the cap | `DEAD` | `FAILED`, only while no READY generation is active |
   | Lease expired at the attempt cap (reaper) | `DEAD` | `FAILED`, only while no READY generation is active |
 
+  Stage 1.1 (ADR-014 decision 4): the reaper's dead-letter code is `WORKER_CRASH_LOOP` (constant
+  `WORKER_CRASH_LOOP_CODE`). It is written on the job (`last_error_code`), on the `JOB_DEAD` audit
+  event (`metadata.code`) and on the version (`error_code`). `LEASE_EXPIRED` is the legacy code of the
+  Stage 1 reaper: it stays a recognised value (constant `LEASE_EXPIRED_CODE`) for rows already
+  written, and no migration rewrites those rows. New reaper writes never use it.
+
   `error_code` is set with the version state on retry and terminal failure, and only while no READY
   generation is active. Once a version has an active READY generation, a claim or failure of a
   reindex never changes that version's `index_status` or `error_code`. The job state is then
@@ -585,8 +591,9 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   job (`status = 'LEASED'`, `lease_until < clock_timestamp()`, `attempts >= max_attempts`, ordered by
   `lease_until, id`), then the version row, then an UPDATE that repeats those predicates under the
   lock. The result is `DEAD` with `lease_owner` and `lease_until` NULL, `last_error_code =
-  'LEASE_EXPIRED'` (constant `LEASE_EXPIRED_CODE`), `last_error_detail` NULL. The version becomes
-  `FAILED` with `error_code = 'LEASE_EXPIRED'` only while no READY generation is active. The job's
+  'WORKER_CRASH_LOOP'` (constant `WORKER_CRASH_LOOP_CODE`; legacy rows may carry `'LEASE_EXPIRED'`),
+  `last_error_detail` NULL. The version becomes `FAILED` with `error_code = 'WORKER_CRASH_LOOP'` only
+  while no READY generation is active. The audit event `JOB_DEAD` carries the same code. The job's
   `BUILDING` generations become `FAILED`, and their `BUILDING` extractions become `FAILED`. READY and
   FAILED generations, the active pointer and the document row are never touched. A live lease is
   never reaped. A fenced heartbeat that holds the job row makes the reaper skip it. Jobs below the cap

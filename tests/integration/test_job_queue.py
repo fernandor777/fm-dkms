@@ -24,7 +24,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 
 from dkms.adapters.db.session import build_sessionmaker
-from dkms.application.job_queue import LEASE_EXPIRED_CODE, JobQueue, LeaseLost
+from dkms.application.job_queue import WORKER_CRASH_LOOP_CODE, JobQueue, LeaseLost
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.domain import ValidationError
 
@@ -652,12 +652,12 @@ def test_expired_lease_at_max_attempts_is_reaped_to_dead_with_failed_version_and
     row = h.job(seeded.job_id)
     assert row["status"] == "DEAD"
     assert row["lease_owner"] is None and row["lease_until"] is None
-    assert row["last_error_code"] == LEASE_EXPIRED_CODE == "LEASE_EXPIRED"
+    assert row["last_error_code"] == WORKER_CRASH_LOOP_CODE == "WORKER_CRASH_LOOP"
     assert row["last_error_detail"] is None
     assert row["attempts"] == row["max_attempts"] == 1
     version = h.version(seeded.version_id)
     assert version["index_status"] == "FAILED"
-    assert version["error_code"] == "LEASE_EXPIRED"
+    assert version["error_code"] == "WORKER_CRASH_LOOP"
     assert version["active_index_generation_id"] is None
     assert h.generation_status(gen_id) == "FAILED"
     assert h.extraction_status(ext_id) == "FAILED"
@@ -716,7 +716,7 @@ def test_reaper_keeps_ready_version_and_active_generation_while_job_goes_dead(h:
     assert queue.reap(limit=10) == 1
 
     assert h.job(reindex_job)["status"] == "DEAD"
-    assert h.job(reindex_job)["last_error_code"] == "LEASE_EXPIRED"
+    assert h.job(reindex_job)["last_error_code"] == "WORKER_CRASH_LOOP"
     assert h.version(seeded.version_id) == ready_version_before
     assert h.version(seeded.version_id)["index_status"] == "READY"
     assert h.version(seeded.version_id)["error_code"] is None
@@ -837,7 +837,7 @@ def test_reaper_keeps_tenant_lineage_and_leaves_other_tenants_alone(h: Harness) 
     alpha_row = h.job(alpha.job_id)
     assert alpha_row["status"] == "DEAD"
     assert h.generation_status(alpha_gen) == "FAILED"
-    assert h.version(alpha.version_id)["error_code"] == "LEASE_EXPIRED"
+    assert h.version(alpha.version_id)["error_code"] == "WORKER_CRASH_LOOP"
     beta_row = h.job(beta.job_id)
     assert beta_row["status"] == "LEASED"
     assert beta_row["lease_owner"] == "worker-1"

@@ -34,6 +34,7 @@ from dkms.domain.jobs import JobLease, JobStatus, JobStep
 
 __all__ = [
     "LEASE_EXPIRED_CODE",
+    "WORKER_CRASH_LOOP_CODE",
     "RETRY_DELAY_CAP_SECONDS",
     "FailureDecision",
     "JobQueue",
@@ -44,7 +45,11 @@ __all__ = [
 ]
 
 RETRY_DELAY_CAP_SECONDS: Final = 300
-# Typed code the reaper records for an expired lease at the attempt cap (plan 8.2, MVP-016b).
+# Typed code the reaper records for an expired lease at the attempt cap (Stage 1.1, ADR-014
+# decision 4): job last_error_code, the JOB_DEAD audit metadata and the version error_code.
+WORKER_CRASH_LOOP_CODE: Final = "WORKER_CRASH_LOOP"
+# Legacy code the Stage 1 reaper wrote for the same event (MVP-016b). Still a recognised value on
+# read; historical rows are never rewritten.
 LEASE_EXPIRED_CODE: Final = "LEASE_EXPIRED"
 _MAX_EXPONENT: Final = 16
 _ERROR_CODE: Final = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
@@ -248,7 +253,7 @@ class JobQueue:
 
         One short transaction per job. Each one locks the job row (SKIP LOCKED), then the version
         row, re-checks status, lease expiry and the attempt cap under that lock, and marks the job
-        DEAD. The version becomes FAILED/LEASE_EXPIRED only while no READY generation is active,
+        DEAD. The version becomes FAILED/WORKER_CRASH_LOOP only while no READY generation is active,
         and the job's BUILDING generations (and their BUILDING extractions) become FAILED. Jobs
         below the cap are left to claim. Returns the number of jobs terminalized.
         """
@@ -270,7 +275,7 @@ class JobQueue:
             tenant_id: str = job["tenant_id"]
             version_id: UUID = job["document_version_id"]
             has_active = repo.lock_version_has_active(tenant_id=tenant_id, version_id=version_id)
-            changed = repo.reap_job(job_id=job_id, tenant_id=tenant_id, code=LEASE_EXPIRED_CODE)
+            changed = repo.reap_job(job_id=job_id, tenant_id=tenant_id, code=WORKER_CRASH_LOOP_CODE)
             if changed != 1:
                 raise LeaseLost(job_id)
             record_job_dead(
@@ -279,7 +284,7 @@ class JobQueue:
                 tenant_id=tenant_id,
                 document_id=job["document_id"],
                 version_id=version_id,
-                code=LEASE_EXPIRED_CODE,
+                code=WORKER_CRASH_LOOP_CODE,
                 attempts=job["attempts"],
             )
             repo.fail_building_generations(tenant_id=tenant_id, job_id=job_id)
@@ -289,6 +294,6 @@ class JobQueue:
                     tenant_id=tenant_id,
                     version_id=version_id,
                     index_status=VersionIndexStatus.FAILED.value,
-                    code=LEASE_EXPIRED_CODE,
+                    code=WORKER_CRASH_LOOP_CODE,
                 )
             return True

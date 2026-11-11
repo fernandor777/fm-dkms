@@ -368,7 +368,7 @@ def test_reaped_job_writes_job_dead_and_rolls_back_when_the_audit_fails(
     assert rows[0]["actor_user_id"] == "system:worker"
     assert rows[0]["document_id"] == str(doc.document_id)
     assert rows[0]["document_version_id"] == str(version)
-    assert rows[0]["metadata"] == {"code": "LEASE_EXPIRED", "attempts": 1}
+    assert rows[0]["metadata"] == {"code": "WORKER_CRASH_LOOP", "attempts": 1}
 
 
 # ------------------------------------------------------------------------------ job gauges
