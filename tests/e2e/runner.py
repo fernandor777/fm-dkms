@@ -121,6 +121,8 @@ def service_environment(
             "DKMS_PARSER_BACKEND": "text_only",
             "DKMS_AUDIT_HASH_KEY": AUDIT_HASH_KEY,
             "DKMS_WORKER_LEASE_SECONDS": str(WORKER_LEASE_SECONDS),
+            # Parser timeout must stay below the lease (S11-013b, ADR-014 addendum).
+            "DKMS_PARSER_TIMEOUT_SECONDS": "5",
             "DKMS_WORKER_HEARTBEAT_SECONDS": str(WORKER_HEARTBEAT_SECONDS),
             "DKMS_WORKER_TEST_SHUTDOWN_SECONDS": str(WORKER_SHUTDOWN_SECONDS),
             "PYTHONUNBUFFERED": "1",

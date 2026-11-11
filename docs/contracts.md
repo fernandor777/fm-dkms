@@ -975,8 +975,8 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
   - exit 3 and `out/error.json` = `{"code": <ParseErrorCode>, "retryable": <bool>}` (exactly these keys).
   - any other exit, a missing or invalid file, or a spawn failure is `PARSE_CHILD_FAILED`.
   The child writes nothing to stdout on success and reads no settings and no secrets.
-- **Limits and defaults.** Wall clock: `timeout_seconds` (`DKMS_PARSER_TIMEOUT_SECONDS`, default 300,
-  1..3600). On expiry: SIGTERM to the group, then SIGKILL after 2 s, then `PARSE_TIMEOUT`. CPU:
+- **Limits and defaults.** Wall clock: `timeout_seconds` (`DKMS_PARSER_TIMEOUT_SECONDS`, default 240,
+  1..3600, must be less than `DKMS_WORKER_LEASE_SECONDS`). On expiry: SIGTERM to the group, then SIGKILL after 2 s, then `PARSE_TIMEOUT`. CPU:
   `RLIMIT_CPU` = `timeout_seconds * min(cpu_count, 4) + 30`. Memory: `RLIMIT_AS` =
   `DKMS_PARSER_MEMORY_LIMIT_MB` MiB (default 6144; measurements in ADR 009). `RLIMIT_NOFILE` 1024,
   `RLIMIT_FSIZE` 256 MiB (also bounds the artifact), `RLIMIT_CORE` 0. The parent refuses an artifact
@@ -1010,7 +1010,7 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
   (`tests/unit/test_parsing_step.py`; `EXPECTED_RETRYABLE` covers every `ParseErrorCode`).
 - **Retry wording.** `PARSE_CHILD_FAILED` is retryable, and the retries are bounded by the queue's
   `max_attempts`. There is no loop inside the parser, so a crash costs one child per attempt.
-- **Settings added.** `parser_timeout_seconds` (`DKMS_PARSER_TIMEOUT_SECONDS`, default 300) and
+- **Settings added.** `parser_timeout_seconds` (`DKMS_PARSER_TIMEOUT_SECONDS`, default 240, must be less than `DKMS_WORKER_LEASE_SECONDS`) and
   `parser_memory_limit_mb` (`DKMS_PARSER_MEMORY_LIMIT_MB`, default 6144). No existing default changed.
 - **Testing.** Unit (`tests/unit/test_subprocess_parser.py`, `tests/unit/test_parsing_step.py`): fake
   children written as `python -c` scripts for timeout, SIGTERM-ignoring children, grandchildren, typed

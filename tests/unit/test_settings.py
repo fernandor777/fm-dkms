@@ -144,6 +144,25 @@ def test_worker_queue_defaults_match_plan(monkeypatch: pytest.MonkeyPatch) -> No
         Settings(_env_file=None)
 
 
+def test_parser_timeout_must_be_shorter_than_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DKMS_WORKER_LEASE_SECONDS", "300")
+    monkeypatch.setenv("DKMS_PARSER_TIMEOUT_SECONDS", "300")
+    with pytest.raises(ValidationError, match="PARSER_TIMEOUT"):
+        Settings(_env_file=None)
+    monkeypatch.setenv("DKMS_PARSER_TIMEOUT_SECONDS", "301")
+    with pytest.raises(ValidationError, match="PARSER_TIMEOUT"):
+        Settings(_env_file=None)
+    monkeypatch.setenv("DKMS_PARSER_TIMEOUT_SECONDS", "299")
+    assert Settings(_env_file=None).parser_timeout_seconds == 299
+
+
+def test_parser_timeout_default_is_240_and_passes_validation() -> None:
+    s = Settings(_env_file=None)
+    assert s.parser_timeout_seconds == 240
+    assert s.worker_lease_seconds == 300
+    assert s.parser_timeout_seconds < s.worker_lease_seconds
+
+
 def test_worker_concurrency_is_pinned_to_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DKMS_WORKER_CONCURRENCY", "2")
     with pytest.raises(ValidationError):

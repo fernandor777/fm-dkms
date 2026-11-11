@@ -467,3 +467,9 @@ Files: src/dkms/application/job_queue.py (WORKER_CRASH_LOOP_CODE at the three re
 Stale-worker publish rejection: covered by existing fencing tests (test_indexing_repository.py, test_publication.py), not re-tested in this ticket.
 Validation: make check exit 0; make test-integration exit 0 (743 passed, 1 deselected); make repo-checks exit 0; uv run pytest tests/unit/test_job_queue_logic.py exit 0 (23 passed).
 Next: S11-013b (parser timeout < lease validation, Haiku medium).
+
+Issue: S11-013b — Status: ACCEPTED (driver reviewed diff; defaults changed per user decision, recorded in ADR-014 addendum)
+Files: src/dkms/config.py (parser_timeout default 300 -> 240; strict parser < lease check), .env.example, docs/adr/014 (addendum), docs/contracts.md (stale defaults), tests/unit/test_settings.py, tests/unit/test_subprocess_parser.py, tests/e2e/runner.py (DKMS_PARSER_TIMEOUT_SECONDS=5 under the 10 s e2e lease).
+Intentionally unchanged: docs/adr/009-docling-parsing.md (accepted ADR, historical default mention).
+Validation: make check exit 0; make test-unit exit 0 (1856 passed); make test-e2e exit 0 (3 of 3 runs green, 507 passed per run). make test-integration not required (no integration test depends on the old default).
+Next: S11-013c (Content-Digest and idempotency expiry; Sonnet-free, Haiku high; driver reviews).

@@ -88,8 +88,9 @@ class Settings(BaseSettings):
     worker_max_attempts: int = Field(default=5, gt=0)
     worker_concurrency: int = Field(default=1, ge=1, le=1)
 
-    # Isolated parsing child (MVP-018c): wall-clock timeout and address-space cap.
-    parser_timeout_seconds: int = Field(default=300, gt=0, le=3600)
+    # Isolated parsing child (MVP-018c): wall-clock timeout and address-space cap. Must stay
+    # strictly below the worker lease (design §8.2; checked in _check_production_safety).
+    parser_timeout_seconds: int = Field(default=240, gt=0, le=3600)
     parser_memory_limit_mb: int = Field(default=6144, gt=0)
 
     # Pluggable backends (fake adapters are test/local only) -------------
@@ -154,6 +155,10 @@ class Settings(BaseSettings):
         if self.worker_heartbeat_seconds >= self.worker_lease_seconds:
             raise ValueError(
                 "DKMS_WORKER_HEARTBEAT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"
+            )
+        if self.parser_timeout_seconds >= self.worker_lease_seconds:
+            raise ValueError(
+                "DKMS_PARSER_TIMEOUT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"
             )
         return self
 

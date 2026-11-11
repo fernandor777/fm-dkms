@@ -563,7 +563,7 @@ def test_should_stop_false_lets_a_real_text_parse_finish(tmp_path: Path) -> None
 
 def test_settings_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     defaults = Settings(_env_file=None)
-    assert defaults.parser_timeout_seconds == 300
+    assert defaults.parser_timeout_seconds == 240
     assert defaults.parser_memory_limit_mb == 6144
     monkeypatch.setenv("DKMS_PARSER_MEMORY_LIMIT_MB", "2048")
     monkeypatch.setenv("DKMS_PARSER_TIMEOUT_SECONDS", "45")
@@ -580,7 +580,7 @@ def test_from_settings_uses_the_configured_limits(monkeypatch: pytest.MonkeyPatc
     assert parser._memory_limit_mb == 6144
     assert parser._caps.max_pdf_pages == 200
     step = ParsingStep.from_settings(settings)
-    assert step._timeout_seconds == 300
+    assert step._timeout_seconds == 240
     monkeypatch.setenv("DKMS_PARSER_TIMEOUT_SECONDS", "42")
     assert ParsingStep.from_settings(Settings(_env_file=None))._timeout_seconds == 42
 
