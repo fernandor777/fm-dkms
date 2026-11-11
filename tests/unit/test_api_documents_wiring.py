@@ -58,6 +58,7 @@ class FakeAcceptor:
         command: CreateDocumentCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload:
         # The temp file must still exist while the service runs (receive_upload block is open).
         assert upload.local_path.read_bytes() == TEXT
@@ -457,6 +458,7 @@ class _BlockingAcceptor:
         command: CreateDocumentCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload:
         self.entered.set()
         self.release.wait(timeout=10)
@@ -543,6 +545,7 @@ def test_202_body_uses_the_accepted_values(monkeypatch: pytest.MonkeyPatch) -> N
             command: CreateDocumentCommand,
             upload: ValidatedUpload,
             idempotency_key: str,
+            claimed_sha256: str | None = None,
         ) -> AcceptedUpload:
             return AcceptedUpload(
                 document_id=uuid.UUID("d0000000-0000-4000-8000-0000000000aa"),

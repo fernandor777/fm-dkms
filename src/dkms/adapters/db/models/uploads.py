@@ -35,3 +35,11 @@ class UploadOperationRow(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+    # Migration 0006 (S11-013c): digests of the received file and of the whole request body, the
+    # end of the replay window, and the key epoch (ADR-012 addendum).
+    content_sha256: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+    request_body_sha256: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    key_epoch: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )

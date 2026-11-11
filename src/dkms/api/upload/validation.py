@@ -123,6 +123,7 @@ def validate_received_upload(received: ReceivedUpload, settings: Settings) -> Va
         mime_type=_CANONICAL_MIME[kind],
         size_bytes=received.size_bytes,
         sha256=received.sha256,
+        body_sha256=received.body_sha256,
     )
 
 

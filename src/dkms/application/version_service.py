@@ -136,7 +136,10 @@ class VersionService:
         lease_refresh_margin: timedelta = DEFAULT_LEASE_REFRESH_MARGIN,
     ) -> None:
         self._protocol = UploadProtocol(
-            session_factory, store, lease_refresh_margin=lease_refresh_margin
+            session_factory,
+            store,
+            lease_refresh_margin=lease_refresh_margin,
+            idempotency_ttl_hours=settings.idempotency_ttl_hours,
         )
         self._settings = settings
         self._hooks = hooks or ServiceHooks()
@@ -149,7 +152,9 @@ class VersionService:
         command: NewVersionCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload:
+        """``claimed_sha256``: the Content-Digest sha-256 of the request, or None (S11-013c)."""
         validate_idempotency_key(idempotency_key)
         validate_new_version(command)
         scope = version_endpoint_scope(document_id)
@@ -170,6 +175,7 @@ class VersionService:
             finalize=lambda reserved: self._finalize(
                 identity, document_id, command, upload, reserved
             ),
+            claimed_sha256=claimed_sha256,
         )
 
     # ------------------------------------------------------------------ step 0

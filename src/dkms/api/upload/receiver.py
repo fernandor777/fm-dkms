@@ -16,6 +16,7 @@ Format validation (``validation.py``) runs after this step and before any 202 re
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -46,6 +47,7 @@ __all__ = [
     "UploadClientDisconnected",
     "asgi_body_chunks",
     "multipart_boundary",
+    "parse_content_digest_sha256",
     "parse_metadata_json",
     "receive_upload",
     "request_body_chunks",
@@ -62,6 +64,8 @@ MAX_BOUNDARY_BYTES: Final = 70
 _ALLOWED_PART_HEADERS: Final = frozenset({b"content-disposition", b"content-type"})
 _METADATA_MEDIA_TYPES: Final = frozenset({b"application/json", b"text/plain"})
 _HEADER_CONTROL: Final = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")
+# RFC 9530 byte sequence of a 32-byte sha-256 digest: 43 base64 characters and one '='.
+_CONTENT_DIGEST_SHA256: Final = re.compile(r":([A-Za-z0-9+/]{43}=):")
 _UNKNOWN_FIELD: Final = "unknown field"
 # Server-owned names: reported by name when a client sends them (fixed list, never user text).
 _RESERVED_METADATA_FIELDS: Final = frozenset(
@@ -100,6 +104,8 @@ class ReceivedUpload:
     size_bytes: int
     sha256: str
     metadata: bytes
+    # sha-256 of every byte of the request body as streamed, multipart framing included (S11-013c).
+    body_sha256: str
 
 
 class _Kind(StrEnum):
@@ -113,6 +119,36 @@ def _malformed(detail: str) -> ProblemError:
 
 def _too_large(detail: str) -> ProblemError:
     return ProblemError(ErrorCode.UPLOAD_LIMIT_EXCEEDED, detail)
+
+
+def parse_content_digest_sha256(value: str | None) -> str | None:
+    """Return the ``sha-256`` member of an RFC 9530 ``Content-Digest`` header as lowercase hex.
+
+    None when the header is absent or has no ``sha-256`` member. Other algorithms are ignored.
+    A ``sha-256`` member that is not a 32-byte base64 byte sequence, or a second ``sha-256``
+    member, is a 422 ``VALIDATION_ERROR``. The submitted value is never echoed back.
+    """
+    if value is None:
+        return None
+    digests: list[str] = []
+    for member in value.split(","):
+        name, _, rest = member.strip().partition("=")
+        if name.strip() != "sha-256":
+            continue
+        match = _CONTENT_DIGEST_SHA256.fullmatch(rest.strip())
+        if match is None:
+            raise _malformed_digest()
+        try:
+            digests.append(base64.b64decode(match.group(1), validate=True).hex())
+        except ValueError:
+            raise _malformed_digest() from None
+    if len(digests) > 1:
+        raise _malformed_digest()
+    return digests[0] if digests else None
+
+
+def _malformed_digest() -> ProblemError:
+    return ProblemError(ErrorCode.VALIDATION_ERROR, "The Content-Digest header is malformed.")
 
 
 def multipart_boundary(content_type: str | None) -> bytes:
@@ -214,6 +250,7 @@ class _UploadCollector:
         self._max_metadata = max_metadata_bytes
         self._max_body = max_body_bytes
         self._body_bytes = 0
+        self._body_hasher = hashlib.sha256()
         self._part_count = 0
         self._seen: set[str] = set()
         self._headers: dict[bytes, bytes] = {}
@@ -254,6 +291,8 @@ class _UploadCollector:
                 self._body_bytes += len(chunk)
                 if self._body_bytes > self._max_body:
                     raise _too_large("The request body exceeds the upload limit.")
+                # Every body byte, including the framing, is covered by the Content-Digest.
+                self._body_hasher.update(chunk)
                 parser.write(chunk)
             parser.finalize()
         except FormParserError:
@@ -274,6 +313,7 @@ class _UploadCollector:
             size_bytes=self._file_size,
             sha256=self._hasher.hexdigest(),
             metadata=bytes(self._metadata),
+            body_sha256=self._body_hasher.hexdigest(),
         )
 
     def close(self) -> None:

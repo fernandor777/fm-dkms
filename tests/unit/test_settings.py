@@ -167,3 +167,17 @@ def test_worker_concurrency_is_pinned_to_one(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("DKMS_WORKER_CONCURRENCY", "2")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_idempotency_ttl_defaults_to_48_hours_and_must_be_positive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings(_env_file=None).idempotency_ttl_hours == 48
+    monkeypatch.setenv("DKMS_IDEMPOTENCY_TTL_HOURS", "2")
+    assert Settings(_env_file=None).idempotency_ttl_hours == 2
+    monkeypatch.setenv("DKMS_IDEMPOTENCY_TTL_HOURS", "0")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+    monkeypatch.setenv("DKMS_IDEMPOTENCY_TTL_HOURS", "-1")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

@@ -1834,3 +1834,21 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   2 usage or configuration error (argparse usage errors also exit 2). Stdout is empty on exit 2.
 - **Never in the report:** object keys, filenames, hashes, file content, DSNs, secrets, SQL text or
   bind values.
+
+### Stage 1.1 upload idempotency additions (S11-013c, ADR-012 addendum, ADR-014 decision 3)
+
+- **Key epochs.** An `Idempotency-Key` lasts one replay window (`DKMS_IDEMPOTENCY_TTL_HOURS`, default
+  48). After the window the same key starts a new epoch and is treated as a new upload. The old
+  epoch's row stays as history; an old `IN_PROGRESS` row is set to `ABANDONED` first.
+- **`Content-Digest` (RFC 9530, `sha-256` member only; other algorithms are ignored).** The digest
+  covers the whole request body bytes. Outcomes:
+  - Fresh request, claimed digest differs from the received body: `422 VALIDATION_ERROR`. Nothing is
+    stored; the reservation is rolled back.
+  - Replay, claimed digest differs from the stored body digest: `409 IDEMPOTENCY_KEY_REUSED`.
+  - A malformed `sha-256` value: `422 VALIDATION_ERROR` before any work.
+- **Retries and multipart boundaries.** A rebuilt multipart body (same metadata and file, another
+  boundary) has another digest. A retry that sends the new digest gets `409 IDEMPOTENCY_KEY_REUSED`;
+  a retry without `Content-Digest` gets the stored replay. Clients should resend the same body bytes
+  or omit `Content-Digest`.
+- **Downgrade.** Migration 0006 refuses to downgrade while any row has `key_epoch > 1`. Nothing is
+  changed when it refuses; the operator resolves those rows first.

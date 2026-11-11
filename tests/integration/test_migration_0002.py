@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0005_generation_embedding_status"
+HEAD_REVISION = "0006_upload_idempotency"
 PREVIOUS_REVISION = "0001_documents_uploads_audit"
 MIGRATION_SQL = Path(__file__).resolve().parents[2] / "migrations" / "sql" / "0002_collections.sql"
 MEMBERSHIP_COUNT = (

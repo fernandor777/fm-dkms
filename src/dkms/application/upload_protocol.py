@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from dkms.adapters.db.models import UploadOperationRow
 from dkms.adapters.db.repositories import (
+    AuditRepository,
     DocumentRepository,
     LeaseState,
     UploadOperationRepository,
@@ -48,7 +49,7 @@ from dkms.adapters.db.repositories import (
 )
 from dkms.adapters.storage.keys import original_object_key
 from dkms.application.unit_of_work import UnitOfWork
-from dkms.domain import ValidationError
+from dkms.domain import ValidationError, audit
 from dkms.domain.documents import UploadOperationStatus, ValidatedUpload
 from dkms.domain.identity import IdentityContext
 from dkms.domain.indexing import VersionIndexStatus
@@ -56,6 +57,12 @@ from dkms.ports.object_store import ObjectStore, StorageConflict, StorageError, 
 
 LEASE_SECONDS: Final = 15 * 60
 DEFAULT_LEASE_REFRESH_MARGIN: Final = timedelta(seconds=60)
+# Same default as Settings.idempotency_ttl_hours (DKMS_IDEMPOTENCY_TTL_HOURS).
+DEFAULT_IDEMPOTENCY_TTL_HOURS: Final = 48
+# Insert-or-lock rounds in reserve(). Each round is a new read; a concurrent insert of the same key
+# epoch makes the next round see the winner, so two rounds normally suffice.
+_MAX_RESERVE_ATTEMPTS: Final = 3
+KEY_EPOCH_EXPIRED: Final = "KEY_EPOCH_EXPIRED"
 logger = logging.getLogger(__name__)
 
 ACCEPTED_STATUS_CODE: Final = 202
@@ -67,6 +74,7 @@ _IDEMPOTENCY_KEY: Final = re.compile(r"[\x21-\x7e]{1,128}")
 CODE_IDEMPOTENCY_KEY_REUSED: Final = "IDEMPOTENCY_KEY_REUSED"
 CODE_UPLOAD_IN_PROGRESS: Final = "UPLOAD_IN_PROGRESS"
 CODE_UPLOAD_KEY_ABANDONED: Final = "UPLOAD_KEY_ABANDONED"
+CODE_VALIDATION_ERROR: Final = "VALIDATION_ERROR"
 CODE_COLLECTION_NOT_FOUND: Final = "COLLECTION_NOT_FOUND"
 CODE_COLLECTION_ARCHIVED: Final = "COLLECTION_ARCHIVED"
 CODE_DOCUMENT_NOT_FOUND: Final = "DOCUMENT_NOT_FOUND"
@@ -193,6 +201,15 @@ def key_reused_error() -> UploadError:
     )
 
 
+def digest_mismatch_error() -> UploadError:
+    """A fresh request whose Content-Digest does not match its own file (no key exists yet)."""
+    return UploadError(
+        CODE_VALIDATION_ERROR,
+        422,
+        "The Content-Digest does not match the uploaded content.",
+    )
+
+
 def internal_error() -> UploadError:
     return UploadError(
         CODE_INTERNAL_ERROR,
@@ -210,10 +227,12 @@ class UploadProtocol:
         store: ObjectStore,
         *,
         lease_refresh_margin: timedelta = DEFAULT_LEASE_REFRESH_MARGIN,
+        idempotency_ttl_hours: int = DEFAULT_IDEMPOTENCY_TTL_HOURS,
     ) -> None:
         self._uow = UnitOfWork(session_factory)
         self._store = store
         self._lease_refresh_margin = lease_refresh_margin
+        self._idempotency_ttl_hours = idempotency_ttl_hours
 
     def transaction(self) -> AbstractContextManager[Session]:
         """A short ``Session.begin()`` block for the caller's pre-check or final transaction."""
@@ -232,8 +251,13 @@ class UploadProtocol:
         access: ReplayAccess,
         hooks: ServiceHooks,
         finalize: Callable[[Reservation], AcceptedUpload],
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload:
-        """Steps 1-4 of plan 8.1. ``finalize`` runs the caller's final transaction."""
+        """Steps 1-4 of plan 8.1. ``finalize`` runs the caller's final transaction.
+
+        ``claimed_sha256`` is the sha-256 from the request's Content-Digest header, lowercase hex,
+        or None when the header was absent (S11-013c).
+        """
         reserved = self.reserve(
             identity,
             endpoint_scope,
@@ -242,6 +266,9 @@ class UploadProtocol:
             document_id=document_id,
             version_id=version_id,
             access=access,
+            content_sha256=upload.sha256,
+            request_body_sha256=upload.body_sha256,
+            claimed_sha256=claimed_sha256,
         )
         if isinstance(reserved, AcceptedUpload):
             return reserved
@@ -277,73 +304,167 @@ class UploadProtocol:
         document_id: UUID,
         version_id: UUID,
         access: ReplayAccess,
+        content_sha256: str,
+        request_body_sha256: str | None,
+        claimed_sha256: str | None = None,
     ) -> Reservation | AcceptedUpload:
+        """Step 1: one short transaction (ADR 004, 005, 012 and the ADR-012 epoch addendum).
+
+        1. Lock the newest epoch of the key (``SELECT .. ORDER BY key_epoch DESC LIMIT 1 FOR
+           UPDATE``). With no row, or with a newest row whose replay window has ended (expires_at
+           <= now), open a new epoch: an IN_PROGRESS predecessor is marked ABANDONED with an
+           UPLOAD_ABANDONED audit row first, then the new row is inserted with key_epoch + 1 (or 1).
+           The request is then fresh. A concurrent insert of the same epoch retries the round.
+        2. Fresh epoch: a Content-Digest whose sha-256 differs from the received body is 422
+           ``VALIDATION_ERROR``. Raised inside this transaction, so the new row is rolled back.
+        3. Live epoch, request hash differs: ``IDEMPOTENCY_KEY_REUSED``.
+        4. Live epoch, Content-Digest differs from the stored body digest:
+           ``IDEMPOTENCY_KEY_REUSED``.
+        5. Live epoch, Content-Digest differs from the received body: 422 ``VALIDATION_ERROR``.
+        6. COMMITTED: replay. ABANDONED: ``UPLOAD_KEY_ABANDONED``. Live lease:
+           ``UPLOAD_IN_PROGRESS``. Expired lease: takeover under the row lock, reusing the IDs
+           and object key.
+
+        ``content_sha256`` is the file part's digest. ``request_body_sha256`` is the digest of the
+        whole received body, stored for later comparison. It is not part of ``request_hash``.
+        """
+        if claimed_sha256 is not None and request_body_sha256 is None:
+            raise internal_error()  # a digest was claimed but the body was not hashed
         operation_id = uuid4()
         object_key = original_object_key(identity.tenant_id, document_id, version_id)
         with self._uow.transaction() as session:
             ops = UploadOperationRepository(session)
-            row = None
-            # One retry of insert+lock: each statement sees a fresh READ COMMITTED snapshot.
-            for _attempt in range(2):
-                # The insert's own result is not used: the row ID comparison below decides
-                # ownership, which is also correct when a concurrent insert won the race.
-                ops.insert_reservation(
-                    operation_id=operation_id,
-                    tenant_id=identity.tenant_id,
-                    actor_user_id=identity.user_id,
-                    endpoint_scope=endpoint_scope,
-                    idempotency_key=idempotency_key,
-                    request_hash=request_hash,
-                    document_id=document_id,
-                    version_id=version_id,
-                    object_key=object_key,
-                    lease_seconds=LEASE_SECONDS,
-                )
-                row = ops.lock_by_key(
+            newest = None
+            for _attempt in range(_MAX_RESERVE_ATTEMPTS):
+                newest = ops.lock_newest_by_key(
                     tenant_id=identity.tenant_id,
                     actor_user_id=identity.user_id,
                     endpoint_scope=endpoint_scope,
                     idempotency_key=idempotency_key,
                 )
-                if row is not None:
-                    break
-            if row is None:
+                if newest is None or newest.expires_at <= database_now(session):
+                    fresh = self._open_epoch(
+                        session,
+                        ops,
+                        identity,
+                        newest,
+                        endpoint_scope=endpoint_scope,
+                        idempotency_key=idempotency_key,
+                        request_hash=request_hash,
+                        operation_id=operation_id,
+                        document_id=document_id,
+                        version_id=version_id,
+                        object_key=object_key,
+                        content_sha256=content_sha256,
+                        request_body_sha256=request_body_sha256,
+                        claimed_sha256=claimed_sha256,
+                    )
+                    if fresh is not None:
+                        return fresh
+                    continue  # a concurrent request inserted this epoch: re-read the newest row
+                break
+            else:
                 raise internal_error()
-            # The row is ours exactly when its ID is the one generated for this request.
-            inserted = row.id == operation_id
-            if row.request_hash != request_hash:
+            if newest is None:  # pragma: no cover - the loop only breaks with a live row
+                raise internal_error()
+            if newest.request_hash != request_hash:
                 raise key_reused_error()
-            if row.status == UploadOperationStatus.COMMITTED.value:
-                return self.replay(session, identity, row, access)
-            if inserted:
-                return Reservation(
-                    operation_id=operation_id,
-                    document_id=row.document_id,
-                    version_id=row.version_id,
-                    object_key=row.object_key,
-                    token=row.updated_at,
-                    lease_until=_lease_until(row),
-                )
-            if row.status == UploadOperationStatus.ABANDONED.value:
-                # Terminal for this key (ADR 012). Decided after the hash check above, so a
+            if (
+                claimed_sha256 is not None
+                and newest.request_body_sha256 is not None
+                and claimed_sha256 != newest.request_body_sha256
+            ):
+                raise key_reused_error()
+            _require_matching_digest(claimed_sha256, request_body_sha256)
+            if newest.status == UploadOperationStatus.COMMITTED.value:
+                return self.replay(session, identity, newest, access)
+            if newest.status == UploadOperationStatus.ABANDONED.value:
+                # Terminal for this key epoch (ADR 012). Decided after the hash check above, so a
                 # different request still gets IDEMPOTENCY_KEY_REUSED. Never re-allocated.
                 raise key_abandoned_error()
-            if row.status != UploadOperationStatus.IN_PROGRESS.value:
+            if newest.status != UploadOperationStatus.IN_PROGRESS.value:
                 raise internal_error()
             now = database_now(session)
-            lease_until = _lease_until(row)
+            lease_until = _lease_until(newest)
             if lease_until > now:
                 raise in_progress_error(lease_until - now)
             # Expired IN_PROGRESS lease: take over under the row lock, same IDs and key.
-            lease = ops.set_lease(operation_id=row.id, lease_seconds=LEASE_SECONDS)
+            lease = ops.set_lease(operation_id=newest.id, lease_seconds=LEASE_SECONDS)
             return Reservation(
-                operation_id=row.id,
-                document_id=row.document_id,
-                version_id=row.version_id,
-                object_key=row.object_key,
+                operation_id=newest.id,
+                document_id=newest.document_id,
+                version_id=newest.version_id,
+                object_key=newest.object_key,
                 token=lease.updated_at,
                 lease_until=lease.lease_until,
             )
+
+    def _open_epoch(
+        self,
+        session: Session,
+        ops: UploadOperationRepository,
+        identity: IdentityContext,
+        newest: UploadOperationRow | None,
+        *,
+        endpoint_scope: str,
+        idempotency_key: str,
+        request_hash: str,
+        operation_id: UUID,
+        document_id: UUID,
+        version_id: UUID,
+        object_key: str,
+        content_sha256: str,
+        request_body_sha256: str | None,
+        claimed_sha256: str | None,
+    ) -> Reservation | None:
+        """Start key epoch ``newest.key_epoch + 1`` (or 1) for this request. None on a conflict.
+
+        The predecessor is left as history. An IN_PROGRESS predecessor is marked ABANDONED first,
+        in this transaction, with its UPLOAD_ABANDONED audit row (ADR 012). A digest mismatch on the
+        new row raises here, so the whole transaction, including the ABANDONED mark, rolls back.
+        """
+        key_epoch = 1 if newest is None else newest.key_epoch + 1
+        if newest is not None and newest.status == UploadOperationStatus.IN_PROGRESS.value:
+            ops.mark_abandoned(operation_id=newest.id)
+            AuditRepository(session).insert(
+                event_id=uuid4(),
+                tenant_id=identity.tenant_id,
+                actor_user_id=identity.user_id,
+                request_id=identity.request_id,
+                action=audit.UPLOAD_ABANDONED,
+                outcome=audit.SUCCESS,
+                document_id=newest.document_id,
+                document_version_id=newest.version_id,
+                collection_id=None,
+                metadata={"reason": KEY_EPOCH_EXPIRED, "key_epoch": newest.key_epoch},
+            )
+        lease = ops.insert_reservation(
+            operation_id=operation_id,
+            tenant_id=identity.tenant_id,
+            actor_user_id=identity.user_id,
+            endpoint_scope=endpoint_scope,
+            idempotency_key=idempotency_key,
+            key_epoch=key_epoch,
+            request_hash=request_hash,
+            document_id=document_id,
+            version_id=version_id,
+            object_key=object_key,
+            lease_seconds=LEASE_SECONDS,
+            content_sha256=content_sha256,
+            request_body_sha256=request_body_sha256,
+            ttl_hours=self._idempotency_ttl_hours,
+        )
+        if lease is None:
+            return None
+        _require_matching_digest(claimed_sha256, request_body_sha256)
+        return Reservation(
+            operation_id=operation_id,
+            document_id=document_id,
+            version_id=version_id,
+            object_key=object_key,
+            token=lease.updated_at,
+            lease_until=lease.lease_until,
+        )
 
     # ------------------------------------------------------------------ step 2
 
@@ -487,6 +608,12 @@ class UploadProtocol:
             replayed=True,
             status_code=row.result_status,
         )
+
+
+def _require_matching_digest(claimed: str | None, received: str | None) -> None:
+    """A claimed Content-Digest must equal the digest of the body that was actually received."""
+    if claimed is not None and claimed != received:
+        raise digest_mismatch_error()
 
 
 def _lease_until(row: UploadOperationRow) -> datetime:

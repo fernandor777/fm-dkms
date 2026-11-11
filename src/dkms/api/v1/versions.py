@@ -23,6 +23,7 @@ from dkms.api.schemas.documents import NewVersionMetadata, UploadAccepted
 from dkms.api.services import ServiceContainer, ServicesNotConfiguredError
 from dkms.api.upload import (
     UploadClientDisconnected,
+    parse_content_digest_sha256,
     parse_metadata_json,
     receive_upload,
     request_body_chunks,
@@ -109,6 +110,8 @@ async def append_version(
 ) -> Response:
     try:
         key = checked_idempotency_key(idempotency_key)
+        # Raw header, as in POST /v1/documents (S11-013c): the OpenAPI document is unchanged.
+        claimed_sha256 = parse_content_digest_sha256(request.headers.get("content-digest"))
         try:
             # Building the engine and object store may do blocking work: keep it off the loop.
             versions = await run_in_threadpool(services.versions)
@@ -133,7 +136,13 @@ async def append_version(
             with anyio.CancelScope(shield=True):
                 upload = await run_in_threadpool(validate_received_upload, received, settings)
                 accepted = await run_in_threadpool(
-                    versions.append_version, identity, document_id, command, upload, key
+                    versions.append_version,
+                    identity,
+                    document_id,
+                    command,
+                    upload,
+                    key,
+                    claimed_sha256,
                 )
     except UploadClientDisconnected:
         # The client is gone; temp files were already removed by receive_upload.

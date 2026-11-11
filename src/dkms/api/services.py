@@ -70,6 +70,7 @@ class DocumentAcceptor(Protocol):
         command: CreateDocumentCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload: ...
 
 
@@ -87,6 +88,7 @@ class VersionAppender(Protocol):
         command: NewVersionCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload: ...
 
 

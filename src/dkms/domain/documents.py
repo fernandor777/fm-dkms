@@ -92,12 +92,17 @@ class ValidatedUpload:
     mime_type: str
     size_bytes: int
     sha256: str
+    # sha-256 of every received multipart body byte (Content-Digest, S11-013c). None when the
+    # upload did not come from a streamed request body.
+    body_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if self.size_bytes <= 0:
             raise ValidationError("size_bytes must be > 0", field="size_bytes")
         if not is_sha256_hex(self.sha256):
             raise ValidationError("sha256 must be lowercase hex", field="sha256")
+        if self.body_sha256 is not None and not is_sha256_hex(self.body_sha256):
+            raise ValidationError("body_sha256 must be lowercase hex", field="body_sha256")
         validate_text(
             self.original_filename, field="original_filename", max_chars=MAX_FILENAME_CHARS
         )

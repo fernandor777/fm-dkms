@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0005_generation_embedding_status"
+HEAD_REVISION = "0006_upload_idempotency"
 VALID_SHA = "0123456789abcdef" * 4  # 64 lowercase hex characters
 MIGRATION_SQL = (
     Path(__file__).resolve().parents[2] / "migrations" / "sql" / "0001_documents_uploads_audit.sql"
@@ -741,8 +741,9 @@ def insert_upload_operation(
     conn.execute(
         """INSERT INTO upload_operations (id, tenant_id, actor_user_id, endpoint_scope,
                idempotency_key, request_hash, status, lease_until, document_id, version_id,
-               object_key, result_status, result_body)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)""",
+               object_key, result_status, result_body, expires_at)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb,
+                   now() + interval '48 hours')""",
         (
             op_id,
             tenant_id,
@@ -789,9 +790,10 @@ def test_committed_upload_requires_result_and_in_progress_requires_lease(
         with pytest.raises(CheckViolation):
             conn.execute(
                 """INSERT INTO upload_operations (id, tenant_id, actor_user_id, endpoint_scope,
-                       idempotency_key, request_hash, status, document_id, version_id, object_key)
+                       idempotency_key, request_hash, status, document_id, version_id, object_key,
+                       expires_at)
                    VALUES (%s, %s, 'alice', 'POST /v1/documents', 'k-x', %s, 'COMMITTED',
-                           %s, %s, %s)""",
+                           %s, %s, %s, now() + interval '48 hours')""",
                 (
                     uuid.uuid4(),
                     t,
@@ -807,9 +809,10 @@ def test_committed_upload_requires_result_and_in_progress_requires_lease(
         with pytest.raises(CheckViolation):
             conn.execute(
                 """INSERT INTO upload_operations (id, tenant_id, actor_user_id, endpoint_scope,
-                       idempotency_key, request_hash, status, document_id, version_id, object_key)
+                       idempotency_key, request_hash, status, document_id, version_id, object_key,
+                       expires_at)
                    VALUES (%s, %s, 'alice', 'POST /v1/documents', 'k-y', %s, 'IN_PROGRESS',
-                           %s, %s, %s)""",
+                           %s, %s, %s, now() + interval '48 hours')""",
                 (
                     uuid.uuid4(),
                     t,
@@ -1061,6 +1064,7 @@ def test_orm_round_trip_as_runtime_role(migrated_db: DatabaseTarget) -> None:
                     document_id=doc_id,
                     version_id=ver_id,
                     object_key=f"originals/{uuid.uuid4()}",
+                    expires_at=datetime.now(UTC) + timedelta(hours=48),
                 )
             )
         with Session(engine) as session:

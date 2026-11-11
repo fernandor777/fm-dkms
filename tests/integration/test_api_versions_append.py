@@ -116,9 +116,10 @@ class LostResponseVersionService:
         command: NewVersionCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload:
         accepted = self._inner.append_version(
-            identity, document_id, command, upload, idempotency_key
+            identity, document_id, command, upload, idempotency_key, claimed_sha256
         )
         self.committed.append(accepted)
         raise RuntimeError("simulated loss of the HTTP response after commit")

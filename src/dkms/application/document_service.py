@@ -155,7 +155,10 @@ class DocumentService:
     ) -> None:
         self._uow = UnitOfWork(session_factory)
         self._protocol = UploadProtocol(
-            session_factory, store, lease_refresh_margin=lease_refresh_margin
+            session_factory,
+            store,
+            lease_refresh_margin=lease_refresh_margin,
+            idempotency_ttl_hours=settings.idempotency_ttl_hours,
         )
         self._settings = settings
         self._hooks = hooks or ServiceHooks()
@@ -167,7 +170,9 @@ class DocumentService:
         command: CreateDocumentCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload:
+        """``claimed_sha256``: the Content-Digest sha-256 of the request, or None (S11-013c)."""
         validate_idempotency_key(idempotency_key)
         validate_create_document(command, metadata_max_bytes=self._settings.metadata_max_bytes)
         request_hash = compute_request_hash(command, upload)
@@ -188,6 +193,7 @@ class DocumentService:
             finalize=lambda reserved: self._finalize(
                 identity, command, upload, reserved, collection_ids
             ),
+            claimed_sha256=claimed_sha256,
         )
 
     # ------------------------------------------------------------------ step 0

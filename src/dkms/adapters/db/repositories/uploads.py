@@ -35,6 +35,11 @@ def _lease_expression(lease_seconds: int) -> Any:
     )
 
 
+def _expiry_expression(ttl_hours: int) -> Any:
+    # clock_timestamp() + make_interval(hours => :ttl_hours): the replay window end (design 5.2).
+    return func.clock_timestamp() + func.make_interval(0, 0, 0, 0, literal(int(ttl_hours)))
+
+
 class UploadOperationRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -47,16 +52,22 @@ class UploadOperationRepository:
         actor_user_id: str,
         endpoint_scope: str,
         idempotency_key: str,
+        key_epoch: int,
         request_hash: str,
         document_id: uuid.UUID,
         version_id: uuid.UUID,
         object_key: str,
         lease_seconds: int,
-    ) -> bool:
-        """Insert an IN_PROGRESS reservation unless the key exists. True when inserted.
+        content_sha256: str,
+        request_body_sha256: str | None,
+        ttl_hours: int,
+    ) -> LeaseState | None:
+        """Insert an IN_PROGRESS reservation for one key epoch unless that epoch exists.
 
-        ``ON CONFLICT DO NOTHING`` waits for a concurrent uncommitted insert of the same key and
-        then reports zero rows, so the caller re-selects the winning row under ``FOR UPDATE``.
+        Returns the new row's token and lease when this statement inserted it, else None. The
+        conflict target is the epoch-aware unique key, so a concurrent insert of the same epoch
+        makes this return None after it commits. The caller then re-reads the newest row under
+        ``FOR UPDATE``. The row records the file digest, the body digest and the replay window end.
         """
         stmt = (
             pg_insert(UploadOperationRow)
@@ -66,28 +77,41 @@ class UploadOperationRepository:
                 actor_user_id=actor_user_id,
                 endpoint_scope=endpoint_scope,
                 idempotency_key=idempotency_key,
+                key_epoch=key_epoch,
                 request_hash=request_hash,
                 status="IN_PROGRESS",
                 lease_until=_lease_expression(lease_seconds),
                 document_id=document_id,
                 version_id=version_id,
                 object_key=object_key,
+                content_sha256=content_sha256,
+                request_body_sha256=request_body_sha256,
+                expires_at=_expiry_expression(ttl_hours),
                 created_at=func.clock_timestamp(),
                 updated_at=func.clock_timestamp(),
             )
             .on_conflict_do_nothing(
-                index_elements=["tenant_id", "actor_user_id", "endpoint_scope", "idempotency_key"]
+                index_elements=[
+                    "tenant_id",
+                    "actor_user_id",
+                    "endpoint_scope",
+                    "idempotency_key",
+                    "key_epoch",
+                ]
             )
         )
         # RETURNING makes "inserted" explicit: a row comes back only when this statement inserted.
-        inserted_id = self._session.execute(
-            stmt.returning(UploadOperationRow.id)
-        ).scalar_one_or_none()
-        return inserted_id is not None
+        row = self._session.execute(
+            stmt.returning(UploadOperationRow.updated_at, UploadOperationRow.lease_until)
+        ).first()
+        if row is None:
+            return None
+        return LeaseState(updated_at=row.updated_at, lease_until=row.lease_until)
 
-    def lock_by_key(
+    def lock_newest_by_key(
         self, *, tenant_id: str, actor_user_id: str, endpoint_scope: str, idempotency_key: str
     ) -> UploadOperationRow | None:
+        """The row with the highest key epoch for the key, locked FOR UPDATE (ADR-012 addendum)."""
         stmt = (
             select(UploadOperationRow)
             .where(
@@ -96,10 +120,29 @@ class UploadOperationRepository:
                 UploadOperationRow.endpoint_scope == endpoint_scope,
                 UploadOperationRow.idempotency_key == idempotency_key,
             )
+            .order_by(UploadOperationRow.key_epoch.desc())
+            .limit(1)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
         return self._session.scalars(stmt).first()
+
+    def mark_abandoned(self, *, operation_id: uuid.UUID) -> bool:
+        """IN_PROGRESS -> ABANDONED for an epoch whose replay window ended. Caller holds the lock.
+
+        Used only by the epoch rollover in ``UploadProtocol.reserve`` (ADR-012 addendum). The
+        identity, key and allocation fields are not touched.
+        """
+        stmt = (
+            update(UploadOperationRow)
+            .where(
+                UploadOperationRow.id == operation_id,
+                UploadOperationRow.status == "IN_PROGRESS",
+            )
+            .values(status="ABANDONED", updated_at=func.clock_timestamp())
+            .returning(UploadOperationRow.id)
+        )
+        return self._session.execute(stmt).scalar_one_or_none() is not None
 
     def lock_by_id(self, *, tenant_id: str, operation_id: uuid.UUID) -> UploadOperationRow | None:
         stmt = (
@@ -116,15 +159,29 @@ class UploadOperationRepository:
     def find_status_and_hash(
         self, *, tenant_id: str, actor_user_id: str, endpoint_scope: str, idempotency_key: str
     ) -> tuple[str, str] | None:
-        """(status, request_hash) without a lock, for the pre-check. None when no row exists."""
-        stmt = select(UploadOperationRow.status, UploadOperationRow.request_hash).where(
+        """(status, request_hash) of the newest epoch, without a lock, for the pre-checks.
+
+        None when no row exists or the newest row's replay window has ended: an expired key is
+        treated as unused, so the request is a fresh one (ADR-012 addendum).
+        """
+        stmt = select(
+            UploadOperationRow.status,
+            UploadOperationRow.request_hash,
+            UploadOperationRow.expires_at,
+        ).where(
             UploadOperationRow.tenant_id == tenant_id,
             UploadOperationRow.actor_user_id == actor_user_id,
             UploadOperationRow.endpoint_scope == endpoint_scope,
             UploadOperationRow.idempotency_key == idempotency_key,
         )
-        row = self._session.execute(stmt).first()
-        return None if row is None else (row.status, row.request_hash)
+        rows = self._session.execute(
+            stmt.order_by(UploadOperationRow.key_epoch.desc()).limit(1)
+        ).first()
+        if rows is None:
+            return None
+        if rows.expires_at <= database_now(self._session):
+            return None
+        return (rows.status, rows.request_hash)
 
     def release_lease(self, *, operation_id: uuid.UUID, token: datetime) -> bool:
         """Compare-and-set release of this request's own reservation. True when it matched.

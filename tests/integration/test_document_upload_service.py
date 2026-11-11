@@ -10,6 +10,7 @@ of ``upload_operations.lease_until`` (permitted to dkms_runtime) rather than by 
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from collections.abc import Callable, Iterator
@@ -163,6 +164,7 @@ class Harness:
             mime_type="text/plain",
             size_bytes=len(payload),
             sha256=hashlib.sha256(payload).hexdigest(),
+            body_sha256=hashlib.sha256(payload).hexdigest(),
         )
 
     def command(self, **overrides: Any) -> CreateDocumentCommand:
@@ -276,13 +278,35 @@ class Harness:
         }
 
     def operation(self, key: str = KEY) -> UploadOperationRow:
+        """The newest epoch of the key."""
+        return self.epochs(key)[-1]
+
+    def epochs(self, key: str = KEY) -> list[UploadOperationRow]:
+        """Every epoch row of the key, oldest first (ADR-012 addendum)."""
         with Session(self.engine) as session:
-            return session.scalars(
-                select(UploadOperationRow).where(
-                    UploadOperationRow.tenant_id == self.tenant,
-                    UploadOperationRow.idempotency_key == key,
-                )
-            ).one()
+            return list(
+                session.scalars(
+                    select(UploadOperationRow)
+                    .where(
+                        UploadOperationRow.tenant_id == self.tenant,
+                        UploadOperationRow.idempotency_key == key,
+                    )
+                    .order_by(UploadOperationRow.key_epoch)
+                ).all()
+            )
+
+    def expire_key(self, key: str = KEY) -> None:
+        """Move the newest epoch's replay window into the past (schema owner, test fixture)."""
+        with self.owner_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE upload_operations SET expires_at = now() - interval '1 second' "
+                    "WHERE tenant_id = :t AND idempotency_key = :k "
+                    "AND key_epoch = (SELECT max(key_epoch) FROM upload_operations "
+                    "WHERE tenant_id = :t AND idempotency_key = :k)"
+                ),
+                {"t": self.tenant, "k": key},
+            )
 
     def objects_under_tenant(self) -> list[StoredObject]:
         return list(
@@ -1132,18 +1156,19 @@ def test_service_sessions_run_at_read_committed(h: Harness) -> None:
         assert session.execute(text("SHOW transaction_isolation")).scalar_one() == "read committed"
 
 
-def test_lock_by_key_none_after_insert_is_retried_once(
+def test_insert_that_loses_the_race_is_retried_once(
     h: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = UploadOperationRepository.lock_by_key
+    """A conflicting insert reports no row; the next round reads the newest epoch and proceeds."""
+    real = UploadOperationRepository.insert_reservation
     calls = {"count": 0}
 
-    def flaky(self: UploadOperationRepository, **kwargs: Any) -> UploadOperationRow | None:
+    def lost_once(self: UploadOperationRepository, **kwargs: Any) -> Any:
         calls["count"] += 1
         return None if calls["count"] == 1 else real(self, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(UploadOperationRepository, "lock_by_key", flaky)
+        patch.setattr(UploadOperationRepository, "insert_reservation", lost_once)
         result = h.accept()
 
     assert calls["count"] == 2
@@ -1151,14 +1176,14 @@ def test_lock_by_key_none_after_insert_is_retried_once(
     assert h.counts()["documents"] == 1
 
 
-def test_lock_by_key_none_twice_is_internal_error_and_creates_nothing(
+def test_insert_that_always_loses_is_internal_error_and_creates_nothing(
     h: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def always_none(self: UploadOperationRepository, **kwargs: Any) -> None:
+    def always_lost(self: UploadOperationRepository, **kwargs: Any) -> None:
         return None
 
     with monkeypatch.context() as patch:
-        patch.setattr(UploadOperationRepository, "lock_by_key", always_none)
+        patch.setattr(UploadOperationRepository, "insert_reservation", always_lost)
         with pytest.raises(UploadError) as raised:
             h.accept()
 
@@ -1189,3 +1214,214 @@ def test_preprocessing_hash_is_unchanged_by_the_move() -> None:
     assert preprocessing_hash() == (
         "905f26d4d2c43c4a915ad8a52f03eb68938e9c32944f722752084b60beb1bbd9"
     )
+
+
+# ---------------------------------------------------------------------------
+# S11-013c: Content-Digest check in the insert-first step, replay window, N-way race
+# ---------------------------------------------------------------------------
+
+
+def _sha256_hex(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def test_content_digest_match_replays_without_touching_storage(h: Harness) -> None:
+    upload = h.upload()
+    first = h.service().accept_initial_upload(
+        h.alice, h.command(), upload, KEY, claimed_sha256=upload.body_sha256
+    )
+    puts_before = len(h.guard.put_calls)
+
+    replay = h.service().accept_initial_upload(
+        h.alice, h.command(), upload, KEY, claimed_sha256=upload.body_sha256
+    )
+
+    assert replay.replayed is True
+    assert replay.document_id == first.document_id
+    assert replay.version_id == first.version_id
+    assert len(h.guard.put_calls) == puts_before
+    assert h.counts()["documents"] == 1
+
+
+def test_content_digest_mismatch_on_replay_is_key_reused_and_writes_nothing(h: Harness) -> None:
+    upload = h.upload()
+    h.accept(upload=upload)
+    before = h.counts()
+
+    with pytest.raises(UploadError) as raised:
+        h.service().accept_initial_upload(
+            h.alice, h.command(), upload, KEY, claimed_sha256=_sha256_hex(b"another file")
+        )
+
+    assert raised.value.code == CODE_IDEMPOTENCY_KEY_REUSED
+    assert raised.value.status == 409
+    assert h.counts() == before
+
+
+def test_content_digest_mismatch_on_a_fresh_request_is_422_and_leaves_no_row(h: Harness) -> None:
+    upload = h.upload()
+
+    with pytest.raises(UploadError) as raised:
+        h.service().accept_initial_upload(
+            h.alice, h.command(), upload, KEY, claimed_sha256=_sha256_hex(b"another file")
+        )
+
+    assert raised.value.code == "VALIDATION_ERROR"
+    assert raised.value.status == 422
+    assert h.counts()["operations"] == 0
+    assert h.guard.put_calls == []
+    assert h.objects_under_tenant() == []
+    # No row was left behind, so the same key with the right digest is a fresh success.
+    accepted = h.service().accept_initial_upload(
+        h.alice, h.command(), upload, KEY, claimed_sha256=upload.body_sha256
+    )
+    assert accepted.replayed is False
+
+
+def test_new_reservation_records_the_file_digest_and_the_configured_replay_window(
+    h: Harness,
+) -> None:
+    upload = h.upload()
+    h.accept(upload=upload)
+    row = h.operation()
+
+    assert row.content_sha256 == upload.sha256
+    assert row.request_body_sha256 == upload.body_sha256
+    assert row.key_epoch == 1
+    window = row.expires_at - row.created_at
+    assert timedelta(hours=47, minutes=59) < window <= timedelta(hours=48, minutes=1)
+
+    short = h.settings.model_copy(update={"idempotency_ttl_hours": 2})
+    other_key = "ttl-two-hours-0001"
+    DocumentService(h.factory, h.guard, short).accept_initial_upload(
+        h.alice, h.command(), h.upload(), other_key
+    )
+    short_row = h.operation(other_key)
+    short_window = short_row.expires_at - short_row.created_at
+    assert timedelta(hours=1, minutes=59) < short_window <= timedelta(hours=2, minutes=1)
+
+
+def test_eight_parallel_same_key_same_payload_produce_one_object_and_one_version(
+    h: Harness,
+) -> None:
+    upload = h.upload()
+    command = h.command()
+    parties = 8
+    barrier = threading.Barrier(parties)
+
+    def attempt() -> AcceptedUpload:
+        barrier.wait(timeout=30)
+        return h.service().accept_initial_upload(h.alice, command, upload, KEY)
+
+    threads = [_run_in_thread(attempt) for _ in range(parties)]
+    outcomes: list[AcceptedUpload | UploadError] = []
+    for thread, box in threads:
+        thread.join(timeout=120)
+        assert not thread.is_alive()
+        if "error" in box:
+            assert isinstance(box["error"], UploadError), box["error"]
+            outcomes.append(box["error"])
+        else:
+            outcomes.append(box["result"])
+
+    successes = [o for o in outcomes if isinstance(o, AcceptedUpload)]
+    failures = [o for o in outcomes if isinstance(o, UploadError)]
+    assert successes, "at least one request must be accepted"
+    assert len(successes) + len(failures) == parties
+    assert all(f.code == CODE_UPLOAD_IN_PROGRESS and f.status == 409 for f in failures)
+    assert len({(s.document_id, s.version_id, s.job_id) for s in successes}) == 1
+    assert sum(1 for s in successes if not s.replayed) == 1, "exactly one fresh acceptance"
+    assert len(h.guard.put_calls) == 1, "exactly one object write"
+    assert len(h.objects_under_tenant()) == 1
+    assert h.counts()["documents"] == 1
+    assert h.counts()["versions"] == 1
+    assert h.counts()["jobs"] == 1
+    assert h.counts()["audit"] == 1
+
+
+# ---------------------------------------------------------------------------
+# S11-013c: key epochs (ADR-012 addendum). An expired key starts a new epoch; history is kept.
+# ---------------------------------------------------------------------------
+
+
+def _abandoned_audit_count(h: Harness) -> int:
+    return h.scalar(
+        "SELECT count(*) FROM audit_events WHERE tenant_id = :t AND action = 'UPLOAD_ABANDONED'",
+        t=h.tenant,
+    )
+
+
+def _leave_in_progress_row(h: Harness) -> None:
+    """A failed object write releases the lease: the row stays IN_PROGRESS with an expired lease."""
+    h.guard.fail_with = StorageUnavailable("object storage is unavailable")
+    try:
+        with pytest.raises(UploadError) as raised:
+            h.accept()
+        assert raised.value.code == CODE_STORAGE_UNAVAILABLE
+    finally:
+        h.guard.fail_with = None
+
+
+def test_live_committed_key_replays_epoch_one_without_a_new_object(h: Harness) -> None:
+    upload = h.upload()
+    first = h.accept(upload=upload)
+    puts_before = len(h.guard.put_calls)
+
+    replay = h.accept(upload=upload)
+
+    assert replay.replayed is True
+    assert replay.document_id == first.document_id
+    assert replay.version_id == first.version_id
+    assert len(h.guard.put_calls) == puts_before
+    assert [row.key_epoch for row in h.epochs()] == [1]
+    assert h.counts()["documents"] == 1
+
+
+def test_expired_committed_key_starts_epoch_two_and_a_new_document(h: Harness) -> None:
+    first = h.accept(upload=h.upload(PAYLOAD))
+    h.expire_key()
+
+    second = h.accept(upload=h.upload(b"Una segunda solicitud, bajo la misma clave.\n"))
+
+    assert second.replayed is False
+    assert second.document_id != first.document_id
+    rows = h.epochs()
+    assert [row.key_epoch for row in rows] == [1, 2]
+    assert [row.status for row in rows] == ["COMMITTED", "COMMITTED"]
+    assert rows[0].result_body is not None, "the epoch 1 history keeps its stored result"
+    assert h.counts()["documents"] == 2
+    assert h.counts()["versions"] == 2
+    assert h.counts()["jobs"] == 2
+    assert len(h.guard.put_calls) == 2
+
+
+def test_expired_in_progress_key_is_abandoned_and_epoch_two_succeeds(h: Harness) -> None:
+    _leave_in_progress_row(h)
+    assert [row.status for row in h.epochs()] == ["IN_PROGRESS"]
+    h.expire_key()
+
+    accepted = h.accept()
+
+    assert accepted.replayed is False
+    rows = h.epochs()
+    assert [row.key_epoch for row in rows] == [1, 2]
+    assert [row.status for row in rows] == ["ABANDONED", "COMMITTED"]
+    assert rows[0].document_id != rows[1].document_id, "abandoned IDs are never handed out again"
+    assert _abandoned_audit_count(h) == 1
+
+
+def test_digest_mismatch_on_an_expired_key_rolls_back_the_rollover(h: Harness) -> None:
+    _leave_in_progress_row(h)
+    h.expire_key()
+
+    with pytest.raises(UploadError) as raised:
+        h.service().accept_initial_upload(
+            h.alice, h.command(), h.upload(), KEY, claimed_sha256=_sha256_hex(b"another file")
+        )
+
+    assert raised.value.code == "VALIDATION_ERROR"
+    assert raised.value.status == 422
+    rows = h.epochs()
+    assert [row.key_epoch for row in rows] == [1], "no epoch 2 row was committed"
+    assert rows[0].status == "IN_PROGRESS", "the ABANDONED mark rolled back with the insert"
+    assert _abandoned_audit_count(h) == 0

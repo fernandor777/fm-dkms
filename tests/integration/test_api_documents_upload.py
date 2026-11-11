@@ -116,8 +116,11 @@ class LostResponseService:
         command: CreateDocumentCommand,
         upload: ValidatedUpload,
         idempotency_key: str,
+        claimed_sha256: str | None = None,
     ) -> AcceptedUpload:
-        accepted = self._inner.accept_initial_upload(identity, command, upload, idempotency_key)
+        accepted = self._inner.accept_initial_upload(
+            identity, command, upload, idempotency_key, claimed_sha256
+        )
         self.committed.append(accepted)
         raise RuntimeError("simulated loss of the HTTP response after commit")
 

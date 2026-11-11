@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0005_generation_embedding_status"
+HEAD_REVISION = "0006_upload_idempotency"
 PREVIOUS_REVISION = "0004_publication_lock"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]
 Conn = psycopg.Connection[Any]

@@ -22,6 +22,7 @@ from dkms.api.schemas.documents import CreateDocumentMetadata, UploadAccepted
 from dkms.api.services import ServiceContainer, ServicesNotConfiguredError
 from dkms.api.upload import (
     UploadClientDisconnected,
+    parse_content_digest_sha256,
     parse_metadata_json,
     receive_upload,
     request_body_chunks,
@@ -103,6 +104,9 @@ async def create_document(
 ) -> Response:
     try:
         key = checked_idempotency_key(idempotency_key)
+        # Read from the raw header, not declared as a parameter, so the OpenAPI document does not
+        # change (S11-013c). A malformed sha-256 member is a 422 before any work is done.
+        claimed_sha256 = parse_content_digest_sha256(request.headers.get("content-digest"))
         try:
             # Building the engine and object store may do blocking work: keep it off the loop.
             documents = await run_in_threadpool(services.documents)
@@ -123,7 +127,7 @@ async def create_document(
             with anyio.CancelScope(shield=True):
                 upload = await run_in_threadpool(validate_received_upload, received, settings)
                 accepted = await run_in_threadpool(
-                    documents.accept_initial_upload, identity, command, upload, key
+                    documents.accept_initial_upload, identity, command, upload, key, claimed_sha256
                 )
     except UploadClientDisconnected:
         # The client is gone; temp files were already removed by receive_upload.

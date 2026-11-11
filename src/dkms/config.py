@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     max_collections_per_request: int = Field(default=20, gt=0)
     # Allowance for multipart framing (boundaries, part headers) on top of file + metadata.
     upload_multipart_overhead_bytes: int = Field(default=64 * 1024, gt=0)
+    # Idempotency replay window (design 5.2, ADR-014 decision 3): a new upload_operations row gets
+    # expires_at = now() + this many hours. Migration 0006 backfills existing rows with 48 hours.
+    idempotency_ttl_hours: int = Field(default=48, gt=0)
 
     # Search limits -------------------------------------------------------
     search_max_query_chars: int = Field(default=2000, gt=0)

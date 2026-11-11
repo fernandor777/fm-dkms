@@ -94,3 +94,42 @@ cannot both apply to one row.
   different request under the key is `IDEMPOTENCY_KEY_REUSED`. A new key still succeeds.
 - Contract: `ErrorCode` set, status 409, and the `problem_details` snapshot.
 - Sweep behaviour (MVP-029b) is tested with that issue.
+
+## Addendum (S11-013c): key epochs and the replay window
+
+Status: proposed (S11-013c). Amends decisions 1, 5 and 6 above for a key whose replay window has
+ended. Decisions 2 to 4 hold inside every epoch. Migration 0006 (ADR-014 decision 3).
+
+1. **Epoch.** `upload_operations.key_epoch` is an integer, `>= 1`, default 1. The unique key is
+   `(tenant_id, actor_user_id, endpoint_scope, idempotency_key, key_epoch)`. Rows of earlier epochs
+   are history. The protocol never deletes them.
+2. **Replay window.** `expires_at` is `created_at + DKMS_IDEMPOTENCY_TTL_HOURS` (default 48 hours).
+   The **current** epoch of a key is the row with the highest `key_epoch`. Pre-checks, replay and
+   `reserve()` read the current epoch only.
+3. **Expired key is unused.** When the current row's `expires_at <= now()`, the key counts as unused
+   for a new request. The request opens epoch `current + 1` (or 1 when no row exists) with new
+   document, version and object IDs. The old row's request hash, replay result and lease are not
+   consulted. An old IN_PROGRESS row is set to `ABANDONED` in the same transaction, with an
+   `UPLOAD_ABANDONED` audit row (`metadata.reason = KEY_EPOCH_EXPIRED`). This is a second writer of
+   `ABANDONED`, besides MVP-029b. It is limited to expired epochs. A late commit of the old epoch is
+   fenced by the status (`UPLOAD_KEY_ABANDONED`).
+4. **Terminal inside the window.** While an epoch is live, decisions 1, 5 and 6 apply unchanged. An
+   `ABANDONED` row is terminal until its window ends, and then the key starts a new epoch.
+5. **One live row.** The rule is enforced in the application, not in the database. `reserve()`
+   locks the current row `FOR UPDATE` and opens a new epoch only when that row is expired or absent.
+   A concurrent insert of the same epoch is stopped by the unique key, and the round is retried. A
+   partial unique index on `expires_at > now()` is not possible, because `now()` is not immutable.
+6. **Content-Digest.** The digest of the whole request body is stored as
+   `request_body_sha256`. A replay that claims a different digest gets `IDEMPOTENCY_KEY_REUSED`.
+   A fresh request whose claimed digest differs from its body gets `VALIDATION_ERROR`. The digest is
+   not part of `request_hash`. A rebuilt multipart body (same metadata and file, another boundary) has
+   another digest, so a retry that claims the new digest is refused. Clients should keep the same
+   body bytes on a retry, or omit `Content-Digest`.
+7. **Downgrade.** Migration 0006 refuses to downgrade while any row has `key_epoch > 1`. The 0005
+   unique key cannot hold two rows for one key, and the operator decides how to resolve such rows.
+
+Tests: `tests/integration/test_document_upload_service.py` (live COMMITTED replay, expired
+COMMITTED creates epoch 2, expired IN_PROGRESS is ABANDONED and epoch 2 succeeds, digest mismatch on
+an expired key rolls the rollover back, eight parallel requests with one key), and
+`tests/integration/test_migration_0006.py` (round trip, refusal while a superseded epoch exists,
+constraints).
