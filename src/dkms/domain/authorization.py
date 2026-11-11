@@ -1,14 +1,21 @@
-"""Pure authorization policy (plan sections 2, 5.1, 8.4; MVP-009).
+"""Pure authorization policy (plan sections 2, 5.1, 8.4; MVP-009; S11-011b).
 
-Every read, write and search path must agree with these functions. The SQL predicates in
-``dkms.adapters.db.scope`` mirror them and are checked against this module by parity tests.
+REFERENCE ONLY. Enforcement is in SQL: every read, write and search path uses the predicates in
+``dkms.adapters.db.scope``. The functions here are a Python mirror of those predicates, and
+``tests/integration/test_tenant_visibility_predicates.py`` checks the full truth table of
+(tenant match, owner, visibility, lifecycle, admin, document purge state) against the SQL.
+No application code calls these functions to make a decision.
 
 Rules (plan section 2):
 - Tenant equality is evaluated first and independently; it is an outer AND term.
-- Read: same tenant AND (owner OR visibility TENANT OR same-tenant DKMS_ADMIN).
-- Write: same tenant AND (owner OR same-tenant DKMS_ADMIN). Explicit TENANT visibility grants
-  no write, append or association right.
-- Collections: PRIVATE only; manage = same tenant AND (owner OR same-tenant DKMS_ADMIN).
+- Document read: same tenant AND (owner OR visibility TENANT OR same-tenant DKMS_ADMIN).
+- Document write: same tenant AND (owner OR same-tenant DKMS_ADMIN). Explicit TENANT visibility
+  grants no write or append right.
+- Association (add a document to a collection): document READ (same tenant AND (owner OR TENANT
+  OR admin)) AND collection MANAGE. Document write is not required.
+- Collection read (S11-011b): same tenant AND (owner OR visibility TENANT OR same-tenant admin).
+- Collection manage (rename, archive, membership, visibility): same tenant AND (owner OR
+  same-tenant admin). TENANT visibility grants no manage right.
 - Collection membership grants no document permission.
 
 Inputs are frozen "resource facts" built by callers from persisted rows. This module imports
@@ -19,6 +26,10 @@ from dataclasses import dataclass
 
 from dkms.domain.documents import DocumentVisibility
 from dkms.domain.identity import IdentityContext
+
+# Same reason as in dkms.adapters.db.scope: the domain CollectionVisibility enum (API response
+# enum) still has only PRIVATE until S11-011c.
+_COLLECTION_TENANT_VISIBILITY = "TENANT"
 
 
 @dataclass(frozen=True)
@@ -36,6 +47,7 @@ class CollectionFacts:
 
     tenant_id: str
     owner_user_id: str
+    visibility: str
 
 
 def can_read_document(identity: IdentityContext, facts: DocumentFacts) -> bool:
@@ -51,6 +63,15 @@ def can_write_document(identity: IdentityContext, facts: DocumentFacts) -> bool:
         return False
     is_owner = identity.user_id == facts.owner_user_id
     return is_owner or identity.is_admin
+
+
+def can_read_collection(identity: IdentityContext, facts: CollectionFacts) -> bool:
+    """Lifecycle is not part of this check (same as documents); the search predicate adds ACTIVE."""
+    if identity.tenant_id != facts.tenant_id:
+        return False
+    is_owner = identity.user_id == facts.owner_user_id
+    is_tenant_visible = facts.visibility == _COLLECTION_TENANT_VISIBILITY
+    return is_owner or is_tenant_visible or identity.is_admin
 
 
 def can_manage_collection(identity: IdentityContext, facts: CollectionFacts) -> bool:

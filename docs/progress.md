@@ -493,3 +493,11 @@ Deviation accepted: revision is 0007_collection_visibility (not 0007_collection_
 Decisions: collections.visibility CHECK becomes PRIVATE or TENANT; the identity guard now allows visibility changes only between PRIVATE and TENANT and still blocks id, tenant_id, owner_user_id, created_by, created_at, parent_id; name stays writable as before; GRANT UPDATE (visibility) to dkms_runtime added; downgrade refuses while any TENANT collection exists and changes nothing.
 Validation: migration_checksums --check exit 0; make check exit 0; make repo-checks exit 0 (8/8); make test-integration exit 0 (794 passed; 23 in test_migration_0007).
 Next: S11-011b (predicate consolidation, Haiku high; driver reviews the SQL).
+
+Issue: S11-011b — Status: ACCEPTED (driver reviewed SQL, call sites and association rule)
+Files: src/dkms/adapters/db/scope.py (collection read/search/membership predicates), repositories/{collections,reads}.py, application/{collection_service,read_service}.py, domain/authorization.py, tests/integration/test_tenant_visibility_predicates.py (19 tests), tests/security/test_authorization_sql.py (source guard, search structure), tests/integration/test_api_collections.py (association expectations changed per rule), tests/unit/test_authorization_policy.py, docs/adr/007-collections.md (addendum).
+Decisions: association requires document READ (not write) and collection MANAGE; a PRIVATE document of another user stays refused; cross-tenant refused both ways. ACTIVE lifecycle is kept separate from the read predicate, so archived collections stay readable by the owner.
+Known gap for S11-011c: CollectionVisibility enum lacks TENANT, so GET of a TENANT collection returns 500 until the API enum and OpenAPI are updated.
+Not in scope yet: purge_state predicate (S11-016).
+Validation: make check exit 0; make test-unit exit 0 (1893 passed); make test-integration exit 0 (821 passed, 1 deselected); make repo-checks exit 0 (8/8).
+Next: S11-011c (API: PATCH document visibility, TENANT on collection POST/PATCH and the enum; additive OpenAPI diff).

@@ -134,6 +134,7 @@ class Env:
         visibility: str = "PRIVATE",
         collection_ids: list[str] | None = None,
         title: str = "Permit guide",
+        tenant: str | None = None,
     ) -> dict[str, Any]:
         metadata: dict[str, Any] = {"title": title, "language": "en", "visibility": visibility}
         if collection_ids is not None:
@@ -146,7 +147,7 @@ class Env:
             content=body,
             headers={
                 "X-User-Id": user,
-                "X-Tenant-Id": self.tenant,
+                "X-Tenant-Id": tenant or self.tenant,
                 "Idempotency-Key": f"coll-{uuid4().hex[:20]}",
                 "Content-Type": CONTENT_TYPE,
             },
@@ -777,45 +778,86 @@ def test_bob_lists_only_his_own_collections(env: Env) -> None:
     assert [item["name"] for item in listing["items"]] == ["Bob"]
 
 
-def test_bob_cannot_attach_alice_tenant_document_but_can_attach_his_own(env: Env) -> None:
+def test_bob_attaches_alice_tenant_document_but_not_her_private_one(env: Env) -> None:
     app = env.app()
     bob_cid = env.call(
         app, "POST", "/v1/collections", user=BOB, json_body={"name": "Bob folder"}
     ).json()["id"]
+    path = f"/v1/collections/{bob_cid}/documents"
     alice_tenant_doc = env.upload_ok(app, visibility="TENANT", title="Alice tenant")
-    attach = env.call(
-        app,
-        "POST",
-        f"/v1/collections/{bob_cid}/documents",
-        user=BOB,
-        json_body={"document_id": alice_tenant_doc},
-    )
-    problem(attach, 404, DOCUMENT_NOT_FOUND)
-    assert env.membership_rows(bob_cid) == []
+    alice_private_doc = env.upload_ok(app, visibility="PRIVATE", title="Alice private")
+    # Association needs READ of the document (TENANT) and MANAGE of Bob's own collection.
+    shared = env.call(app, "POST", path, user=BOB, json_body={"document_id": alice_tenant_doc})
+    assert shared.status_code == 201, shared.text
+    assert shared.json()["created"] is True
+    # Alice's PRIVATE document is not readable by Bob: refused with the existing denial code.
+    hidden = env.call(app, "POST", path, user=BOB, json_body={"document_id": alice_private_doc})
+    problem(hidden, 404, DOCUMENT_NOT_FOUND)
+    assert env.membership_rows(bob_cid) == [(alice_tenant_doc, BOB)]
 
     bob_doc = env.upload_ok(app, user=BOB, visibility="PRIVATE", title="Bob doc")
-    own = env.call(
-        app,
-        "POST",
-        f"/v1/collections/{bob_cid}/documents",
-        user=BOB,
-        json_body={"document_id": bob_doc},
-    )
+    own = env.call(app, "POST", path, user=BOB, json_body={"document_id": bob_doc})
     assert own.status_code == 201, own.text
 
 
-def test_tenant_visibility_does_not_grant_association(env: Env) -> None:
+def test_tenant_document_associates_into_a_managed_collection(env: Env) -> None:
     app = env.app()
     cid = env.create(app)["id"]
     bob_tenant_doc = env.upload_ok(app, user=BOB, visibility="TENANT")
-    # Alice owns the collection, but may not attach Bob's TENANT document (write is owner/admin).
+    # Alice owns the collection and may READ Bob's TENANT document: association succeeds.
+    # Document write stays owner/admin only, but association does not require it.
     response = env.call(
         app,
         "POST",
         f"/v1/collections/{cid}/documents",
         json_body={"document_id": bob_tenant_doc},
     )
-    problem(response, 404, DOCUMENT_NOT_FOUND)
+    assert response.status_code == 201, response.text
+    assert env.membership_rows(cid) == [(bob_tenant_doc, ALICE)]
+
+
+def test_bob_cannot_attach_into_alice_collection_even_a_readable_document(env: Env) -> None:
+    app = env.app()
+    cid = env.create(app)["id"]
+    alice_tenant_doc = env.upload_ok(app, visibility="TENANT")
+    bob_tenant_doc = env.upload_ok(app, user=BOB, visibility="TENANT")
+    # Bob may READ both documents, but he may not MANAGE Alice's collection (TENANT grants none).
+    for document_id in (alice_tenant_doc, bob_tenant_doc):
+        response = env.call(
+            app,
+            "POST",
+            f"/v1/collections/{cid}/documents",
+            user=BOB,
+            json_body={"document_id": document_id},
+        )
+        problem(response, 404, COLLECTION_NOT_FOUND)
+    assert env.membership_rows(cid) == []
+
+
+def test_cross_tenant_association_is_refused_in_both_directions(env: Env) -> None:
+    app = env.app()
+    cid = env.create(app)["id"]
+    local_doc = env.upload_ok(app, visibility="TENANT")
+    other = f"tenant-other-{uuid4().hex[:8]}"
+    foreign_doc = env.upload(app, tenant=other, visibility="TENANT")
+    assert foreign_doc.status_code == 202, foreign_doc.text
+    # A document of another tenant is not found, even when it is TENANT-visible there.
+    foreign_attach = env.call(
+        app,
+        "POST",
+        f"/v1/collections/{cid}/documents",
+        json_body={"document_id": foreign_doc.json()["document_id"]},
+    )
+    problem(foreign_attach, 404, DOCUMENT_NOT_FOUND)
+    # A collection of this tenant is not found from another tenant, whatever the document.
+    foreign_collection = env.call(
+        app,
+        "POST",
+        f"/v1/collections/{cid}/documents",
+        tenant=other,
+        json_body={"document_id": local_doc},
+    )
+    problem(foreign_collection, 404, COLLECTION_NOT_FOUND)
     assert env.membership_rows(cid) == []
 
 

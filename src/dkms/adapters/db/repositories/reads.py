@@ -20,7 +20,6 @@ from sqlalchemy import Row, and_, exists, or_, select
 from sqlalchemy.orm import Session
 
 from dkms.adapters.db.models import (
-    CollectionDocumentRow,
     CollectionRow,
     DocumentReferenceRow,
     DocumentRow,
@@ -28,7 +27,8 @@ from dkms.adapters.db.models import (
     ProcessingJobRow,
 )
 from dkms.adapters.db.scope import (
-    collection_owner_predicate,
+    collection_membership_exists,
+    collection_read_predicate,
     document_read_predicate,
     get_readable_document_stmt,
     readable_documents_stmt,
@@ -135,13 +135,11 @@ class ReadRepository:
                 )
             )
         if collection_ids:
-            # OR across the requested collections; EXISTS yields one row per document.
+            # OR across the requested collections; EXISTS yields one row per document. The
+            # collection must be readable by the caller (scope.py); the document predicate above
+            # still applies to the document row, so a readable collection never widens access.
             stmt = stmt.where(
-                exists().where(
-                    CollectionDocumentRow.tenant_id == DocumentRow.tenant_id,
-                    CollectionDocumentRow.document_id == DocumentRow.id,
-                    CollectionDocumentRow.collection_id.in_(list(collection_ids)),
-                )
+                collection_membership_exists(identity, collection_ids, active_only=False)
             )
         if after is not None:
             after_at, after_id = after
@@ -257,14 +255,17 @@ class ReadRepository:
 
     # --------------------------------------------------------------- collections
 
-    def manageable_collection_statuses(
+    def readable_collection_statuses(
         self, identity: IdentityContext, collection_ids: Sequence[uuid.UUID]
     ) -> dict[uuid.UUID, str]:
-        """Collections the caller may manage (owner or same-tenant admin) mapped to status."""
+        """Collections the caller may READ (owner, TENANT or same-tenant admin) mapped to status.
+
+        Used to validate a document-list collection filter. Mutation rights are not checked here.
+        """
         if not collection_ids:
             return {}
         stmt = select(CollectionRow.id, CollectionRow.lifecycle_status).where(
             CollectionRow.id.in_(list(collection_ids)),
-            collection_owner_predicate(identity),
+            collection_read_predicate(identity),
         )
         return {row.id: row.lifecycle_status for row in self._session.execute(stmt)}

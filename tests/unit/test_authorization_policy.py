@@ -85,7 +85,7 @@ def test_write_matrix(name: str) -> None:
 @pytest.mark.parametrize("name", list(IDENTITIES))
 def test_collection_manage_matrix(name: str) -> None:
     identity = IDENTITIES[name]
-    collection = CollectionFacts(factories.TENANT_A, factories.USER_ALICE)
+    collection = CollectionFacts(factories.TENANT_A, factories.USER_ALICE, PRIVATE)
     assert can_manage_collection(identity, collection) is MANAGE_EXPECTED[name]
 
 
@@ -101,7 +101,9 @@ def test_bob_reads_tenant_document_but_cannot_write_or_manage() -> None:
     bob = IDENTITIES["A_BOB"]
     assert can_read_document(bob, DOC_A_ALICE_TENANT)
     assert not can_write_document(bob, DOC_A_ALICE_TENANT)
-    assert not can_manage_collection(bob, CollectionFacts(factories.TENANT_A, factories.USER_ALICE))
+    assert not can_manage_collection(
+        bob, CollectionFacts(factories.TENANT_A, factories.USER_ALICE, PRIVATE)
+    )
 
 
 def test_admin_does_not_bypass_tenant() -> None:
@@ -111,7 +113,7 @@ def test_admin_does_not_bypass_tenant() -> None:
         assert not can_read_document(b_admin, doc)
         assert not can_write_document(b_admin, doc)
     assert not can_manage_collection(
-        b_admin, CollectionFacts(factories.TENANT_A, factories.USER_ALICE)
+        b_admin, CollectionFacts(factories.TENANT_A, factories.USER_ALICE, PRIVATE)
     )
 
 

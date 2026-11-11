@@ -68,3 +68,14 @@ The schema (migration 0002) already provides the tables, constraints, trigger an
 - `MembershipView` is a new response DTO for attach.
 - Archived documents cannot be attached. They return 404, not a new 409 code, so no code was added.
   A later ADR may add `DOCUMENT_ARCHIVED` if the product needs the distinction.
+
+## Addendum (S11-011b): association rule for TENANT documents
+
+The "Document access on attach" rule above is superseded for Stage 1.1. Attach requires document
+READ access (owner, `TENANT` visibility in the same tenant, or same-tenant admin), checked with the
+document read predicate under a `FOR SHARE` lock. Document write rights are not required. The
+collection side is unchanged: the caller must own or administer the collection in the same tenant,
+otherwise `404 COLLECTION_NOT_FOUND`. A `PRIVATE` document of another user stays
+`404 DOCUMENT_NOT_FOUND`. Cross-tenant attach is refused in both directions. Basis: the Stage 1.1
+acceptance in docs/plan/DKMS_Stage1.1_Implementation_Issues.md (S11-011: "B can add it to B's own
+collection"). Membership still grants no document permission.

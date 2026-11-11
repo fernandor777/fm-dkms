@@ -1,6 +1,8 @@
-"""SQLAlchemy authorization scope builders (plan sections 2, 8.4; MVP-009).
+"""SQLAlchemy authorization scope builders (plan sections 2, 8.4; MVP-009; S11-011b).
 
-These predicates mirror ``dkms.domain.authorization``. Structure (fixed, tested):
+This module is the ONLY place in ``src/`` that writes an authorization predicate over
+``owner_user_id`` or ``visibility``. ``dkms.domain.authorization`` is a pure Python reference
+mirror, checked against these builders by a truth-table test. Structure (fixed, tested):
 
     tenant_id = :tenant AND (owner_user_id = :user OR visibility = 'TENANT' OR <admin>)
 
@@ -8,6 +10,12 @@ The tenant comparison is always a top-level AND term outside the owner/admin/TEN
 disjunction. ``<admin>`` is a Python-evaluated ``true()``/``false()`` from ``identity.is_admin``,
 never a SQL column. SQLAlchemy may simplify a constant term, so the admin read predicate can
 compile to the tenant comparison alone; that is equivalent.
+
+Collections (S11-011b): ``collection_read_predicate`` is the same shape over ``collections``
+(visibility PRIVATE or TENANT). ``collection_owner_predicate`` is unchanged and still governs
+every MUTATION (rename, archive, membership, visibility): TENANT grants no mutation right.
+Lifecycle is a separate state gate, as for documents: ``collection_search_predicate`` adds
+``lifecycle_status = 'ACTIVE'``; reads by ID and listings of archived collections do not.
 
 Callers pass only an ``IdentityContext``. Tenant and user values never come from request input.
 """
@@ -23,6 +31,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     CTE,
+    Exists,
     Select,
     Text,
     and_,
@@ -59,12 +68,16 @@ from dkms.domain.search import SearchCommand, validate_search_command
 __all__ = [
     "ScopeNotFound",
     "SearchScope",
+    "collection_membership_exists",
     "collection_owner_predicate",
+    "collection_read_predicate",
+    "collection_search_predicate",
     "document_read_predicate",
     "document_write_predicate",
     "eligible_chunk_ids_subquery",
     "eligible_chunks_stmt",
     "get_owned_collection_stmt",
+    "get_readable_collection_stmt",
     "get_readable_document_stmt",
     "get_writable_document_stmt",
     "hydrate_chunks_stmt",
@@ -103,13 +116,46 @@ def document_write_predicate(identity: IdentityContext) -> ColumnElement[bool]:
 
 
 def collection_owner_predicate(identity: IdentityContext) -> ColumnElement[bool]:
-    """Same tenant AND (owner OR same-tenant admin) for collection management."""
+    """Same tenant AND (owner OR same-tenant admin): collection MUTATION rights only.
+
+    Rename, archive, membership change and visibility change use this predicate. TENANT
+    visibility grants no mutation right.
+    """
     return and_(
         CollectionRow.tenant_id == identity.tenant_id,
         or_(
             CollectionRow.owner_user_id == identity.user_id,
             _admin_term(identity),
         ),
+    )
+
+
+def collection_read_predicate(identity: IdentityContext) -> ColumnElement[bool]:
+    """Same tenant AND (owner OR visibility TENANT OR same-tenant admin). Authorization only.
+
+    No lifecycle term: an archived collection stays readable by ID for its owner, as before.
+    Search and other ordinary browsing add ``lifecycle_status = 'ACTIVE'`` (see
+    ``collection_search_predicate``). A collection read grants no document read: the document
+    predicate is always evaluated independently on the document row.
+    """
+    return and_(
+        CollectionRow.tenant_id == identity.tenant_id,
+        or_(
+            CollectionRow.owner_user_id == identity.user_id,
+            CollectionRow.visibility == _COLLECTION_TENANT_VISIBILITY,
+            _admin_term(identity),
+        ),
+    )
+
+
+def collection_search_predicate(identity: IdentityContext) -> ColumnElement[bool]:
+    """``collection_read_predicate`` AND ``lifecycle_status = 'ACTIVE'``.
+
+    The collection term of search scope validation and of the collection-filtered EXISTS (§7.5).
+    """
+    return and_(
+        collection_read_predicate(identity),
+        CollectionRow.lifecycle_status == CollectionStatus.ACTIVE.value,
     )
 
 
@@ -173,6 +219,16 @@ def get_owned_collection_stmt(
     )
 
 
+def get_readable_collection_stmt(
+    identity: IdentityContext, collection_id: uuid.UUID
+) -> Select[tuple[CollectionRow]]:
+    """One collection by ID when the caller may read it (any lifecycle status)."""
+    return select(CollectionRow).where(
+        CollectionRow.id == collection_id,
+        collection_read_predicate(identity),
+    )
+
+
 def readable_version_stmt(
     identity: IdentityContext,
     document_id: uuid.UUID,
@@ -209,6 +265,10 @@ def readable_version_stmt(
 # the statements below are built from SQLAlchemy expressions only (no text(), no f-strings).
 # ---------------------------------------------------------------------------------------------
 
+# The domain CollectionVisibility enum still lists only PRIVATE (it is the API response enum, and
+# its OpenAPI/contract snapshots belong to S11-011c). The SQL value is therefore spelled here and
+# is pinned to the migration 0007 CHECK by the S11-011b tests.
+_COLLECTION_TENANT_VISIBILITY: Final = "TENANT"
 _RESOLVED: Final = object()
 _UUID_ARRAY = ARRAY(PgUUID(as_uuid=True))
 _TEXT_ARRAY = ARRAY(Text())
@@ -275,9 +335,10 @@ def resolve_scope(
     """Validate and authorize the command's filters inside the caller's snapshot transaction.
 
     Domain validation runs first (``ValidationError``, not an authorization result). Then every
-    requested collection must be ACTIVE, manageable by the identity and in the tenant; every
-    explicit version must exist, be in the tenant, belong to a readable ACTIVE document. Any
-    mismatch between requested and found IDs raises ``ScopeNotFound`` for the whole request.
+    requested collection must be ACTIVE, readable by the identity (owner, TENANT or admin) and in
+    the tenant; every explicit version must exist, be in the tenant, belong to a readable ACTIVE
+    document. Any mismatch between requested and found IDs raises ``ScopeNotFound`` for the whole
+    request.
     """
     validate_search_command(command)
     if version_scope != command.version_scope:
@@ -291,9 +352,7 @@ def resolve_scope(
             session.scalars(
                 select(CollectionRow.id).where(
                     CollectionRow.id == any_(literal(list(collection_ids), _UUID_ARRAY)),
-                    CollectionRow.tenant_id == identity.tenant_id,
-                    collection_owner_predicate(identity),
-                    CollectionRow.lifecycle_status == CollectionStatus.ACTIVE.value,
+                    collection_search_predicate(identity),
                 )
             ).all()
         )
@@ -408,29 +467,49 @@ def _constrain[S: Select[Any]](scope: SearchScope, stmt: S) -> S:
         )
     if scope.collection_ids is not None:
         # One EXISTS over all requested collections: a document in several of them appears once.
+        # The document predicate above is independent: a readable collection never widens it.
         stmt = stmt.where(
-            exists(
-                select(CollectionDocumentRow.document_id)
-                .join(
-                    CollectionRow,
-                    and_(
-                        CollectionRow.tenant_id == CollectionDocumentRow.tenant_id,
-                        CollectionRow.id == CollectionDocumentRow.collection_id,
-                    ),
-                )
-                .where(
-                    CollectionDocumentRow.tenant_id == DocumentRow.tenant_id,
-                    CollectionDocumentRow.document_id == DocumentRow.id,
-                    CollectionDocumentRow.collection_id
-                    == any_(literal(list(scope.collection_ids), _UUID_ARRAY)),
-                    CollectionRow.lifecycle_status == CollectionStatus.ACTIVE.value,
-                    collection_owner_predicate(identity),
-                )
-                # Never correlate the collection tables to an enclosing query's FROM list.
-                .correlate_except(CollectionDocumentRow, CollectionRow)
-            )
+            collection_membership_exists(identity, scope.collection_ids, active_only=True)
         )
     return stmt
+
+
+def collection_membership_exists(
+    identity: IdentityContext,
+    collection_ids: Sequence[UUID],
+    *,
+    active_only: bool,
+) -> Exists:
+    """EXISTS: the enclosing document is a member of one of ``collection_ids`` the caller may read.
+
+    Correlates to the enclosing ``documents`` row. Every joined row is equated on ``tenant_id``.
+    ``active_only`` adds ``lifecycle_status = 'ACTIVE'`` on the collection (search); listings of
+    one collection by ID pass ``False``. This never grants document access: callers must also
+    apply ``document_read_predicate`` to the document row.
+    """
+    collection_term = (
+        collection_search_predicate(identity)
+        if active_only
+        else collection_read_predicate(identity)
+    )
+    return exists(
+        select(CollectionDocumentRow.document_id)
+        .join(
+            CollectionRow,
+            and_(
+                CollectionRow.tenant_id == CollectionDocumentRow.tenant_id,
+                CollectionRow.id == CollectionDocumentRow.collection_id,
+            ),
+        )
+        .where(
+            CollectionDocumentRow.tenant_id == DocumentRow.tenant_id,
+            CollectionDocumentRow.document_id == DocumentRow.id,
+            CollectionDocumentRow.collection_id == any_(literal(list(collection_ids), _UUID_ARRAY)),
+            collection_term,
+        )
+        # Never correlate the collection tables to an enclosing query's FROM list.
+        .correlate_except(CollectionDocumentRow, CollectionRow)
+    )
 
 
 def eligible_chunks_stmt(scope: SearchScope) -> Select[tuple[ChunkRow]]:

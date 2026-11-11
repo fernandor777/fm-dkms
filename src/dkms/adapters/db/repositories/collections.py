@@ -12,7 +12,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from dkms.adapters.db.models import CollectionDocumentRow, CollectionRow, DocumentRow
-from dkms.adapters.db.scope import collection_owner_predicate, document_write_predicate
+from dkms.adapters.db.scope import (
+    collection_owner_predicate,
+    collection_read_predicate,
+    document_read_predicate,
+    get_readable_collection_stmt,
+)
 from dkms.domain.identity import IdentityContext
 
 
@@ -84,8 +89,10 @@ class CollectionRepository:
 
 # ----------------------------------------------------------------------------- MVP-015
 #
-# Collection lifecycle and membership queries. Every query applies ``collection_owner_predicate``
-# (same tenant AND (owner OR same-tenant admin)). Nothing here commits.
+# Collection lifecycle and membership queries. Reads (by ID, listing, members) apply
+# ``collection_read_predicate`` (owner, TENANT or same-tenant admin). Mutations (lock, update,
+# archive, membership change) apply ``collection_owner_predicate`` (owner or same-tenant admin).
+# Nothing here commits.
 
 
 def _page_key_clause(after: tuple[datetime, uuid.UUID]) -> ColumnElement[bool]:
@@ -118,6 +125,16 @@ class CollectionLifecycleRepository:
             stmt = stmt.with_for_update()
         return self._session.scalars(stmt).first()
 
+    def get_readable(
+        self, identity: IdentityContext, collection_id: uuid.UUID
+    ) -> CollectionRow | None:
+        """The row when the caller may READ it (owner, TENANT or admin), in any lifecycle status.
+
+        Read only: no lock, and no mutation right is implied.
+        """
+        stmt = get_readable_collection_stmt(identity, collection_id)
+        return self._session.scalars(stmt).first()
+
     def add(self, row: CollectionRow) -> None:
         self._session.add(row)
         self._session.flush()
@@ -131,9 +148,12 @@ class CollectionLifecycleRepository:
         after: tuple[datetime, uuid.UUID] | None,
         limit: int,
     ) -> list[CollectionRow]:
-        """Manageable collections with one status, newest first. ``limit`` is the page size + 1."""
+        """Readable collections (own and TENANT-visible) with one status, newest first.
+
+        ``limit`` is the page size + 1.
+        """
         stmt = select(CollectionRow).where(
-            collection_owner_predicate(identity),
+            collection_read_predicate(identity),
             CollectionRow.lifecycle_status == status,
         )
         if context is not None:
@@ -152,13 +172,15 @@ class CollectionLifecycleRepository:
     def lock_document_for_attach(
         self, identity: IdentityContext, document_id: uuid.UUID
     ) -> tuple[uuid.UUID, str] | None:
-        """Document ID and lifecycle status under ``FOR SHARE`` when the caller may write it.
+        """Document ID and lifecycle status under ``FOR SHARE`` when the caller may READ it.
 
-        TENANT visibility grants no write, so a same-tenant reader gets None here.
+        Association needs document READ only (owner, TENANT or same-tenant admin); document write
+        is not required. A PRIVATE document of another user yields None. The collection side is
+        checked separately by the caller (manage: owner or same-tenant admin).
         """
         stmt = (
             select(DocumentRow.id, DocumentRow.lifecycle_status)
-            .where(DocumentRow.id == document_id, document_write_predicate(identity))
+            .where(DocumentRow.id == document_id, document_read_predicate(identity))
             .with_for_update(read=True)
         )
         row = self._session.execute(stmt).first()

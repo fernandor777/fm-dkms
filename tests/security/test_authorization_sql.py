@@ -5,13 +5,19 @@ builders in ``dkms.adapters.db.scope`` return exactly the rows that ``dkms.domai
 allows, for the tenant/owner/visibility/admin matrix. Also checks the compiled SQL structure
 (tenant comparison is a top-level AND term), the forged document/version pair, and the uniform
 404 body through an ASGI route that uses ``get_identity``.
+
+S11-011b adds a source guard: no module under ``src/dkms`` other than ``adapters/db/scope.py``
+may write an authorization predicate over ``owner_user_id`` or a TENANT ``visibility``. The
+pure mirror ``domain/authorization.py`` is the only exception (reference only, truth-table tested).
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Any
 
 import psycopg
@@ -28,6 +34,8 @@ from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList, True_
 import factories
 from dkms.adapters.db.scope import (
     collection_owner_predicate,
+    collection_read_predicate,
+    collection_search_predicate,
     document_read_predicate,
     document_write_predicate,
     get_owned_collection_stmt,
@@ -93,7 +101,7 @@ class Coll:
 
     @property
     def facts(self) -> CollectionFacts:
-        return CollectionFacts(self.tenant, self.owner)
+        return CollectionFacts(self.tenant, self.owner, PRIVATE)
 
 
 @dataclass(frozen=True)
@@ -346,8 +354,14 @@ def _mentions_tenant(term: Any) -> bool:
         (document_read_predicate, "documents"),
         (document_write_predicate, "documents"),
         (collection_owner_predicate, "collections"),
+        (collection_read_predicate, "collections"),
     ],
-    ids=["document_read", "document_write", "collection_owner"],
+    ids=[
+        "document_read",
+        "document_write",
+        "collection_owner",
+        "collection_read",
+    ],
 )
 @pytest.mark.parametrize("admin", [False, True], ids=["member", "admin"])
 def test_tenant_comparison_is_the_only_top_level_tenant_term(
@@ -477,3 +491,87 @@ def test_inaccessible_document_is_indistinguishable_from_missing(
     assert doc.title not in denied.text
     assert doc.tenant not in denied.text
     assert doc.title not in missing.text
+
+
+# --- S11-011b: one authority for owner/visibility predicates --------------------------------
+
+SRC_DKMS = Path(__file__).resolve().parents[2] / "src" / "dkms"
+SCOPE_MODULE = "adapters/db/scope.py"
+# Pure Python mirror of the SQL predicates: reference only, checked by the integration truth table
+# (tests/integration/test_tenant_visibility_predicates.py). It is the only other allowed place.
+REFERENCE_MIRROR_MODULES = frozenset({"domain/authorization.py"})
+INLINE_AUTHZ_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bowner_user_id\s*(==|!=)"),
+    re.compile(r"\bowner_user_id\s*=\s*[:%'\"]"),
+    re.compile(r"\bowner_user_id\s*\.\s*in_\("),
+    re.compile(r"\bvisibility\s*(==|!=|=)\s*[^\n]*\bTENANT\b"),
+)
+
+
+def _inline_authz_lines(text: str) -> list[int]:
+    """1-based line numbers that write an owner or TENANT-visibility predicate."""
+    hits: list[int] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if any(pattern.search(line) for pattern in INLINE_AUTHZ_PATTERNS):
+            hits.append(number)
+    return hits
+
+
+def test_inline_authz_detector_flags_predicates_and_ignores_constructors() -> None:
+    flagged = [
+        "stmt.where(DocumentRow.owner_user_id == identity.user_id)",
+        'text("SELECT 1 FROM d WHERE owner_user_id = :u")',
+        'text("WHERE owner_user_id = %s")',
+        "c.visibility == 'TENANT'",
+        "where(visibility = 'TENANT')",
+        "x = facts.visibility == DocumentVisibility.TENANT.value",
+        "CollectionRow.owner_user_id.in_(ids)",
+    ]
+    ignored = [
+        "DocumentRow(tenant_id=t, owner_user_id=owner_user_id, visibility=visibility)",
+        "    owner_user_id=identity.user_id,",
+        "visibility: Literal['PRIVATE', 'TENANT']",
+        "is_owner = identity.user_id == facts.owner_user_id",
+        "_COLLECTION_TENANT_VISIBILITY = 'TENANT'",
+    ]
+    for line in flagged:
+        assert _inline_authz_lines(line) == [1], line
+    for line in ignored:
+        assert _inline_authz_lines(line) == [], line
+
+
+def test_no_inline_owner_or_tenant_predicate_outside_scope_module() -> None:
+    """Fails when any src/dkms module, other than scope.py and the reference mirror, writes one."""
+    assert SRC_DKMS.is_dir(), SRC_DKMS
+    offenders: list[str] = []
+    scanned = 0
+    for path in sorted(SRC_DKMS.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        relative = path.relative_to(SRC_DKMS).as_posix()
+        if relative == SCOPE_MODULE or relative in REFERENCE_MIRROR_MODULES:
+            continue
+        scanned += 1
+        for number in _inline_authz_lines(path.read_text(encoding="utf-8")):
+            offenders.append(f"{relative}:{number}")
+    assert scanned > 20, "the guard must scan the whole package"
+    assert offenders == [], "authorization predicate outside scope.py: " + ", ".join(offenders)
+
+
+def test_scope_module_is_the_single_collection_predicate_authority() -> None:
+    scope_text = (SRC_DKMS / SCOPE_MODULE).read_text(encoding="utf-8")
+    assert scope_text.count("def collection_read_predicate(") == 1
+    assert scope_text.count("def collection_search_predicate(") == 1
+    assert scope_text.count("def collection_owner_predicate(") == 1
+    # The read predicate is the only place TENANT visibility grants collection access.
+    assert "CollectionRow.visibility == _COLLECTION_TENANT_VISIBILITY" in scope_text
+    assert scope_text.count("CollectionRow.visibility ==") == 1
+
+
+def test_collection_search_predicate_is_read_and_active_in_that_order() -> None:
+    """Search adds lifecycle ACTIVE after the same tenant-first read predicate (S11-011b)."""
+    identity = _identity("tenant-check", "user-check")
+    compiled = _literal_sql(collection_search_predicate(identity))
+    read_text = _literal_sql(collection_read_predicate(identity))
+    assert compiled == f"{read_text} AND collections.lifecycle_status = 'ACTIVE'"
+    assert compiled.startswith("collections.tenant_id = 'tenant-check' AND (")

@@ -307,14 +307,15 @@ class ReadService:
     def _check_collections(
         repo: ReadRepository, identity: IdentityContext, collection_ids: Sequence[UUID]
     ) -> None:
-        """Every requested collection must be manageable by the caller (else 404, identical body).
+        """Every requested collection must be readable by the caller (else 404, identical body).
 
-        Only then is an archived one a 409 (a known, authorized resource). All IDs are checked
-        before any document is read.
+        Readable means owner, TENANT-visible or same-tenant admin (S11-011b). Only then is an
+        archived one a 409 (a known, authorized resource). All IDs are checked before any document
+        is read. Document read access is still checked per row by the document query.
         """
         if not collection_ids:
             return
-        statuses = repo.manageable_collection_statuses(identity, collection_ids)
+        statuses = repo.readable_collection_statuses(identity, collection_ids)
         if any(collection_id not in statuses for collection_id in collection_ids):
             raise ReadError("COLLECTION_NOT_FOUND", 404, _COLLECTION_NOT_FOUND_DETAIL)
         if any(statuses[c] != CollectionStatus.ACTIVE.value for c in collection_ids):

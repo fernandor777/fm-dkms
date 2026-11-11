@@ -1,14 +1,17 @@
 """Collection lifecycle and membership service (plan 5.1, 7.1-7.3, MVP-015).
 
-Authorization model: collections are PRIVATE. Every collection operation requires the caller to be
-the owner or a same-tenant admin (``collection_owner_predicate``). A missing, other-tenant or
-not-manageable collection raises the same ``CollectionError`` body (COLLECTION_NOT_FOUND).
+Authorization model (S11-011b). Reads (get by ID, list, members) use ``collection_read_predicate``:
+owner, a TENANT-visible collection, or a same-tenant admin. Every mutation (rename, archive,
+attach, detach, visibility) uses ``collection_owner_predicate``: owner or same-tenant admin only.
+TENANT visibility grants no mutation right. A missing, other-tenant or not-permitted collection
+raises the same ``CollectionError`` body (COLLECTION_NOT_FOUND).
 
 Lock order (fixed, documented in docs/adr/007-collections.md):
 
 1. The collection row, ``SELECT ... FOR UPDATE`` with the owner/admin predicate. Every mutation
    that touches membership or lifecycle takes this lock first: attach, detach, archive, update.
-2. The document row, only for attach, ``SELECT ... FOR SHARE`` with ``document_write_predicate``.
+2. The document row, only for attach, ``SELECT ... FOR SHARE`` with ``document_read_predicate``
+   (association needs document READ; the collection must be manageable, step 1).
 
 Because archive and attach both take the collection row lock, an attach either commits before the
 archive (and the membership survives the archive) or observes ARCHIVED and fails with 409. No
@@ -395,11 +398,9 @@ class CollectionService:
     # ------------------------------------------------------------------ reads
 
     def get(self, identity: IdentityContext, collection_id: UUID) -> CollectionView | None:
-        """One manageable collection in any status. None when missing or not manageable."""
+        """One readable collection in any status. None when missing or not readable."""
         with self._session_factory.begin() as session:
-            row = CollectionLifecycleRepository(session).get_managed(
-                identity, collection_id, lock=False
-            )
+            row = CollectionLifecycleRepository(session).get_readable(identity, collection_id)
             view = None if row is None else _view(row)
         if view is None:
             self._recorder.record_denied(
@@ -420,7 +421,7 @@ class CollectionService:
         after: tuple[datetime, UUID] | None,
         limit: int,
     ) -> PageResult[CollectionView]:
-        """Manageable collections, newest first. ``limit`` is 1..100 (validated by the route)."""
+        """Readable collections (own and TENANT-visible), newest first. ``limit`` is 1..100."""
         with self._session_factory.begin() as session:
             rows = CollectionLifecycleRepository(session).page(
                 identity,
@@ -448,14 +449,15 @@ class CollectionService:
     ) -> PageResult[DocumentRecord]:
         """Member documents the caller may READ, newest first.
 
-        Collection access and document read access are independent: the document read policy
-        (owner, TENANT, or admin) is applied in the same query, and hidden members are simply
-        absent. No count of hidden documents is returned. Archived collections stay listable by ID.
+        The collection must be readable (owner, TENANT, or admin). Collection access and document
+        read access are independent: the document read policy (owner, TENANT, or admin) is applied
+        in the same query, and hidden members are simply absent. No count of hidden documents is
+        returned. Archived collections stay listable by ID.
         """
         with self._session_factory.begin() as session:
             session.execute(_read_only())
             repo = CollectionLifecycleRepository(session)
-            if repo.get_managed(identity, collection_id, lock=False) is None:
+            if repo.get_readable(identity, collection_id) is None:
                 manageable = False
                 rows: list[DocumentPageRow] = []
                 items: tuple[DocumentRecord, ...] = ()
