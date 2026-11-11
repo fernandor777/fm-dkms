@@ -431,3 +431,8 @@ Fixed along the way: ci-ml-eval.sh and ci-ml-integration.sh teardown did not pas
 OPEN before real use (docs/supply-chain/triage.md): bump the Python 3.12.14 base image to a patched 3.12.x (Critical/High fixes exist); replace the stale nginx-unprivileged digest (212 Critical/High records, 201 with a fix); psycopg is LGPL-3.0 (review before redistributing images). Accepted for the synthetic pilot: Debian packages with no fix, ffmpeg bundled in opencv-python-headless (not decoded by the product, unverified), pip in runtime images.
 Not run / not proven: real S3 provider (IAM, encryption at rest, TLS, durability, retention); TLS; a real authentication provider (the test stub is not authentication); GitHub Actions workflow; make test-ml after the compose hardening (only test-ml-integration was rerun); the dev compose stack at runtime with cap_drop; upload scanning/quarantine and backup/restore evidence (required if real or government data is used).
 Next: MVP-033 (operations, demo and CLI handoff). The MVP cannot be called complete: MVP-033 is not done and the real-provider smoke is deferred.
+
+## Stage 1.1 (planned)
+
+Issue: S11-000a — Status: ACCEPTED (driver reviewed diff; make check exit 0)
+Next: S11-000b
