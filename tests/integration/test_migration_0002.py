@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0006_upload_idempotency"
+HEAD_REVISION = "0007_collection_visibility"
 PREVIOUS_REVISION = "0001_documents_uploads_audit"
 MIGRATION_SQL = Path(__file__).resolve().parents[2] / "migrations" / "sql" / "0002_collections.sql"
 MEMBERSHIP_COUNT = (
@@ -415,7 +415,7 @@ def test_non_null_parent_is_rejected(migrated_db: DatabaseTarget) -> None:
         conn.rollback()
 
 
-@pytest.mark.parametrize("visibility", ["TENANT", "PUBLIC", "private"])
+@pytest.mark.parametrize("visibility", ["PUBLIC", "private", "tenant"])
 def test_non_private_visibility_is_rejected(migrated_db: DatabaseTarget, visibility: str) -> None:
     with connect(migrated_db.migrator_dsn) as conn:
         with pytest.raises(CheckViolation, match="ck_collections_visibility"):
@@ -640,7 +640,6 @@ COLLECTION_IDENTITY_UPDATES: list[tuple[str, Any]] = [
     ("created_by", "mallory"),
     ("created_at", datetime(2000, 1, 1, tzinfo=UTC)),
     ("parent_id", "new-id"),
-    ("visibility", "TENANT"),
 ]
 
 
@@ -721,11 +720,9 @@ def test_runtime_can_update_whitelisted_collection_fields(migrated_db: DatabaseT
 
 @pytest.mark.parametrize(
     "column",
-    ["owner_user_id", "visibility", "parent_id", "created_by", "tenant_id", "id", "created_at"],
+    ["owner_user_id", "parent_id", "created_by", "tenant_id", "id", "created_at"],
 )
-def test_runtime_cannot_update_identity_or_visibility(
-    migrated_db: DatabaseTarget, column: str
-) -> None:
+def test_runtime_cannot_update_identity_fields(migrated_db: DatabaseTarget, column: str) -> None:
     t = tenant()
     coll = seeded_collection(migrated_db, t)
     value: Any = uuid.uuid4() if column in ("parent_id", "id") else "x"

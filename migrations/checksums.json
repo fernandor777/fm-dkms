@@ -5,10 +5,12 @@
   "sql/0004_publication_lock.sql": "8c1721d18c7ae84e3192f40339a69585788c1cd568a6a61d003a4ea9a9722a73",
   "sql/0005_generation_embedding_status.sql": "9f4d36920d3c5d98080dec4b7088349c1a60c755894c85f88bcf9165943017ba",
   "sql/0006_upload_idempotency.sql": "330ba54aa1a39bfb2bf76ff33cf5687779fd04aee7e274e0417e2fc8313fbb25",
+  "sql/0007_collection_visibility.sql": "4ca2a91777b44850af1e55aa30eba6bc85716788a08afd49daf2f2801681605c",
   "versions/0001_documents_uploads_audit.py": "795c9fb12206f7c177d78c94471046706d969f90b2bf3dd88691858e869aea75",
   "versions/0002_collections.py": "6c6c06a9b630da6591d49a1736dea8a0013c18e4e3b04df43ae869b5b6bf284b",
   "versions/0003_index_pipeline.py": "ec5072b4fdd905cc9214638df59e670c08644f855ea81311bdcab771d1aaf7c2",
   "versions/0004_publication_lock.py": "4cbc8f9be4356f3ed464eff80a8891e19cc994bcc41f779504ef42bbc53b37e9",
   "versions/0005_generation_embedding_status.py": "44d9a02e5f9549654e5a2e3dc83d85cdadfedfe827763e9d7f9e6f2804cc7494",
-  "versions/0006_upload_idempotency.py": "c0ee1f5e295e59854c4eb22b2c2cce17386b2f269244cd0c9f5eaf567c446d46"
+  "versions/0006_upload_idempotency.py": "c0ee1f5e295e59854c4eb22b2c2cce17386b2f269244cd0c9f5eaf567c446d46",
+  "versions/0007_collection_visibility.py": "4f6a46bfa8eb92dff904adf88f4d9f8174bda2e80b7d4fda952175d6323d239c"
 }

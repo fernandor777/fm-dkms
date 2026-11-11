@@ -486,3 +486,10 @@ Files: src/dkms/telemetry/metrics.py (dkms_dead_jobs_total{error_code} closed se
 Note: the per-metric series test bound moved from 16 to MAX_SERIES_PER_METRIC (64); the dead-job label set exceeds 16 values.
 Validation: make check exit 0; make test-unit exit 0 (1893 passed); make test-integration exit 0 (773 passed, 1 deselected).
 Next: S11-011a (migration 0007 collections visibility; Haiku high).
+
+Issue: S11-011a — Status: ACCEPTED (driver reviewed migration scope and naming)
+Files: migrations/sql/0007_collection_visibility.sql, migrations/versions/0007_collection_visibility.py, migrations/checksums.json, tests/integration/test_migration_0007.py, HEAD pins (conftest and test_migration_0001/0003/0005/0006), test_migration_0002.py (TENANT cases moved to 0007).
+Deviation accepted: revision is 0007_collection_visibility (not 0007_collection_tenant_visibility), because alembic_version.version_num is varchar(32).
+Decisions: collections.visibility CHECK becomes PRIVATE or TENANT; the identity guard now allows visibility changes only between PRIVATE and TENANT and still blocks id, tenant_id, owner_user_id, created_by, created_at, parent_id; name stays writable as before; GRANT UPDATE (visibility) to dkms_runtime added; downgrade refuses while any TENANT collection exists and changes nothing.
+Validation: migration_checksums --check exit 0; make check exit 0; make repo-checks exit 0 (8/8); make test-integration exit 0 (794 passed; 23 in test_migration_0007).
+Next: S11-011b (predicate consolidation, Haiku high; driver reviews the SQL).

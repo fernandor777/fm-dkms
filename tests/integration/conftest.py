@@ -32,7 +32,7 @@ from dkms.config import Settings
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = REPO_ROOT / "alembic.ini"
 REQUIRED_ENV = ("DKMS_TEST_DATABASE_URL", "DKMS_TEST_RUNTIME_DATABASE_URL")
-HEAD_REVISION = "0006_upload_idempotency"
+HEAD_REVISION = "0007_collection_visibility"
 
 
 @dataclass(frozen=True)

@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0006_upload_idempotency"
+HEAD_REVISION = "0007_collection_visibility"
 PREVIOUS_REVISION = "0005_generation_embedding_status"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]
 Conn = psycopg.Connection[Any]
@@ -241,6 +241,8 @@ def test_downgrade_refuses_while_a_superseded_key_epoch_exists(
 
     assert downgrade.returncode != 0
     assert "superseded key epochs" in downgrade.stderr
+    assert current_versions(empty_db.migrator_dsn) == [HEAD_REVISION]
+    # One alembic run is one transaction: the 0007 step is rolled back with the 0006 refusal.
     assert current_versions(empty_db.migrator_dsn) == [HEAD_REVISION]
     assert NEW_COLUMNS <= upload_columns(empty_db.migrator_dsn)
     assert snapshot(empty_db.migrator_dsn) == before
