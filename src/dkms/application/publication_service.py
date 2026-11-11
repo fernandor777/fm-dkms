@@ -198,6 +198,10 @@ class PublicationService:
             != 1
         ):
             raise PublicationDenied(GENERATION_MISMATCH)
+        # S11-012c (ADR-014 decision 2): COMPLETE status row, generation's own profile, this
+        # transaction. A failed insert raises and rolls back everything; zero rows is a denial.
+        if repo.insert_complete_status(tenant_id=tenant, generation_id=generation["id"]) != 1:
+            raise PublicationDenied(GENERATION_MISMATCH)
         if (
             repo.activate_version(
                 tenant_id=tenant,

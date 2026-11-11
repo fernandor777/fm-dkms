@@ -16,12 +16,14 @@ from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import Select, and_, func, select, true
+from sqlalchemy import Select, Text, and_, column, func, select, table, true
+from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Session
 
 from dkms.adapters.db.models import (
     ChunkEmbeddingRow,
     ChunkRow,
+    DocumentVersionRow,
     EmbeddingProfileRow,
     IndexGenerationRow,
 )
@@ -39,6 +41,16 @@ __all__ = [
 ]
 
 VECTOR_CANDIDATE_LIMIT: Final = 50
+
+# Read-only column view of ``generation_embedding_status`` (migration 0005). Only the columns the
+# semantic join needs are named; there is no ORM mapping for the table in this ticket.
+_GENERATION_STATUS = table(
+    "generation_embedding_status",
+    column("tenant_id", Text),
+    column("index_generation_id", PgUUID(as_uuid=True)),
+    column("embedding_profile_id", PgUUID(as_uuid=True)),
+    column("state", Text),
+)
 
 
 @dataclass(frozen=True)
@@ -92,8 +104,11 @@ def vector_candidates_stmt(
     """Exact cosine nearest chunks inside ``scope`` under one embedding profile.
 
     Built on ``eligible_chunks_stmt(scope)``. The join to ``chunk_embeddings`` requires the same
-    tenant, chunk and profile, and the generation must have been built with that profile. Ordering
-    is ``distance ASC, chunk_id ASC``; the LIMIT applies to already-scoped rows only.
+    tenant, chunk and profile, and the generation must have been built with that profile. The join
+    to ``generation_embedding_status`` (S11-012c, ADR-014 decision 2) requires the COMPLETE row of
+    the active generation for that profile, so a READY generation without a COMPLETE row is never
+    a semantic candidate. Keyword and identifier branches do not use this join. Ordering is
+    ``distance ASC, chunk_id ASC``; the LIMIT applies to already-scoped rows only.
     """
     distance = ChunkEmbeddingRow.embedding.cosine_distance(list(query_vector))
     return (
@@ -104,6 +119,17 @@ def vector_candidates_stmt(
                 ChunkEmbeddingRow.tenant_id == ChunkRow.tenant_id,
                 ChunkEmbeddingRow.chunk_id == ChunkRow.id,
                 ChunkEmbeddingRow.embedding_profile_id == embedding_profile_id,
+            ),
+        )
+        .join(
+            _GENERATION_STATUS,
+            and_(
+                _GENERATION_STATUS.c.tenant_id == ChunkRow.tenant_id,
+                _GENERATION_STATUS.c.tenant_id == DocumentVersionRow.tenant_id,
+                _GENERATION_STATUS.c.index_generation_id
+                == DocumentVersionRow.active_index_generation_id,
+                _GENERATION_STATUS.c.embedding_profile_id == embedding_profile_id,
+                _GENERATION_STATUS.c.state == "COMPLETE",
             ),
         )
         .where(IndexGenerationRow.embedding_profile_id == embedding_profile_id)

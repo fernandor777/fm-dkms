@@ -455,3 +455,9 @@ Design beyond brief (accepted): backfill aborts on any READY generation with mis
 Validation: make check exit 0 (worker run); make test-integration exit 0 (735 passed, 1 deselected); test_migration_0005.py 6 passed; checksums --check ok (10 entries).
 Open for S11-012c: a BUILDING or FAILED generation with a status row must have that row deleted before the generation; the status row FK has no cascade.
 Next: S11-012c (publication and search on the published-generation join, Haiku high).
+
+Issue: S11-012c — Status: ACCEPTED (driver reviewed publication order and search join)
+Files: src/dkms/adapters/db/repositories/publication.py (insert_complete_status), src/dkms/application/publication_service.py (one insert inside the fenced transaction, after READY and before activation), src/dkms/adapters/db/postgres_vector.py (COMPLETE join in semantic candidates only), tests/integration/test_generation_status_publication.py (5 tests).
+Design decision: no code path deletes index_generations rows (grep: none), so the cleanup requirement is moot and no DELETE grant was added to dkms_runtime. Revisit if a generation-delete path is ever added.
+Validation: make check exit 0; make test-integration exit 0 (740 passed, 1 deselected); make repo-checks exit 0 (8/8); no OpenAPI change.
+Next: S11-013a (poison-job fixture, Haiku high).

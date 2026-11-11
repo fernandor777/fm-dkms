@@ -139,6 +139,19 @@ WHERE tenant_id = :tenant_id
   AND status = 'BUILDING'
 """
 
+# S11-012c (ADR-014 decision 2): the COMPLETE status row of a generation that has just become READY
+# in this transaction. The profile is read from the generation row itself, never from the caller,
+# and the READY guard makes the insert fail (zero rows) if the generation is not READY here.
+_INSERT_COMPLETE_STATUS_SQL: Final = """
+INSERT INTO generation_embedding_status
+  (tenant_id, index_generation_id, embedding_profile_id, state, embedding_count, completed_at)
+SELECT g.tenant_id, g.id, g.embedding_profile_id, 'COMPLETE', g.chunk_count, clock_timestamp()
+FROM index_generations g
+WHERE g.tenant_id = :tenant_id
+  AND g.id = :generation_id
+  AND g.status = 'READY'
+"""
+
 _ACTIVATE_VERSION_SQL: Final = """
 UPDATE document_versions
 SET active_index_generation_id = :generation_id,
@@ -339,6 +352,15 @@ class PublicationRepository:
                     "claim_generation": claim_generation,
                     "chunk_count": chunk_count,
                 },
+            )
+        )
+
+    def insert_complete_status(self, *, tenant_id: str, generation_id: uuid.UUID) -> int:
+        """Insert the one COMPLETE row (own profile, chunk count, now). Rows changed: 1 or 0."""
+        return _rowcount(
+            self._session.execute(
+                text(_INSERT_COMPLETE_STATUS_SQL),
+                {"tenant_id": tenant_id, "generation_id": generation_id},
             )
         )
 
