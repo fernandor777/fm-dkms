@@ -27,6 +27,7 @@ from dkms.application.job_queue import WORKER_CRASH_LOOP_CODE
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import SearchCommand, SearchFilters
 from dkms.ports.object_store import ObjectStore
+from dkms.telemetry.metrics import DEAD_JOBS_TOTAL
 from integration.helpers_indexing import Env, db_engine  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -238,3 +239,50 @@ def test_failure_reported_at_the_cap_keeps_its_own_code(
     assert version["error_code"] == "PARSER_TIMEOUT"
     audit = _job_dead_audit(env, doc.tenant)
     assert [entry["metadata"] for entry in audit] == [{"code": "PARSER_TIMEOUT", "attempts": 1}]
+
+
+# -- S11-013e: dead-job counter ---------------------------------------------------------------
+
+
+def test_dead_job_counter_increments_once_per_reaped_job(env: Env) -> None:
+    doc = env.new_document()
+    v1 = env.add_version(doc)
+    job = env.add_job(doc, v1)
+    _crash_on_every_attempt(env, job)
+    before = DEAD_JOBS_TOTAL.value({"error_code": WORKER_CRASH_LOOP_CODE})
+
+    assert env.queue.reap(limit=10) == 1
+    assert env.queue.reap(limit=10) == 0
+    assert env.queue.reap(limit=10) == 0
+
+    assert DEAD_JOBS_TOTAL.value({"error_code": WORKER_CRASH_LOOP_CODE}) - before == 1
+
+
+def test_dead_job_counter_counts_worker_terminal_failure_at_the_cap_only(env: Env) -> None:
+    doc = env.new_document()
+    v1 = env.add_version(doc)
+    job = env.add_job(doc, v1)
+    _set_max_attempts(env, job, 2)
+    before_dead = DEAD_JOBS_TOTAL.value({"error_code": "PARSE_TIMEOUT"})
+
+    # First failure is retryable and attempts remain: RETRY_WAIT, not DEAD, not counted.
+    lease = env.queue.claim("reporter-1", lease_seconds=300)
+    assert lease is not None and lease.job_id == job
+    env.queue.fail(lease, code="PARSE_TIMEOUT", retryable=True)
+    assert _job_row(env, job)["status"] == "RETRY_WAIT"
+    assert DEAD_JOBS_TOTAL.value({"error_code": "PARSE_TIMEOUT"}) - before_dead == 0
+
+    # Second failure exhausts the cap: DEAD, counted once under the recorded code.
+    with env.engine.begin() as conn:  # the retry delay is random: move the due time into the past
+        conn.execute(
+            text(
+                "UPDATE processing_jobs SET next_attempt_at = clock_timestamp() - interval "
+                "'1 second' WHERE id = :j"
+            ),
+            {"j": job},
+        )
+    lease = env.queue.claim("reporter-2", lease_seconds=300)
+    assert lease is not None and lease.job_id == job
+    env.queue.fail(lease, code="PARSE_TIMEOUT", retryable=True)
+    assert _job_row(env, job)["status"] == "DEAD"
+    assert DEAD_JOBS_TOTAL.value({"error_code": "PARSE_TIMEOUT"}) - before_dead == 1

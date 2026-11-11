@@ -54,6 +54,7 @@ from dkms.domain.documents import UploadOperationStatus, ValidatedUpload
 from dkms.domain.identity import IdentityContext
 from dkms.domain.indexing import VersionIndexStatus
 from dkms.ports.object_store import ObjectStore, StorageConflict, StorageError, StorageUnavailable
+from dkms.telemetry.metrics import count_idempotency_conflict
 
 LEASE_SECONDS: Final = 15 * 60
 DEFAULT_LEASE_REFRESH_MARGIN: Final = timedelta(seconds=60)
@@ -172,6 +173,7 @@ def accepted_body(
 
 def in_progress_error(remaining: timedelta) -> UploadError:
     seconds = max(1, math.ceil(remaining.total_seconds()))
+    count_idempotency_conflict(CODE_UPLOAD_IN_PROGRESS)
     return UploadError(
         CODE_UPLOAD_IN_PROGRESS,
         409,
@@ -185,6 +187,7 @@ def key_abandoned_error() -> UploadError:
 
     No Retry-After: retrying the same key can never succeed, so the client must use a new key.
     """
+    count_idempotency_conflict(CODE_UPLOAD_KEY_ABANDONED)
     return UploadError(
         CODE_UPLOAD_KEY_ABANDONED,
         409,
@@ -194,6 +197,7 @@ def key_abandoned_error() -> UploadError:
 
 
 def key_reused_error() -> UploadError:
+    count_idempotency_conflict(CODE_IDEMPOTENCY_KEY_REUSED)
     return UploadError(
         CODE_IDEMPOTENCY_KEY_REUSED,
         409,
@@ -203,6 +207,7 @@ def key_reused_error() -> UploadError:
 
 def digest_mismatch_error() -> UploadError:
     """A fresh request whose Content-Digest does not match its own file (no key exists yet)."""
+    count_idempotency_conflict(CODE_VALIDATION_ERROR)
     return UploadError(
         CODE_VALIDATION_ERROR,
         422,

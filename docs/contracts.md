@@ -1723,7 +1723,10 @@ Query text, titles, filenames, headers and SQL binds are never written to audit 
   (`request_id`, `reason`), `metrics_snapshot` (worker only, structured `metrics`).
 - **Metrics (in-process; no exposition endpoint yet):** `dkms_jobs{state}` (`queued`, `dead`),
   `dkms_lease_lost_total`, `dkms_pipeline_duration_seconds{outcome}`, `dkms_upload_failures_total{reason}`,
-  `dkms_search_failures_total{reason}`, `dkms_search_latency_seconds{mode}`, `dkms_audit_write_failures_total`.
+  `dkms_search_failures_total{reason}`, `dkms_search_latency_seconds{mode}`, `dkms_audit_write_failures_total`,
+  `dkms_dead_jobs_total{error_code}` (jobs marked DEAD, counted after commit; codes outside the declared set
+  count as `OTHER`), `dkms_idempotency_conflicts_total{reason}` (`IDEMPOTENCY_KEY_REUSED`, `UPLOAD_IN_PROGRESS`,
+  `UPLOAD_KEY_ABANDONED`, `VALIDATION_ERROR` for a digest mismatch; successful replays are not counted).
   Label values are the closed sets declared in `src/dkms/telemetry/metrics.py`. Tenant, user, document,
   version, job and request IDs are never labels.
 

@@ -31,6 +31,7 @@ from dkms.domain import ValidationError, audit, validate_opaque_id
 from dkms.domain.identity import SYSTEM_WORKER_USER_ID
 from dkms.domain.indexing import VersionIndexStatus
 from dkms.domain.jobs import JobLease, JobStatus, JobStep
+from dkms.telemetry.metrics import count_dead_job
 
 __all__ = [
     "LEASE_EXPIRED_CODE",
@@ -206,6 +207,7 @@ class JobQueue:
     def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None:
         """Record a typed failure. Raises ``LeaseLost`` and changes nothing for a stale worker."""
         _validate_code(code)
+        dead = False
         with self._uow.transaction() as session:
             repo = JobRepository(session)
             job = repo.lock_fenced_job(lease)
@@ -240,6 +242,7 @@ class JobQueue:
                     code=code,
                     attempts=job["attempts"],
                 )
+                dead = True
             if decision.version_status is not None:
                 repo.set_version_failure(
                     tenant_id=lease.tenant_id,
@@ -247,6 +250,9 @@ class JobQueue:
                     index_status=decision.version_status.value,
                     code=code,
                 )
+        if dead:
+            # Counted after the DEAD transition committed (S11-013e).
+            count_dead_job(code)
 
     def reap(self, *, limit: int = 10) -> int:
         """Terminalize up to ``limit`` expired LEASED jobs at their attempt cap (plan 8.2).
@@ -296,4 +302,7 @@ class JobQueue:
                     index_status=VersionIndexStatus.FAILED.value,
                     code=WORKER_CRASH_LOOP_CODE,
                 )
-            return True
+        # Reached only after the reaper transaction committed: a rolled-back pass never counts
+        # (S11-013e).
+        count_dead_job(WORKER_CRASH_LOOP_CODE)
+        return True

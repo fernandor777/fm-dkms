@@ -9,12 +9,15 @@ the declared sets.
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import prod
 from typing import Any, Final
+
+logger = logging.getLogger(__name__)
 
 FORBIDDEN_LABEL_TOKENS: Final[frozenset[str]] = frozenset(
     {"tenant", "user", "document", "version", "job", "request", "id"}
@@ -348,6 +351,107 @@ SEARCH_LATENCY_SECONDS: Final = REGISTRY.histogram(
 AUDIT_WRITE_FAILURES_TOTAL: Final = REGISTRY.counter(
     "dkms_audit_write_failures_total", "Audit writes that failed on a read or search path."
 )
+
+# Closed set of error codes a job can be dead-lettered with (S11-013e). Every value a producer can
+# record must be listed here or it is counted as OTHER. Producers: the reaper (WORKER_CRASH_LOOP,
+# LEASE_EXPIRED), parsing (ParseErrorCode), indexing and worker handlers, and publication
+# (PUBLICATION_<denial code>). Keep this in sync with those modules; tests check the coverage.
+DEAD_JOB_OTHER_CODE: Final = "OTHER"
+DEAD_JOB_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {
+        "WORKER_CRASH_LOOP",
+        "LEASE_EXPIRED",
+        # Parsing (adapters/parsing/text.py ParseErrorCode)
+        "UNSUPPORTED_MIME_TYPE",
+        "INVALID_UTF8",
+        "NUL_BYTE",
+        "CONTROL_CHARACTER",
+        "EMPTY_TEXT",
+        "TEXT_TOO_LARGE",
+        "ENCRYPTED_DOCUMENT",
+        "CORRUPT_DOCUMENT",
+        "TOO_MANY_PAGES",
+        "DOCX_LIMIT_EXCEEDED",
+        "NO_EXTRACTABLE_TEXT",
+        "OCR_UNAVAILABLE",
+        "PARSE_TIMEOUT",
+        "PARSE_RESOURCE_LIMIT",
+        "PARSE_CHILD_FAILED",
+        "MODEL_ARTIFACT_UNAVAILABLE",
+        "PARSE_INTERRUPTED",
+        # Indexing and worker handlers
+        "SOURCE_UNAVAILABLE",
+        "SOURCE_HASH_MISMATCH",
+        "STORAGE_UNAVAILABLE",
+        "ARTIFACT_WRITE_FAILED",
+        "JOB_INTERRUPTED",
+        "EMBEDDING_PROFILE_MISSING",
+        "EMBEDDING_PROFILE_MISMATCH",
+        "EMBEDDING_UNAVAILABLE",
+        "EMBEDDING_INPUT_INVALID",
+        "EMBEDDING_OUTPUT_INVALID",
+        "TOO_MANY_CHUNKS",
+        "STAGING_COUNT_MISMATCH",
+        "PIPELINE_NOT_IMPLEMENTED",
+        "LEASE_LOST",
+        "PUBLICATION_PENDING",
+        "HANDLER_RETURNED",
+        "INTERNAL_ERROR",
+        # Publication denials (application/publication_service.py), prefixed PUBLICATION_
+        "PUBLICATION_GENERATION_MISMATCH",
+        "PUBLICATION_COUNT_MISMATCH",
+        "PUBLICATION_PROFILE_MISMATCH",
+        "PUBLICATION_HASH_MISMATCH",
+        "PUBLICATION_FINGERPRINT_MISMATCH",
+        "PUBLICATION_VERSION_STATE",
+        "PUBLICATION_INTEGRITY",
+    }
+)
+DEAD_JOBS_TOTAL: Final = REGISTRY.counter(
+    "dkms_dead_jobs_total",
+    "Processing jobs marked DEAD, by the error code recorded on the job.",
+    _labels(error_code=tuple(sorted(DEAD_JOB_ERROR_CODES | {DEAD_JOB_OTHER_CODE}))),
+)
+# Reasons are the public idempotency error codes produced by upload_protocol (S11-013e). Successful
+# replays are never counted here.
+IDEMPOTENCY_CONFLICTS_TOTAL: Final = REGISTRY.counter(
+    "dkms_idempotency_conflicts_total",
+    "Idempotent upload requests refused with a conflict or digest mismatch, by reason.",
+    _labels(
+        reason=(
+            "IDEMPOTENCY_KEY_REUSED",
+            "UPLOAD_IN_PROGRESS",
+            "UPLOAD_KEY_ABANDONED",
+            "VALIDATION_ERROR",
+        )
+    ),
+)
+
+
+def dead_job_error_label(code: str) -> str:
+    """The bounded ``error_code`` label for a recorded job code. Unknown codes map to OTHER."""
+    return code if code in DEAD_JOB_ERROR_CODES else DEAD_JOB_OTHER_CODE
+
+
+def inc_bounded(counter: Counter, labels: LabelSet) -> None:
+    """Increment a counter and never raise. A label the guard rejects is logged at debug level.
+
+    Only the metric name is logged: the rejected value is never written to a log line.
+    """
+    try:
+        counter.inc(labels)
+    except ValueError:
+        logger.debug("metric label rejected metric=%s", counter.name)
+
+
+def count_dead_job(code: str) -> None:
+    """Count one job marked DEAD with ``code``. Call only after the DEAD transition committed."""
+    inc_bounded(DEAD_JOBS_TOTAL, {"error_code": dead_job_error_label(code)})
+
+
+def count_idempotency_conflict(reason: str) -> None:
+    """Count one refused idempotent upload request with a bounded ``reason``."""
+    inc_bounded(IDEMPOTENCY_CONFLICTS_TOTAL, {"reason": reason})
 
 
 def flat_snapshot(registry: MetricsRegistry | None = None) -> dict[str, float]:

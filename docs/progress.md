@@ -480,3 +480,9 @@ Decisions: key epoch per user choice (expired key starts epoch+1; old row kept a
 Limitations (recorded): (1) migration 0006 downgrade refuses while any key_epoch > 1 row exists, so 0006 is reversible only in that case; this is a deliberate refusal, not data loss. (2) A retry that rebuilds the multipart body with a new boundary gets 409 IDEMPOTENCY_KEY_REUSED when it sends the new digest; documented in contracts.md. Guard trigger does not yet cover the new columns (runtime has no UPDATE grant on them; optional hardening).
 Validation: migration_checksums --check exit 0 (12 entries); make check exit 0; make test-unit exit 0 (1869 passed); make test-integration exit 0 (770 passed, 1 deselected); make repo-checks exit 0 (8/8; OpenAPI unchanged).
 Next: S11-011a (migration 0007 tenant visibility; plan numbers shift by one).
+
+Issue: S11-013e — Status: ACCEPTED (driver reviewed metric definitions and cardinality)
+Files: src/dkms/telemetry/metrics.py (dkms_dead_jobs_total{error_code} closed set with OTHER; dkms_idempotency_conflicts_total{reason}; non-raising inc_bounded), src/dkms/application/job_queue.py and upload_protocol.py (increments after commit / in error factories), docs/contracts.md (metrics list), telemetry and integration tests.
+Note: the per-metric series test bound moved from 16 to MAX_SERIES_PER_METRIC (64); the dead-job label set exceeds 16 values.
+Validation: make check exit 0; make test-unit exit 0 (1893 passed); make test-integration exit 0 (773 passed, 1 deselected).
+Next: S11-011a (migration 0007 collections visibility; Haiku high).

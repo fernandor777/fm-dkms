@@ -33,7 +33,11 @@ from dkms.application.read_service import ReadService
 from dkms.application.version_service import VersionService
 from dkms.config import Settings
 from dkms.main import create_app
-from dkms.telemetry.metrics import AUDIT_WRITE_FAILURES_TOTAL, UPLOAD_FAILURES_TOTAL
+from dkms.telemetry.metrics import (
+    AUDIT_WRITE_FAILURES_TOTAL,
+    IDEMPOTENCY_CONFLICTS_TOTAL,
+    UPLOAD_FAILURES_TOTAL,
+)
 from fixtures.uploads.builders import CONTENT_TYPE, upload_body
 
 pytestmark = pytest.mark.integration
@@ -420,6 +424,29 @@ def test_upload_rejections_are_audited_and_counted(env: Env) -> None:
 
     assert UPLOAD_FAILURES_TOTAL.value({"reason": "validation"}) - validation_before == 1
     assert UPLOAD_FAILURES_TOTAL.value({"reason": "conflict"}) - conflict_before == 1
+
+
+def test_idempotency_conflict_counter_counts_reuse_once_and_not_successful_replays(
+    env: Env,
+) -> None:
+    """S11-013e: same key and different payload counts once; a successful replay never counts."""
+    app = env.app()
+    reused_before = IDEMPOTENCY_CONFLICTS_TOTAL.value({"reason": "IDEMPOTENCY_KEY_REUSED"})
+    key = f"metric-{uuid4().hex[:16]}"
+
+    first = env.upload(app, key=key)
+    assert first.status_code == 202, first.text
+    replay = env.upload(app, key=key)
+    assert replay.status_code == 202, replay.text
+    assert replay.headers.get("Idempotent-Replayed") == "true"
+    assert IDEMPOTENCY_CONFLICTS_TOTAL.value({"reason": "IDEMPOTENCY_KEY_REUSED"}) == reused_before
+
+    reused = env.upload(app, key=key, file_bytes=b"different content entirely\n")
+    assert reused.status_code == 409, reused.text
+    assert reused.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert (
+        IDEMPOTENCY_CONFLICTS_TOTAL.value({"reason": "IDEMPOTENCY_KEY_REUSED"}) - reused_before == 1
+    )
 
 
 def test_upload_rejection_audit_failure_only_logs(

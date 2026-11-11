@@ -232,6 +232,8 @@ def test_snapshot_of_predefined_registry_is_serialisable(reset_global: None) -> 
         "dkms_search_failures_total",
         "dkms_search_latency_seconds",
         "dkms_audit_write_failures_total",
+        "dkms_dead_jobs_total",
+        "dkms_idempotency_conflicts_total",
     }
 
 
@@ -247,6 +249,15 @@ EXPECTED_PREDEFINED: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "dkms_search_latency_seconds": {"mode": ("keyword", "semantic", "hybrid")},
     "dkms_audit_write_failures_total": {},
+    "dkms_dead_jobs_total": {"error_code": tuple(sorted(m.DEAD_JOB_ERROR_CODES | {"OTHER"}))},
+    "dkms_idempotency_conflicts_total": {
+        "reason": (
+            "IDEMPOTENCY_KEY_REUSED",
+            "UPLOAD_IN_PROGRESS",
+            "UPLOAD_KEY_ABANDONED",
+            "VALIDATION_ERROR",
+        ),
+    },
 }
 
 
@@ -264,7 +275,7 @@ def test_predefined_metrics_match_the_specified_names_and_labels() -> None:
 def test_predefined_label_combinations_are_small_and_id_free(name: str) -> None:
     metric = m.REGISTRY.metrics()[name]
     combos = list(metric.labels.all_combinations())
-    assert 1 <= len(combos) <= 16
+    assert 1 <= len(combos) <= m.MAX_SERIES_PER_METRIC
     for combo in combos:
         for label in combo:
             assert not m._label_name_is_forbidden(label)
