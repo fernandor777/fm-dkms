@@ -448,3 +448,10 @@ Files: docs/adr/014-stage11-as-built-mapping.md
 Decisions: generation lifecycle kept as BUILDING/READY/FAILED with ACTIVE derived from the pointer; generation_embedding_status table added in 0005; upload_operations kept with added columns; WORKER_CRASH_LOOP for dead jobs; new search_vector_simple column; user decision: migrations 0005+ are reversible (supersedes ADR-003 for them only).
 Validation: documentation only; no code or schema change. make check not rerun for this docs-only commit.
 Next: S11-012b (migration 0005, Haiku high, driver reviews SQL).
+
+Issue: S11-012b — Status: ACCEPTED (driver reviewed SQL, checksums and tests)
+Files: migrations/sql/0005_generation_embedding_status.sql, migrations/versions/0005_generation_embedding_status.py, migrations/checksums.json (2 additions; no released digest changed), tests/integration/test_migration_0005.py, HEAD_REVISION bumped in tests/integration/{conftest.py,test_migration_0001..0003.py}.
+Design beyond brief (accepted): backfill aborts on any READY generation with missing embeddings (locks index_generations, chunks, chunk_embeddings); insert requires the generation's own profile; COMPLETE and FAILED terminal; COMPLETE rows undeletable; runtime gets SELECT/INSERT and UPDATE(state, embedding_count, completed_at) only; downgrade drops only the new table and its functions.
+Validation: make check exit 0 (worker run); make test-integration exit 0 (735 passed, 1 deselected); test_migration_0005.py 6 passed; checksums --check ok (10 entries).
+Open for S11-012c: a BUILDING or FAILED generation with a status row must have that row deleted before the generation; the status row FK has no cascade.
+Next: S11-012c (publication and search on the published-generation join, Haiku high).

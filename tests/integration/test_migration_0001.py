@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0004_publication_lock"
+HEAD_REVISION = "0005_generation_embedding_status"
 VALID_SHA = "0123456789abcdef" * 4  # 64 lowercase hex characters
 MIGRATION_SQL = (
     Path(__file__).resolve().parents[2] / "migrations" / "sql" / "0001_documents_uploads_audit.sql"
