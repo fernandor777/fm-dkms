@@ -442,3 +442,9 @@ Files: .claude/agents/dkms-implementer-hi.md (claude-haiku-5-5, effort high), .c
 Validation: frontmatter check (two '---' delimiters, keys name/description/model/effort/tools) on all three; `make check` exit 0 (worker-run log).
 Not run: read-only smoke task per new agent to confirm the model and effort actually used. The agent types now load in this session, so the smoke is pending; no write task goes to dkms-implementer-hi until it passes.
 Next: S11-001 (ADR-014 as-built mapping; advisor-assisted).
+
+Issue: S11-001 — Status: ACCEPTED (advisory by dkms-advisor on Opus; driver decided and wrote ADR-014 in fca9a42)
+Files: docs/adr/014-stage11-as-built-mapping.md
+Decisions: generation lifecycle kept as BUILDING/READY/FAILED with ACTIVE derived from the pointer; generation_embedding_status table added in 0005; upload_operations kept with added columns; WORKER_CRASH_LOOP for dead jobs; new search_vector_simple column; user decision: migrations 0005+ are reversible (supersedes ADR-003 for them only).
+Validation: documentation only; no code or schema change. make check not rerun for this docs-only commit.
+Next: S11-012b (migration 0005, Haiku high, driver reviews SQL).
