@@ -436,3 +436,9 @@ Next: MVP-033 (operations, demo and CLI handoff). The MVP cannot be called compl
 
 Issue: S11-000a — Status: ACCEPTED (driver reviewed diff; make check exit 0)
 Next: S11-000b
+
+Issue: S11-000b — Status: ACCEPTED (definitions reviewed; live smoke NOT RUN)
+Files: .claude/agents/dkms-implementer-hi.md (claude-haiku-5-5, effort high), .claude/agents/dkms-implementer-sonnet.md (claude-sonnet-5-5, effort medium, fallback only), .claude/agents/dkms-advisor.md (claude-opus-5-5, effort medium, read-only tools).
+Validation: frontmatter check (two '---' delimiters, keys name/description/model/effort/tools) on all three; `make check` exit 0 (worker-run log).
+Not run: read-only smoke task per new agent to confirm the model and effort actually used. The agent types now load in this session, so the smoke is pending; no write task goes to dkms-implementer-hi until it passes.
+Next: S11-001 (ADR-014 as-built mapping; advisor-assisted).
