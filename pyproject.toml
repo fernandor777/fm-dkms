@@ -7,6 +7,8 @@ name = "dkms"
 version = "0.1.0"
 description = "DKMS Stage 1 MVP: CityHall GeoAI document knowledge management service"
 requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
     "fastapi==0.162.0",
     "pydantic==2.14.3",
