@@ -108,7 +108,7 @@ Status: NOT STARTED
 - c. Endpoints: PATCH validity (`If-Match`, 422 on bad range), relations create/list/delete (read on both, write on source), audit events. **Haiku high**.
 - d. `legally_superseded` computed only through documents the caller can read (never leaks). **Haiku high**, **[ADV]** on predicate shape if the first attempt fails review.
 - e. `validity_status` vs `as_of` (tenant time zone) and optional `filters.valid_on`. **Haiku medium**.
-- f. Tests: v2 PROCESSING/FAILED/published flag states, REPEALS with unreadable superseding doc, p95 overhead < 10% on the pilot corpus. **Haiku high**.
+- f. Tests: v2 PROCESSING/FAILED/published flag states, REPEALS with unreadable superseding doc, ~~p95 overhead < 10% on the pilot corpus~~ (MOVED TO BACKLOG by the user on 2026-11-14: performance tests are user-led; not measured). **Haiku high**.
 
 ### S11-016 Erasure readiness
 
@@ -131,3 +131,9 @@ Status: NOT STARTED
 ## Verification (end to end)
 Per ticket: `make check`, `make test-unit`, `make test-integration`, and `make test-e2e` where the ticket says so. Migrations: `scripts/migration_checksums.py --check`, populated-DB migration test, downgrade test. API tickets: `make repo-checks` (OpenAPI snapshot, additive only). Search tickets: golden-corpus report in `docs/evaluation-report.json` before/after. Final: S11-017 runs `make verify`, and nothing is marked passed if skipped or blocked.
 
+
+
+## Backlog (user-led, not scheduled)
+
+- S11-000b live smoke of the three agent definitions: run only when the user commands it.
+- Performance tests: DKMS-015 p95 overhead of the currency fields (< 10% on hybrid search), including the tenant-wide `legally_superseded` EXISTS plan (see ADR-014 S11-015d addendum) and the Stage 1.1 latency checks. The user leads these; nothing in the ledger may claim them as passed.

@@ -627,3 +627,10 @@ Open choice: SEARCH_EXECUTED audit filter_counts does not count valid_on (record
 Edited existing tests (forced): test_currency, test_api_search_wiring, test_api_reads_wiring, contract schema tests, three snapshots (additive), test_currency_s11_015b exact dict pins (+validity_status). test_validity_status_is_not_accepted_in_stage_1_1 became a required-enum test.
 Validation: make check 0; make test-unit 2764 passed; make test-integration 0 (1123 passed); make repo-checks 8/8; make test-e2e 3 of 3 (703 each). Not run: mutation probes of valid_on and the status function.
 Next: S11-015f (acceptance tests, p95 overhead < 10%).
+
+Issue: S11-015f — Status: ACCEPTED (scope reduced by the user: performance work moved to backlog; DKMS-015 p95 < 10% NOT MEASURED, NOT claimed)
+Files: docs/evidence/s11-015-acceptance.md (13 acceptance bullets mapped to tests; p95 row reads MOVED TO BACKLOG, NOT MEASURED), tests/integration/test_currency_chain_s11_015f.py (2: HTTP chain v2 QUEUED, PROCESSING, FAILED, then published; inverted validity range 422 with no state change), backlog doc (Backlog section: S11-000b smoke and performance tests, user-led).
+Not run: p95 and EXPLAIN of the legally_superseded EXISTS (the ADR-014 planner note stays unverified), hybrid end to end with real models, mutation probes of the new tests.
+Validation: make check 0; make test-unit 2764 passed; make test-integration 0 (1125 passed); make repo-checks 8/8.
+S11-015 (a-f) complete except the backlogged performance gate.
+Next: S11-016a (data inventory).
