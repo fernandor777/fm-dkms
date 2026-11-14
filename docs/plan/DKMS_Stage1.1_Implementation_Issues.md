@@ -137,3 +137,11 @@ Per ticket: `make check`, `make test-unit`, `make test-integration`, and `make t
 
 - S11-000b live smoke of the three agent definitions: run only when the user commands it.
 - Performance tests: DKMS-015 p95 overhead of the currency fields (< 10% on hybrid search), including the tenant-wide `legally_superseded` EXISTS plan (see ADR-014 S11-015d addendum) and the Stage 1.1 latency checks. The user leads these; nothing in the ledger may claim them as passed.
+
+## Backlog (open Stage 1.1 evidence, not scheduled)
+
+Evidence gaps recorded in the S11-017d ledger entry. Each runs only when the user commands it; none may be claimed as passed until it is run.
+
+- S11-018a `make test-ml-integration`: real BGE-M3 worker killed and reindexed through PostgreSQL and S3 publication. Never run for Stage 1.1.
+- S11-018b Stage 1 integration, e2e and security suites against a database at migration 0004 that was then upgraded to 0011 (the rehearsal in `docs/evidence/s11-017-rehearsal.md` ran the Stage 1 oracle on synthetic data only).
+- S11-018c Real `pg_dump`/restore rehearsal of a Stage 1 database upgraded to 0011, following `docs/runbooks/migration-rehearsal.md` (the procedure is written, not run). Real embeddings, not fake ones.
