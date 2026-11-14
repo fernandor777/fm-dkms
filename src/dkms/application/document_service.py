@@ -136,6 +136,12 @@ def compute_request_hash(command: CreateDocumentCommand, upload: ValidatedUpload
             "filename": upload.original_filename,
         },
     }
+    # Validity dates (S11-015c) join the payload only when the client sent them, so the hash of
+    # every Stage 1 request (no validity fields) is unchanged.
+    if command.valid_from is not None:
+        payload["valid_from"] = command.valid_from.isoformat()
+    if command.valid_to is not None:
+        payload["valid_to"] = command.valid_to.isoformat()
     encoded = json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     )
@@ -271,6 +277,8 @@ class DocumentService:
                 metadata=command.metadata,
                 visibility=command.visibility,
                 created_by=identity.user_id,
+                valid_from=command.valid_from,
+                valid_to=command.valid_to,
             )
             DocumentRepository(session).insert_version(
                 version_id=reserved.version_id,

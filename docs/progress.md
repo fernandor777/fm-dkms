@@ -602,3 +602,11 @@ Driver decision: READY current revision omits newer_version_status (publication 
 Edited existing pins: test_api_search_wiring, test_api_reads_wiring, contract schema tests and two snapshots (additive), docs/openapi.json (required arrays + GET document response model).
 Validation: make check 0; make test-unit 2648 passed; make test-integration 0 (1052 passed on the worker's tree; after the READY change the currency tests were re-run, exit 0); make repo-checks 8/8 (before the READY change, no schema effect); worker make test-e2e 3 of 3. Not run: mutation probes, EXPLAIN/p95 (S11-015f).
 Next: S11-015c (PATCH validity, relations endpoints, audit).
+
+Issue: S11-015c — Status: ACCEPTED (driver reviewed the relation repository: the read predicate is applied only to the other end; writes locked FOR NO KEY UPDATE on the source)
+Files: domain/{validity,relations}.py, adapters/db/repositories/relations.py, application/document_relation_service.py, api/{schemas,v1}/relations.py, PATCH /v1/documents/{id} (visibility, valid_from, valid_to; renamed set_visibility -> update), upload metadata valid_from/valid_to, audit DOCUMENT_VALIDITY_CHANGED / DOCUMENT_RELATION_ADDED / DOCUMENT_RELATION_REMOVED, docs (ADR-014, contracts, api, openapi), tests (unit 55, integration 21, security 9, e2e authz matrix +168 cases). scope.py untouched, no migration.
+Driver decisions: DELETE relation also requires READ on the target (no existence leak); relation list unpaginated and not audited; 409 uses HTTP_ERROR; 202 upload response unchanged; PATCH body visibility now optional in OpenAPI (server still rejects null and empty body).
+Edited existing pins: two contract snapshots (additive), authz matrix route count 22 -> 25 and the e2e world scratch-relation setup.
+Not covered: live race test for reverse-direction relation creates (lock SQL pinned by unit test only); mutation probes.
+Validation: make check 0; make test-unit 2703 passed; make test-integration 0 (1082 passed); make repo-checks 8/8; make test-e2e 3 of 3 (703 each).
+Next: S11-015d (legally_superseded only via readable documents).

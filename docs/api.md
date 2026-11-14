@@ -24,7 +24,7 @@ Request: `multipart/form-data` with exactly two parts.
 | Part | Content |
 |---|---|
 | `file` | The document. The part needs a `filename`. Types: `.txt`, `.md`, `.pdf`, `.docx`. |
-| `metadata` | JSON object (form field) with `title`, `language` (`en`, `es`, `und`) and optional `description`, `doc_type`, `visibility` (`PRIVATE` by default, or `TENANT`), `metadata`, `references`, `collection_ids` (up to 20), `source_client`. |
+| `metadata` | JSON object (form field) with `title`, `language` (`en`, `es`, `und`) and optional `description`, `doc_type`, `visibility` (`PRIVATE` by default, or `TENANT`), `valid_from` and `valid_to` (ISO dates `YYYY-MM-DD`, S11-015c), `metadata`, `references`, `collection_ids` (up to 20), `source_client`. |
 
 Required header: `Idempotency-Key` (1 to 128 printable ASCII characters, no spaces). Use one key per
 logical upload. A retry with the same key and the same request returns the original result.
@@ -138,13 +138,21 @@ counts. `next_cursor` is null on the last page. Each item has the document field
 One readable document, archived documents included. Response: `DocumentCurrencyDetailView` (S11-015b): the
 `DocumentDetailView` fields plus `currency`, the currency block of the document's current version (see
 "Currency block" under `POST /v1/knowledge/search`). The list endpoints do not carry `currency`.
+`DocumentDetailView` carries `valid_from` and `valid_to` (ISO dates or `null`, S11-015c).
 `404 DOCUMENT_NOT_FOUND` when the document is missing, belongs to another tenant or is not readable.
 This response carries no `ETag` header; use the body's `row_revision` for `If-Match` (see below).
 
-## PATCH /v1/documents/{document_id} (S11-011c)
+## PATCH /v1/documents/{document_id} (S11-011c, validity S11-015c)
 
-Body `{"visibility": "PRIVATE" | "TENANT"}` (required; `null` and other fields are 422). `If-Match` is
-required and is the document's strong ETag `"<row_revision>"` (take `row_revision` from the GET body).
+Body: any non-empty subset of `visibility` (`"PRIVATE"` | `"TENANT"`), `valid_from` and `valid_to`
+(ISO dates `YYYY-MM-DD`, or `null` to clear the date). An empty body is 422; `visibility: null` is 422 (not
+clearable); a date that is not `YYYY-MM-DD` is 422; unknown fields are 422. Omitted fields are unchanged.
+`If-Match` is required and is the document's strong ETag `"<row_revision>"` (take `row_revision` from the
+GET body).
+
+- 422 `VALIDATION_ERROR` when the range is invalid after applying the patch to the stored values: `valid_to`
+  before `valid_from` (a body with both dates reversed is refused before the stored values are read). Nothing
+  changes and no revision is taken.
 
 - 428 `PRECONDITION_REQUIRED` when `If-Match` is absent. 412 `PRECONDITION_FAILED` when it is malformed
   (`W/`, `*`, unquoted, list, zero) or stale.
@@ -155,7 +163,9 @@ required and is the document's strong ETag `"<row_revision>"` (take `row_revisio
   is a no-op: 200, same `ETag`, no revision bump, no audit row.
 
 The change is visible to other users from the moment it commits. Each real change writes one
-`DOCUMENT_VISIBILITY_CHANGED` audit row with `{"old", "new"}` only.
+`DOCUMENT_VISIBILITY_CHANGED` audit row with `{"old", "new"}` only. A patch that changes the validity dates
+writes one `DOCUMENT_VALIDITY_CHANGED` row with `{"old": {"valid_from", "valid_to"}, "new": {...}}` (ISO dates
+or null). A patch that changes both writes both rows, in one transaction, with one `row_revision` increment.
 
 ## GET /v1/documents/{document_id}/versions
 
@@ -385,3 +395,35 @@ bucket names, object keys or filesystem paths. The OpenAPI snapshot is
 Keyword-only mode: with `DKMS_SEARCH_SEMANTIC_ENABLED=false`, `POST /v1/knowledge/search` answers
 `keyword` with 200, and `semantic` and `hybrid` with 503 `EMBEDDING_UNAVAILABLE`. There is no fallback to
 keyword results.
+
+## Validity dates and document relations (S11-015c, ADR-014 addendum)
+
+**Validity dates.** `valid_from` and `valid_to` describe the instrument the document represents (entry into
+force, repeal), not its file revision. They are optional and mutable. On upload they are optional metadata
+fields (see `metadata` above), and a range with `valid_to` before `valid_from` is 422 `VALIDATION_ERROR` with
+nothing created. On `PATCH /v1/documents/{id}` they follow the rules above. `GET` returns them on
+`DocumentDetailView` and in the `currency` block.
+
+**Relations.** `GET`, `POST` and `DELETE` on `/v1/documents/{document_id}/relations`. A relation is directed
+and typed: `relation_type` is `SUPERSEDES`, `AMENDS`, `REPEALS` or `RELATED`. Relations never grant access.
+
+- `GET /v1/documents/{document_id}/relations`: `200` with `{"items": [...]}`. Each item is
+  `{document_id, direction, relation_type, effective_date, created_at}`. `document_id` is the OTHER end.
+  `direction` is `OUTGOING` (the path document is the source) or `INCOMING`. The list returns a relation only
+  when its other end is readable by the caller, in both directions, so a hidden end adds no item and no count.
+  It needs read on the path document; otherwise `404 DOCUMENT_NOT_FOUND`. No pagination: the list holds every
+  visible relation of the document.
+- `POST /v1/documents/{document_id}/relations`: body `{target_document_id, relation_type, effective_date?}`
+  (`effective_date` is `YYYY-MM-DD` or null). No `If-Match`. `201` with the new relation as `OUTGOING`.
+  The path document must be writable by you (owner or same-tenant admin, ACTIVE) AND the target readable by you.
+  Any failure is `404 DOCUMENT_NOT_FOUND` (the same body whether the target is missing, in another tenant,
+  or unreadable). `422 VALIDATION_ERROR` for a self relation (`target_document_id` equal to the path document) or
+  a malformed body. `409` with code `HTTP_ERROR` when the same `(source, target, relation_type)` exists (no new
+  error code is added, as with the S11-011c 403).
+- `DELETE /v1/documents/{document_id}/relations?target_document_id=...&relation_type=...`: the identifiers are
+  query parameters (no existing DELETE carries a body, and the path is fixed by the design). `204` when removed.
+  The same write-on-source and read-on-target rule applies (`404 DOCUMENT_NOT_FOUND`). `404 NOT_FOUND` when the
+  source and target are accessible but no such relation exists. Both query parameters are required (422 otherwise).
+- Relation writes do not change the document's `row_revision` or ETag.
+- Audit: `DOCUMENT_RELATION_ADDED` and `DOCUMENT_RELATION_REMOVED` (`document_id` is the source), metadata
+  `{"target_document_id": "<uuid>", "relation_type": "<type>"}` only. No read of a relation list is audited.

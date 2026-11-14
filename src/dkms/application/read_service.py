@@ -352,6 +352,8 @@ class ReadService:
                 ),
                 active_job_status=JobStatus(active) if active is not None else None,
             ),
+            valid_from=doc.valid_from,
+            valid_to=doc.valid_to,
         )
         currency = document_currency(
             current_version_id=doc.current_version_id,

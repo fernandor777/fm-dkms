@@ -19,6 +19,9 @@ and are not duplicated.
 | `DocumentVisibility`, `DocumentLifecycleStatus`, `Language`, `UploadOperationStatus` | `domain/documents.py` | 5.1, 5.3 |
 | `ExternalReference`, `CreateDocumentCommand`, `NewVersionCommand`, `ValidatedUpload`, `UploadAccepted` | `domain/documents.py` | 6, 8.1 |
 | `ProcessingSummary`, `DocumentView`, `VersionView`, `JobView` | `domain/documents.py` | 5.1, 7.1 |
+| `DocumentPatchCommand` (`present` names the fields a PATCH carried), `PATCHABLE_DOCUMENT_FIELDS` (S11-015c) | `domain/documents.py` | 6.3 |
+| `validate_validity_range(valid_from, valid_to)` (S11-015c) | `domain/validity.py` | 5.2 |
+| `RelationType`, `RelationDirection`, `validate_relation_ends` (S11-015c) | `domain/relations.py` | 5.2, 6.2 |
 | `validate_create_document`, `validate_new_version`, `validate_metadata`, `validate_external_reference` | `domain/documents.py` | 5.1, 7.2 |
 | `CollectionStatus`, `CollectionVisibility`, `CreateCollectionCommand`, `PatchCollectionCommand`, `CollectionView`, `MembershipResult` | `domain/collections.py` | 5.1, 6, 7.1 |
 | `validate_context`, `validate_create_collection`, `validate_patch_collection` | `domain/collections.py` | 5.1, 6 |
@@ -47,6 +50,9 @@ All request/response models derive from `StrictModel` (`extra="forbid"`).
 | `ListQuery` (limit 1..100, default 20; opaque cursor), `Page[T]` (`items`, `next_cursor`) | `schemas/common.py` | 7.2 |
 | Cursor codec: `encode_created_cursor`/`decode_created_cursor`, `encode_version_cursor`/`decode_version_cursor` | `schemas/common.py` | 7.2 |
 | `CreateDocumentMetadata` (multipart `metadata` JSON), `NewVersionMetadata`, `UploadAccepted`, `UploadLinks`, `DocumentView`, `VersionView`, `DocumentListQuery` | `schemas/documents.py` | 7.1, 7.3 |
+| `DocumentVisibilityPatch` (the `PATCH /v1/documents/{id}` body: visibility, valid_from, valid_to; the class name is kept for the OpenAPI component, S11-015c) | `schemas/documents.py` | 6.3 |
+| `IsoDate` (ISO `YYYY-MM-DD` text only), `validity_end_not_before_start` (S11-015c) | `schemas/common.py` | 7 |
+| `RelationCreate`, `RelationView`, `RelationListView` (S11-015c) | `schemas/relations.py` | 6.2 |
 | `CollectionCreate`, `CollectionPatch`, `CollectionView`, `CollectionListQuery`, `AttachDocument` | `schemas/collections.py` | 7.1 |
 | `SearchRequest` (API form of `SearchCommand`), `SearchFiltersRequest`, `SearchResult`, `SearchSource`, `SearchResponse` | `schemas/search.py` | 7.3, 8.4 |
 | `ProcessingView`, `ProcessingVersionEntry`, `JobView`, `ReindexRequest` (`{}` only) | `schemas/processing.py` | 7.1 |
@@ -2098,6 +2104,8 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   `docs/environment.md` and `.env.example`.
 - **Known gap.** `GET /v1/documents/{id}` does not send an `ETag` header. Clients take the revision from
   the body's `row_revision` and send it as `If-Match` on PATCH.
+- **Document PATCH body (amended by S11-015c).** The body is now optional `visibility`, `valid_from` and
+  `valid_to`, not only `visibility`. See the S11-015c section for the current rules.
 
 ## Currency block (S11-015b, ADR-014 addendum)
 
@@ -2155,3 +2163,68 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   (ORM mappings for `documents` validity columns and `document_relations`).
 - **Not proved here.** The p95 overhead of the join on the pilot corpus (S11-015f). The EXPLAIN plan is not
   recorded in this ticket.
+
+## Validity dates and document relations (S11-015c, ADR-014 addendum)
+
+- **Pure rules.** `validate_validity_range(valid_from, valid_to)` raises `ValidationError(field="valid_to")` only
+  when both dates are set and `valid_to < valid_from`. The same rule is the DB CHECK `ck_documents_valid_range`
+  (migration 0010), so a stored row is always in range. `validate_relation_ends(source, target)` refuses
+  `source == target` (the DB CHECK `ck_document_relations_no_self` is the second guard).
+- **Upload metadata.** `CreateDocumentMetadata` accepts optional `valid_from` and `valid_to`, each `IsoDate`
+  (text `YYYY-MM-DD` only; a number, a timestamp or a date-like string such as `15/01/2026` is refused).
+  `valid_to` before `valid_from` in the same body is a field error on `valid_to` (422 `VALIDATION_ERROR`,
+  detail `Metadata failed validation: valid_to is invalid`, no value echoed). Both fields default to absent,
+  which stores NULL, so Stage 1 clients are unchanged. The request hash includes a validity date only when the
+  client sent it, so the hash of every Stage 1 request is byte-identical to the pre-S11-015c hash
+  (`tests/unit/test_validity_relations_s11_015c.py` pins it).
+- **PATCH body.** `DocumentVisibilityPatch`: `visibility` (`PRIVATE` | `TENANT`), `valid_from` and `valid_to`
+  (`IsoDate` or null). At least one field must be present (`{}` is 422). `visibility: null` is 422. An
+  explicit null on a date clears it: `"valid_to": null` sets the stored value to NULL. A field that is absent is
+  not changed. `Pydantic model_fields_set` distinguishes absent from null. The body is never range-checked
+  against stored values in the DTO; the service does that under the row lock.
+- **Service (`DocumentVisibilityService.update`).** Under `lock_writable` (the document WRITE rule, ACTIVE): 404
+  `DOCUMENT_NOT_FOUND`, then 412 `PRECONDITION_FAILED` (If-Match), then the MERGED range (named fields from the
+  request, other fields from the stored row) is checked: 422 `VALIDATION_ERROR` when `valid_to < valid_from`.
+  Then the sharing gate (403 `HTTP_ERROR`, only when a change sets `TENANT`), then the no-op rule (no named field
+  changes the stored value: 200, same ETag, no revision bump, no audit). A real change updates the changed
+  columns and `row_revision + 1` in one UPDATE, and writes one audit row per kind of change in the same
+  transaction: `DOCUMENT_VISIBILITY_CHANGED` (`{"old","new"}` of the visibility) and `DOCUMENT_VALIDITY_CHANGED`
+  (`{"old": {"valid_from","valid_to"}, "new": {...}}` ISO dates or null). Titles never appear in metadata.
+- **Relations table access.** `document_relations` (migration 0010) is read and written by
+  `dkms.adapters.db.repositories.relations.DocumentRelationRepository`. The only read predicate is
+  `dkms.adapters.db.scope.document_read_predicate`, applied to the OTHER end of each relation in a join.
+  No inline authorization predicate is written in `src/` (`tests/security/test_authorization_sql.py` scans for
+  one). `scope.py` was not changed.
+- **Relation service.** `dkms.application.document_relation_service.DocumentRelationService(session_factory)` with
+  `add(identity, source, target_document_id=, relation_type=, effective_date=)`,
+  `remove(identity, source, target_document_id=, relation_type=)` and `list_relations(identity, document_id)`.
+  Errors are `DocumentRelationError(code, status, detail)`. Container accessor
+  `ServiceContainer.document_relations()`; injection seam `document_relation_service=`.
+  - Add: lock the source FOR NO KEY UPDATE (write rule, ACTIVE), require the target readable, refuse a duplicate
+    (409, code `HTTP_ERROR`, the S11-011c precedent: no new `ErrorCode`), insert, audit, all in one transaction. The
+    source `row_revision` is not bumped. FOR NO KEY UPDATE serializes relation writes from one source and excludes a
+    concurrent PATCH, but not the FOR KEY SHARE of foreign-key checks, so two reverse-direction creates cannot
+    deadlock (SQLAlchemy spells it `with_for_update(key_share=True)`).
+  - Remove: the same locks and target check, then no matching row is 404 `NOT_FOUND` (an existing code), else
+    delete and audit.
+  - List: read only (`SET TRANSACTION READ ONLY`). Path document readable (404 otherwise). Visible rows in both
+    directions, sorted by `created_at` then IDs. No audit.
+- **Target readability on DELETE.** A remove also needs the target readable. This is a driver decision point: a
+  relation to a target that became PRIVATE can be removed by the source's owner only after the target is made
+  readable again or by an admin. The alternative (remove without the target check) would let a caller confirm that
+  a relation to an unreadable document exists (204 versus 404).
+- **Audit vocabulary (additive).** `DOCUMENT_VALIDITY_CHANGED`, `DOCUMENT_RELATION_ADDED`,
+  `DOCUMENT_RELATION_REMOVED` (`dkms.domain.audit`). `DOCUMENT_RELATION_*` rows carry `document_id` of the
+  source and metadata `{"target_document_id", "relation_type"}` only.
+- **Error codes.** No `ErrorCode` value is added (`tests/contract/test_error_codes_contract.py` pins the list).
+  The 422 is `VALIDATION_ERROR`. The 409 duplicate is `HTTP_ERROR` with status 409. The 404 of a missing relation
+  on DELETE is `NOT_FOUND`. A denied or missing document is `DOCUMENT_NOT_FOUND`, never 403.
+- **OpenAPI (additive, with one relaxation).** New paths `/v1/documents/{document_id}/relations` (`get`, `post`,
+  `delete`). New schemas `RelationCreate`, `RelationView`, `RelationListView`, `RelationType`, `RelationDirection`.
+  `DocumentDetailView` (and so `DocumentView`) gains required `valid_from` and `valid_to` (nullable). The PATCH
+  body `DocumentVisibilityPatch` no longer requires `visibility` and its `visibility` is nullable in the schema
+  (the server still refuses an explicit null with 422). This is a relaxation for clients, not a removal.
+- **Pinned snapshots.** `tests/contract/snapshots/create_document_metadata.json` and `document_view.json` gain
+  the two date fields (regenerated with `UPDATE_SNAPSHOTS=1`, reviewed as additive).
+- **Not in this section.** `legally_superseded` (S11-015d) and `validity_status` or `filters.valid_on`
+  (S11-015e). Relations grant nothing, so none of them is read here.

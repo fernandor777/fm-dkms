@@ -144,30 +144,53 @@ class World:
         scratch: bool,
         ready: bool,
         label: str,
+        relation: bool = False,
     ) -> dict[str, str]:
-        """Map placeholder names to IDs. ``targets`` maps ``collection_id``/``document_id`` to keys.
+        """Map placeholder names to IDs. ``targets`` maps ``collection_id``/``document_id``/
+        ``target_document_id`` to keys.
 
         With ``scratch`` every target is a new resource created for ``label`` by the owner of the
         key's tenant. ``ready`` waits until the scratch document is READY (needed for reindex).
-        ``version_id`` is always the document's (current) version.
+        ``version_id`` is always the document's (current) version. ``relation`` (S11-015c, DELETE
+        of a relation) creates the relation from the scratch ``document_id`` to the scratch
+        ``target_document_id`` as the owner of the source, and only on scratch resources.
         """
         ids: dict[str, str] = {}
         for name, key in targets.items():
             if name == "collection_id":
                 ids[name] = self._scratch_collection(key, label) if scratch else self.colls[key].id
-            elif name == "document_id":
+            elif name in ("document_id", "target_document_id"):
                 if scratch:
                     doc_id, version_id = self._scratch_document(key, label, ready=ready)
-                    ids["document_id"], ids["version_id"] = doc_id, version_id
                 else:
-                    ids["document_id"] = self.docs[key].id
-                    ids["version_id"] = self.docs[key].version_id
-                # The current revision as a strong ETag (If-Match of a visibility PATCH). A
-                # publication bumps row_revision, so it is read here, after any wait for READY.
-                ids["document_etag"] = self._document_etag(ids["document_id"], key)
+                    doc_id = self.docs[key].id
+                    version_id = self.docs[key].version_id
+                ids[name] = doc_id
+                if name == "document_id":
+                    ids["version_id"] = version_id
+                    # The current revision as a strong ETag (If-Match of a visibility PATCH). A
+                    # publication bumps row_revision, so it is read here, after any wait for READY.
+                    ids["document_etag"] = self._document_etag(doc_id, key)
             else:
                 raise ValueError(f"unknown placeholder {name}")
+        if relation and scratch:
+            self._scratch_relation(ids, targets)
         return ids
+
+    def _scratch_relation(self, ids: Mapping[str, str], targets: Mapping[str, str]) -> None:
+        """Create ``document_id -> target_document_id`` (RELATED) as the tenant's admin.
+
+        The source's owner may not read a PRIVATE scratch target of another owner, so the setup
+        uses the admin of the same tenant, who writes the source and reads the target.
+        """
+        tenant = TENANT_BY_PERSONA[OWNER_BY_PREFIX[targets["document_id"][0]]]
+        creator = "tenant_a_admin" if tenant == TENANT_A else "tenant_b_admin"
+        response = self.client(creator).request(
+            "POST",
+            f"/v1/documents/{ids['document_id']}/relations",
+            json={"target_document_id": ids["target_document_id"], "relation_type": "RELATED"},
+        )
+        _expect(response, 201, "scratch relation for the DELETE case")
 
     def _document_etag(self, document_id: str, key: str) -> str:
         """The document's ETag, read as its owner (GET sends no ETag; the body has row_revision)."""

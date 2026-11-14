@@ -31,6 +31,13 @@ COLLECTION_DOCUMENT_DETACHED: Final = "COLLECTION_DOCUMENT_DETACHED"
 # Visibility changes (S11-011c). Metadata holds the old and new value only, never a title.
 DOCUMENT_VISIBILITY_CHANGED: Final = "DOCUMENT_VISIBILITY_CHANGED"
 COLLECTION_VISIBILITY_CHANGED: Final = "COLLECTION_VISIBILITY_CHANGED"
+# Validity dates (S11-015c). Metadata holds {"old": {valid_from, valid_to}, "new": {...}} as ISO
+# dates or null. No title.
+DOCUMENT_VALIDITY_CHANGED: Final = "DOCUMENT_VALIDITY_CHANGED"
+# Relations (S11-015c). Audit row document_id is the source. Metadata holds the target document ID
+# and the relation type only.
+DOCUMENT_RELATION_ADDED: Final = "DOCUMENT_RELATION_ADDED"
+DOCUMENT_RELATION_REMOVED: Final = "DOCUMENT_RELATION_REMOVED"
 REINDEX_REQUESTED: Final = "REINDEX_REQUESTED"
 INDEX_PUBLISHED: Final = "INDEX_PUBLISHED"
 

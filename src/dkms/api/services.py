@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
     from dkms.application.collection_service import CollectionService
+    from dkms.application.document_relation_service import DocumentRelationService
     from dkms.application.document_visibility_service import DocumentVisibilityService
     from dkms.application.reindex_service import ReindexResult
     from dkms.application.search_service import CitedChunk
@@ -168,6 +169,7 @@ class ServiceContainer:
         read_service: ReadService | None = None,
         collection_service: CollectionService | None = None,
         document_visibility_service: DocumentVisibilityService | None = None,
+        document_relation_service: DocumentRelationService | None = None,
         reindex_service: Reindexer | None = None,
         search_service: Searcher | None = None,
     ) -> None:
@@ -177,6 +179,7 @@ class ServiceContainer:
         self._reads: ReadService | None = read_service
         self._collections: CollectionService | None = collection_service
         self._document_visibility: DocumentVisibilityService | None = document_visibility_service
+        self._document_relations: DocumentRelationService | None = document_relation_service
         self._reindex: Reindexer | None = reindex_service
         self._search: Searcher | None = search_service
         self._audit: AuditRecorder | None = None
@@ -234,6 +237,15 @@ class ServiceContainer:
                         )
                     )
         return self._document_visibility
+
+    def document_relations(self) -> DocumentRelationService:
+        if self._document_relations is None:
+            with self._lock:
+                if self._document_relations is None:
+                    self._document_relations = self._build(
+                        lambda: _build_document_relation_service(self._settings, self._get_backend)
+                    )
+        return self._document_relations
 
     def reindex(self) -> Reindexer:
         if self._reindex is None:
@@ -361,6 +373,15 @@ def _build_document_visibility_service(
     return DocumentVisibilityService(
         backend.session_factory, sharing=settings.tenant_sharing_policy()
     )
+
+
+def _build_document_relation_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> DocumentRelationService:
+    from dkms.application.document_relation_service import DocumentRelationService
+
+    backend = get_backend()
+    return DocumentRelationService(backend.session_factory)
 
 
 def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:

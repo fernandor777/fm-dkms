@@ -20,6 +20,11 @@ Predicates (api.md and contracts.md section 2): read = same tenant AND (owner OR
 OR admin); write = same tenant AND (owner OR admin); manage a collection = same tenant AND (owner
 OR admin). Attaching a document to a collection needs manage of the collection AND read of the
 document (S11-011b). Collection membership grants no document permission.
+
+Relations (S11-015c): list needs read of the path document; create and delete need write of the
+source (the path document) AND read of the target (``target_document_id``). The matrix expands
+every ordered pair of different shared documents; a self relation is a 422 covered by the
+integration tests, not a matrix outcome.
 """
 
 from __future__ import annotations
@@ -101,6 +106,9 @@ class RouteSpec:
     success: int
     mutating: bool
     needs_ready: bool = False
+    # True when a successful case needs an existing relation (DELETE): the world creates it on the
+    # scratch resources of that case (see ``World.resolve``).
+    needs_relation: bool = False
     builder: Callable[[Mapping[str, str], str], tuple[str, str, dict[str, Any]]] | None = None
 
 
@@ -175,6 +183,25 @@ def _build_append(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[st
 def _build_reindex(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[str, Any]]:
     path = f"/v1/documents/{ids['document_id']}/versions/{ids['version_id']}/reindex"
     return "POST", path, {"json": {}}
+
+
+RELATION_TYPE: Final = "RELATED"
+
+
+def _build_list_relations(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[str, Any]]:
+    return "GET", f"/v1/documents/{ids['document_id']}/relations", {}
+
+
+def _build_add_relation(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[str, Any]]:
+    path = f"/v1/documents/{ids['document_id']}/relations"
+    body = {"target_document_id": ids["target_document_id"], "relation_type": RELATION_TYPE}
+    return "POST", path, {"json": body}
+
+
+def _build_remove_relation(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[str, Any]]:
+    path = f"/v1/documents/{ids['document_id']}/relations"
+    query = {"target_document_id": ids["target_document_id"], "relation_type": RELATION_TYPE}
+    return "DELETE", path, {"params": query}
 
 
 def _build_search(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[str, Any]]:
@@ -258,11 +285,29 @@ ROUTES: Final[dict[tuple[str, str], RouteSpec]] = {
     ("POST", "/v1/documents/{document_id}/versions/{version_id}/reindex"): RouteSpec(
         "write", 202, True, needs_ready=True, builder=_build_reindex
     ),
+    ("GET", "/v1/documents/{document_id}/relations"): RouteSpec(
+        "read", 200, False, builder=_build_list_relations
+    ),
+    ("POST", "/v1/documents/{document_id}/relations"): RouteSpec(
+        "write", 201, True, builder=_build_add_relation
+    ),
+    ("DELETE", "/v1/documents/{document_id}/relations"): RouteSpec(
+        "write", 204, True, needs_relation=True, builder=_build_remove_relation
+    ),
     ("POST", "/v1/knowledge/search"): RouteSpec("read", 200, False, builder=_build_search),
 }
 
 # Non-API routes registered by FastAPI for interactive docs. Excluded from the enumeration guard.
 NON_API_ROUTE_ALLOWLIST: Final = frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json"})
+
+
+def _relation_outcome(source: str, target: str, persona: str) -> Outcome:
+    """Create or delete: write on the source AND read on the target (any failure is a 404)."""
+    if persona == ANON:
+        return _U
+    if WRITE_DOC[source][persona] != _O or READ_DOC[target][persona] != _O:
+        return _D
+    return _O
 
 
 def _cases() -> list[Case]:
@@ -363,6 +408,30 @@ def _cases() -> list[Case]:
                 "/v1/documents/{document_id}/processing",
             ):
                 add("GET", template, persona, READ_DOC[doc][persona], document_id=doc)
+    # Relations (S11-015c). Every ordered pair of different shared documents; see the docstring.
+    for persona in PERSONAS:
+        for doc in DOC_KEYS:
+            add(
+                "GET",
+                "/v1/documents/{document_id}/relations",
+                persona,
+                READ_DOC[doc][persona],
+                document_id=doc,
+            )
+        for source in DOC_KEYS:
+            for target in DOC_KEYS:
+                if source == target:
+                    continue
+                outcome = _relation_outcome(source, target, persona)
+                for method in ("POST", "DELETE"):
+                    add(
+                        method,
+                        "/v1/documents/{document_id}/relations",
+                        persona,
+                        outcome,
+                        document_id=source,
+                        target_document_id=target,
+                    )
     # Search: no filter, then one filter per collection (every named collection must be managed).
     for persona in PERSONAS:
         add("POST", "/v1/knowledge/search", persona, _U if persona == ANON else _O)

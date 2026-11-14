@@ -112,7 +112,7 @@ def test_route_enumeration_guard() -> None:
     assert not missing, f"routes without an authorization matrix row: {missing}"
     assert not stale, f"matrix rows that no route serves: {stale}"
     assert non_api <= NON_API_ROUTE_ALLOWLIST, f"unlisted non-API routes: {sorted(non_api)}"
-    assert len(actual) == len(expected) == 22, sorted(actual)
+    assert len(actual) == len(expected) == 25, sorted(actual)
 
 
 # -- the matrix --------------------------------------------------------------------------------
@@ -127,7 +127,13 @@ def test_authorization_matrix(case: Case, seeded_world: World) -> None:
     # Allowed mutations run on scratch resources so the shared world never changes.
     scratch = case.outcome == "ok" and route.mutating and bool(case.targets)
     ids = (
-        seeded_world.resolve(case.target_map, scratch=scratch, ready=route.needs_ready, label=label)
+        seeded_world.resolve(
+            case.target_map,
+            scratch=scratch,
+            ready=route.needs_ready,
+            label=label,
+            relation=route.needs_relation,
+        )
         if case.targets
         else {}
     )

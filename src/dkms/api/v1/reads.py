@@ -186,6 +186,8 @@ def _document_view(record: DocumentRecord) -> DocumentDetailView:
         created_at=v.created_at,
         updated_at=v.updated_at,
         processing=ProcessingSummaryView.from_domain(v.processing),
+        valid_from=v.valid_from,
+        valid_to=v.valid_to,
         references=[
             ExternalReferenceView(
                 ref_type=ref.ref_type, ref_id=ref.ref_id, relation_kind=ref.relation_kind

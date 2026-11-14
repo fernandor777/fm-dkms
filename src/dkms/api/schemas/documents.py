@@ -4,12 +4,20 @@
 Owner, tenant, version pointers and object keys are never accepted here.
 """
 
+from datetime import date
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
-from dkms.api.schemas.common import ListQuery, StrictModel, UtcDateTime, domain_validation
+from dkms.api.schemas.common import (
+    IsoDate,
+    ListQuery,
+    StrictModel,
+    UtcDateTime,
+    domain_validation,
+    validity_end_not_before_start,
+)
 from dkms.api.schemas.currency import CurrencyView
 from dkms.domain import (
     MAX_OPAQUE_ID_CHARS,
@@ -28,6 +36,7 @@ from dkms.domain.documents import (
     MAX_TITLE_CHARS,
     CreateDocumentCommand,
     DocumentLifecycleStatus,
+    DocumentPatchCommand,
     DocumentVisibility,
     ExternalReference,
     Language,
@@ -80,6 +89,9 @@ class CreateDocumentMetadata(StrictModel):
     references: list[ExternalReferenceBody] = Field(default_factory=list)
     collection_ids: list[UUID] = Field(default_factory=list, max_length=MAX_COLLECTION_IDS)
     source_client: str | None = Field(default=None, min_length=1, max_length=MAX_OPAQUE_ID_CHARS)
+    # Optional legal validity (S11-015c): ISO dates, both absent by default (Stage 1 clients).
+    valid_from: IsoDate | None = None
+    valid_to: IsoDate | None = None
 
     def to_domain(self) -> CreateDocumentCommand:
         return CreateDocumentCommand(
@@ -92,7 +104,16 @@ class CreateDocumentMetadata(StrictModel):
             references=tuple(ref.to_domain() for ref in self.references),
             collection_ids=tuple(self.collection_ids),
             source_client=self.source_client,
+            valid_from=self.valid_from,
+            valid_to=self.valid_to,
         )
+
+    @field_validator("valid_to")
+    @classmethod
+    def _valid_to_not_before_valid_from(
+        cls, value: date | None, info: ValidationInfo
+    ) -> date | None:
+        return validity_end_not_before_start(value, info)
 
     @model_validator(mode="after")
     def _check_domain_rules(self) -> Self:
@@ -102,9 +123,42 @@ class CreateDocumentMetadata(StrictModel):
 
 
 class DocumentVisibilityPatch(StrictModel):
-    """``PATCH /v1/documents/{id}`` body (S11-011c). ``visibility`` is required and not nullable."""
+    """``PATCH /v1/documents/{id}`` body (S11-011c visibility, S11-015c validity).
 
-    visibility: DocumentVisibility
+    The class name is kept from S11-011c: it is the component name in the OpenAPI document.
+
+    At least one field must be present (an empty body is 422). ``visibility`` is optional but never
+    null. ``valid_from`` and ``valid_to`` are ISO dates, and an explicit null clears the date. The
+    range against the STORED values is checked by the service under the row lock.
+    """
+
+    visibility: DocumentVisibility | None = None
+    valid_from: IsoDate | None = None
+    valid_to: IsoDate | None = None
+
+    def to_domain(self) -> DocumentPatchCommand:
+        visibility = _visibility_literal(self.visibility) if self.visibility is not None else None
+        return DocumentPatchCommand(
+            present=frozenset(self.model_fields_set),
+            visibility=visibility,
+            valid_from=self.valid_from,
+            valid_to=self.valid_to,
+        )
+
+    @field_validator("valid_to")
+    @classmethod
+    def _valid_to_not_before_valid_from(
+        cls, value: date | None, info: ValidationInfo
+    ) -> date | None:
+        return validity_end_not_before_start(value, info)
+
+    @model_validator(mode="after")
+    def _check_fields(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("at least one of visibility, valid_from or valid_to is required")
+        if "visibility" in self.model_fields_set and self.visibility is None:
+            raise ValueError("visibility must be PRIVATE or TENANT, not null")
+        return self
 
 
 class NewVersionMetadata(StrictModel):
@@ -170,6 +224,9 @@ class DocumentView(StrictModel):
     created_at: UtcDateTime
     updated_at: UtcDateTime
     processing: ProcessingSummaryView
+    # Legal validity (S11-015c): the instrument's dates, null when not recorded.
+    valid_from: date | None
+    valid_to: date | None
 
 
 class VersionView(StrictModel):

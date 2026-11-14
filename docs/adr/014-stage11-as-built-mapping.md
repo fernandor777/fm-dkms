@@ -484,3 +484,54 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   the S11-015b report.
 - **Not in this addendum.** `legally_superseded` (S11-015d), `validity_status` and `filters.valid_on`
   (S11-015e), the relation and PATCH endpoints (S11-015c), the p95 overhead measurement (S11-015f).
+
+## Addendum (S11-015c): validity PATCH, upload validity and document relations (additive API, no migration)
+
+- **Scope.** `PATCH /v1/documents/{id}` takes `valid_from` and `valid_to` next to `visibility`. Upload metadata takes
+  the same two optional dates. `/v1/documents/{id}/relations` gets GET (both directions, visible ends only), POST and
+  DELETE. Audit actions `DOCUMENT_VALIDITY_CHANGED`, `DOCUMENT_RELATION_ADDED`, `DOCUMENT_RELATION_REMOVED`. No
+  migration, no `ErrorCode` value, no change to `scope.py` or to any read predicate.
+- **Range rule.** `valid_to` before `valid_from` is 422 `VALIDATION_ERROR`. For a PATCH the range is checked against the
+  MERGED stored values under the row lock (a request naming only `valid_to` is checked with the stored `valid_from`).
+  The same rule is the database CHECK (0010), which stays the last guard.
+- **Null semantics.** An explicit null on a date clears it. `visibility: null` and `{}` are 422. Absent and null are
+  distinguished by the set of fields the request sent, not by the value.
+- **Revision and audit.** A patch that changes visibility or validity is one `row_revision` increment in one UPDATE,
+  with one audit row per kind of change in the same transaction. A no-op stays a no-op (no revision, no audit).
+  Relation writes do not change the source's `row_revision` or ETag, and create needs no `If-Match`.
+- **Upload hash.** The idempotency request hash includes a validity date only when the client sent it. A Stage 1 request
+  therefore hashes exactly as before S11-015c, and a retry of an in-flight Stage 1 upload still matches.
+- **Relation authorization.** Create and delete: WRITE on the source (ACTIVE, owner or same-tenant admin, through the
+  write predicate under `FOR NO KEY UPDATE`) AND READ on the target (`document_read_predicate`). `FOR NO KEY UPDATE`
+  rather than `FOR UPDATE` avoids a deadlock between two reverse-direction creates, because `FOR UPDATE` conflicts with
+  the `FOR KEY SHARE` that each insert's foreign-key check takes on the other document. Any failure is `404 DOCUMENT_NOT_FOUND`,
+  never 403. List: READ on the path document, and only relations whose other end is readable, filtered in SQL by the
+  same predicate applied to the other end. Relations grant no access.
+- **Driver decision point (DELETE needs the target readable).** The backlog wording names write on the source only. The
+  implementation also requires the target to be readable, so that a caller cannot learn that a relation to an unreadable
+  document exists (204 versus 404), and so that DELETE follows the same visibility as the list. Cost: after a target is
+  made PRIVATE again, the source's owner cannot remove the relation; an admin can. Alternative: drop the target check on
+  DELETE (one line in `DocumentRelationService.remove`) and accept that existence of a relation to a UUID the caller
+  already holds is observable. Decide before S11-017.
+- **HTTP shape decisions.** DELETE takes `target_document_id` and `relation_type` as query parameters (no existing DELETE
+  carries a body; the design fixes the path). Duplicate create is 409 with code `HTTP_ERROR`, the S11-011c precedent that
+  avoids a new `ErrorCode` (`tests/contract/test_error_codes_contract.py` pins the list). A missing relation on DELETE is
+  404 `NOT_FOUND`. The list is not paginated: it holds every visible relation of one document (no cursor, no count). A
+  relation list read is not audited, because the issue names only the add and remove events.
+- **Naming kept for OpenAPI.** The PATCH body class stays `DocumentVisibilityPatch` (its OpenAPI component name). Renaming
+  it would remove a component from the published document, which the additive rule forbids. Its docstring states the
+  scope.
+- **OpenAPI.** Additive, with one relaxation: `visibility` is no longer required in the PATCH body and its schema is
+  nullable (the server still refuses null). `DocumentDetailView` gains required nullable `valid_from` and `valid_to`.
+- **Tests.** `tests/unit/test_validity_relations_s11_015c.py` (pure rules, DTOs, request hash regression, route
+  mapping with fake services, OpenAPI). `tests/integration/test_validity_relations_s11_015c.py` (real PostgreSQL and S3:
+  PATCH set, clear, range against stored values, If-Match 428/412, no-op, one revision for two audits, owner and admin,
+  upload dates, relation CRUD, duplicate, self, hidden ends, flips, cross-tenant, audit content).
+  `tests/security/test_relations_http.py` (cross-tenant, same-tenant non-owner, unreadable PRIVATE end, flips, audit).
+  `tests/e2e/authz_matrix.py` gains the three relation routes (route count 22 to 25) and the relation cases; `world.py`
+  creates the scratch relation for a DELETE success case, on scratch resources only.
+- **Existing pins edited (additive).** `tests/contract/snapshots/create_document_metadata.json` and `document_view.json`
+  (two date fields each, regenerated with `UPDATE_SNAPSHOTS=1`). `tests/e2e/test_authz_matrix.py` route count 22 to 25.
+- **Not in this addendum.** `legally_superseded` (S11-015d), `validity_status` and `filters.valid_on` (S11-015e), the
+  relation-based search flag, and any change to the search response.
+

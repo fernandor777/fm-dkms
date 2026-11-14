@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import date
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, func, select, update
@@ -32,6 +33,8 @@ class DocumentRepository:
         metadata: dict[str, Any],
         visibility: str,
         created_by: str,
+        valid_from: date | None = None,
+        valid_to: date | None = None,
     ) -> None:
         """Insert an ACTIVE document with no pointers and row_revision 1; flushed immediately."""
         self._session.add(
@@ -52,6 +55,8 @@ class DocumentRepository:
                 created_by=created_by,
                 created_at=func.clock_timestamp(),
                 updated_at=func.clock_timestamp(),
+                valid_from=valid_from,
+                valid_to=valid_to,
             )
         )
         self._session.flush()
@@ -149,16 +154,22 @@ class DocumentRepository:
         return self.find_writable(identity, document_id) is not None
 
     def lock_writable(
-        self, identity: IdentityContext, document_id: uuid.UUID
+        self, identity: IdentityContext, document_id: uuid.UUID, *, no_key_update: bool = False
     ) -> DocumentRow | None:
-        """Lock the document row ``FOR UPDATE`` when the caller may write it and it is ACTIVE.
+        """Lock the document row when the caller may write it and it is ACTIVE.
+
+        ``FOR UPDATE`` by default. ``no_key_update=True`` takes ``FOR NO KEY UPDATE`` (S11-015c
+        relations; SQLAlchemy spells it ``with_for_update(key_share=True)``). It excludes other
+        writers of the row, as ``FOR UPDATE`` does, but not the ``FOR KEY SHARE`` that a
+        foreign-key check takes on the row. Two relations written in opposite directions between
+        the same pair of documents therefore cannot deadlock on each other's key locks.
 
         The predicate is evaluated inside the lock (READ COMMITTED re-evaluates it on the latest
         row version), so a concurrent owner or lifecycle change is seen before the append.
         """
         stmt = (
             get_writable_document_stmt(identity, document_id)
-            .with_for_update()
+            .with_for_update(key_share=no_key_update)
             .execution_options(populate_existing=True)
         )
         return self._session.scalars(stmt).first()

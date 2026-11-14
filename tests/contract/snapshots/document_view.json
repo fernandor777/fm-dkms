@@ -205,6 +205,30 @@
       "title": "Updated At",
       "type": "string"
     },
+    "valid_from": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Valid From"
+    },
+    "valid_to": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Valid To"
+    },
     "visibility": {
       "$ref": "#/$defs/DocumentVisibility"
     }
@@ -224,7 +248,9 @@
     "row_revision",
     "created_at",
     "updated_at",
-    "processing"
+    "processing",
+    "valid_from",
+    "valid_to"
   ],
   "title": "DocumentView",
   "type": "object"

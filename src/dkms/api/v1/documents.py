@@ -6,9 +6,10 @@ off the event loop, parses the ``metadata`` JSON into a command and hands the fi
 inside the ``receive_upload`` block, which stays open across the service call so ``local_path``
 is still readable. No parser or model runs here.
 
-``PATCH /v1/documents/{id}`` (S11-011c) changes ``visibility`` (PRIVATE or TENANT). ``If-Match`` is
-the document's ``row_revision`` as a strong ETag, required, with the same 428/412 rules as the
-collection routes. The response is the document view with the new ETag.
+``PATCH /v1/documents/{id}`` (S11-011c) changes ``visibility`` (PRIVATE or TENANT) and, since
+S11-015c, ``valid_from`` and ``valid_to`` (ISO dates; null clears). ``If-Match`` is the document's
+``row_revision`` as a strong ETag, required, with the same 428/412 rules as the collection routes.
+The response is the document view with the new ETag.
 """
 
 from __future__ import annotations
@@ -200,10 +201,13 @@ async def _call_visibility[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -
         412: _problem_response(
             "PRECONDITION_FAILED: If-Match is malformed or not the current ETag."
         ),
-        422: _problem_response("Validation failure: visibility must be PRIVATE or TENANT."),
+        422: _problem_response(
+            "VALIDATION_ERROR: the body is empty, visibility is null or not PRIVATE/TENANT, a date "
+            "is not YYYY-MM-DD, or valid_to is before valid_from (after applying the patch)."
+        ),
         428: _problem_response("PRECONDITION_REQUIRED: If-Match is absent."),
     },
-    summary="Set document visibility PRIVATE or TENANT (If-Match required; owner or admin)",
+    summary="Patch document visibility and validity dates (If-Match required; owner or admin)",
 )
 async def patch_document_visibility(
     document_id: UUID,
@@ -215,11 +219,11 @@ async def patch_document_visibility(
     expected = parse_if_match(if_match)
     service = await _visibility_service(services)
     record = await _call_visibility(
-        service.set_visibility,
+        service.update,
         identity,
         document_id,
         expected_revision=expected,
-        visibility=body.visibility.value,
+        command=body.to_domain(),
     )
     view = _document_view(record)
     return JSONResponse(

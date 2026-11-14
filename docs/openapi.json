@@ -570,6 +570,30 @@
             "title": "Updated At",
             "type": "string"
           },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          },
           "visibility": {
             "$ref": "#/components/schemas/DocumentVisibility"
           }
@@ -590,6 +614,8 @@
           "created_at",
           "updated_at",
           "processing",
+          "valid_from",
+          "valid_to",
           "references",
           "currency"
         ],
@@ -697,6 +723,30 @@
             "title": "Updated At",
             "type": "string"
           },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          },
           "visibility": {
             "$ref": "#/components/schemas/DocumentVisibility"
           }
@@ -717,6 +767,8 @@
           "created_at",
           "updated_at",
           "processing",
+          "valid_from",
+          "valid_to",
           "references"
         ],
         "title": "DocumentDetailView",
@@ -740,15 +792,43 @@
       },
       "DocumentVisibilityPatch": {
         "additionalProperties": false,
-        "description": "``PATCH /v1/documents/{id}`` body (S11-011c). ``visibility`` is required and not nullable.",
+        "description": "``PATCH /v1/documents/{id}`` body (S11-011c visibility, S11-015c validity).\n\nThe class name is kept from S11-011c: it is the component name in the OpenAPI document.\n\nAt least one field must be present (an empty body is 422). ``visibility`` is optional but never\nnull. ``valid_from`` and ``valid_to`` are ISO dates, and an explicit null clears the date. The\nrange against the STORED values is checked by the service under the row lock.",
         "properties": {
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          },
           "visibility": {
-            "$ref": "#/components/schemas/DocumentVisibility"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
-        "required": [
-          "visibility"
-        ],
         "title": "DocumentVisibilityPatch",
         "type": "object"
       },
@@ -1610,6 +1690,117 @@
         "description": "``POST .../reindex`` body: exactly ``{}``; any field is rejected.",
         "properties": {},
         "title": "ReindexRequest",
+        "type": "object"
+      },
+      "RelationCreate": {
+        "additionalProperties": false,
+        "description": "``POST /v1/documents/{id}/relations`` body. The path document is the source.",
+        "properties": {
+          "effective_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Date"
+          },
+          "relation_type": {
+            "$ref": "#/components/schemas/RelationType"
+          },
+          "target_document_id": {
+            "format": "uuid",
+            "title": "Target Document Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_document_id",
+          "relation_type"
+        ],
+        "title": "RelationCreate",
+        "type": "object"
+      },
+      "RelationDirection": {
+        "description": "Seen from the document in the path: ``OUTGOING`` when it is the source of the relation.",
+        "enum": [
+          "OUTGOING",
+          "INCOMING"
+        ],
+        "title": "RelationDirection",
+        "type": "string"
+      },
+      "RelationListView": {
+        "additionalProperties": false,
+        "description": "``GET /v1/documents/{id}/relations``: visible relations only, both directions.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RelationView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RelationListView",
+        "type": "object"
+      },
+      "RelationType": {
+        "enum": [
+          "SUPERSEDES",
+          "AMENDS",
+          "REPEALS",
+          "RELATED"
+        ],
+        "title": "RelationType",
+        "type": "string"
+      },
+      "RelationView": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/RelationDirection"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "effective_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Date"
+          },
+          "relation_type": {
+            "$ref": "#/components/schemas/RelationType"
+          }
+        },
+        "required": [
+          "document_id",
+          "direction",
+          "relation_type",
+          "effective_date",
+          "created_at"
+        ],
+        "title": "RelationView",
         "type": "object"
       },
       "ScoreType": {
@@ -3624,7 +3815,7 @@
                 }
               }
             },
-            "description": "Validation failure: visibility must be PRIVATE or TENANT."
+            "description": "VALIDATION_ERROR: the body is empty, visibility is null or not PRIVATE/TENANT, a date is not YYYY-MM-DD, or valid_to is before valid_from (after applying the patch)."
           },
           "428": {
             "content": {
@@ -3642,7 +3833,7 @@
             "description": "PRECONDITION_REQUIRED: If-Match is absent."
           }
         },
-        "summary": "Set document visibility PRIVATE or TENANT (If-Match required; owner or admin)"
+        "summary": "Patch document visibility and validity dates (If-Match required; owner or admin)"
       }
     },
     "/v1/documents/{document_id}/processing": {
@@ -3748,6 +3939,274 @@
           }
         },
         "summary": "Processing status: pointers, version entries (cursor) and recent jobs"
+      }
+    },
+    "/v1/documents/{document_id}/relations": {
+      "delete": {
+        "operationId": "remove_document_relation_v1_documents__document_id__relations_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Target Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "relation_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RelationType"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "204": {
+            "description": "Relation removed."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Identity headers missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "DOCUMENT_NOT_FOUND: the path document (or, for create and delete, the target) is missing, archived for writes, in another tenant, or not readable or writable by you. NOT_FOUND on delete: no relation of this type from the source to the target."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR: malformed body or query, or a document related to itself."
+          }
+        },
+        "summary": "Remove one relation (write on source, read on target; target_document_id and relation_type as query parameters)"
+      },
+      "get": {
+        "operationId": "list_document_relations_v1_documents__document_id__relations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationListView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Identity headers missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "DOCUMENT_NOT_FOUND: the path document (or, for create and delete, the target) is missing, archived for writes, in another tenant, or not readable or writable by you. NOT_FOUND on delete: no relation of this type from the source to the target."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the relations of a document you can read (hidden other ends are absent)"
+      },
+      "post": {
+        "operationId": "add_document_relation_v1_documents__document_id__relations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationView"
+                }
+              }
+            },
+            "description": "Relation created."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Identity headers missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "DOCUMENT_NOT_FOUND: the path document (or, for create and delete, the target) is missing, archived for writes, in another tenant, or not readable or writable by you. NOT_FOUND on delete: no relation of this type from the source to the target."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "HTTP_ERROR (409): the same relation already exists."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR: malformed body or query, or a document related to itself."
+          }
+        },
+        "summary": "Create a relation from this document to a target (write on source, read on target)"
       }
     },
     "/v1/documents/{document_id}/versions": {

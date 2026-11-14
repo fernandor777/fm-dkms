@@ -9,26 +9,30 @@
 import base64
 import binascii
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
-from typing import Annotated, Final
+from datetime import UTC, date, datetime
+from typing import Annotated, Any, Final
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationInfo
 
 from dkms.api.errors import ErrorCode, FieldError, ProblemDetails
 from dkms.domain import ValidationError
+from dkms.domain.validity import validate_validity_range
 
 __all__ = [
     "CURSOR_MAX_CHARS",
     "ErrorCode",
     "FieldError",
+    "IsoDate",
     "ListQuery",
     "Page",
     "ProblemDetails",
     "StrictModel",
     "UtcDateTime",
+    "validity_end_not_before_start",
     "decode_block_cursor",
     "decode_chunk_cursor",
     "decode_created_cursor",
@@ -65,6 +69,31 @@ def _require_utc(value: datetime) -> datetime:
 
 
 UtcDateTime = Annotated[datetime, AfterValidator(_require_utc)]
+
+_ISO_DATE_TEXT: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _require_iso_date_text(value: Any) -> Any:
+    """Only the text form ``YYYY-MM-DD`` is accepted (no timestamps, no numbers)."""
+    if not isinstance(value, str) or _ISO_DATE_TEXT.fullmatch(value) is None:
+        raise ValueError("must be an ISO date in the form YYYY-MM-DD")
+    return value
+
+
+# A calendar date given as ``YYYY-MM-DD`` text. ``None`` is handled by the ``| None`` of a field.
+IsoDate = Annotated[date, BeforeValidator(_require_iso_date_text)]
+
+
+def validity_end_not_before_start(value: date | None, info: ValidationInfo) -> date | None:
+    """Field validator for ``valid_to``: refuse it when it precedes the ``valid_from`` in the body.
+
+    When the body does not name ``valid_from`` the stored value is unknown here; the service checks
+    the merged range under the row lock instead.
+    """
+    start: date | None = info.data.get("valid_from")
+    with domain_validation():
+        validate_validity_range(start, value)
+    return value
 
 
 class ListQuery(StrictModel):

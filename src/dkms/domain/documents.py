@@ -3,7 +3,7 @@
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Final, Literal
@@ -18,6 +18,7 @@ from dkms.domain import (
 )
 from dkms.domain.indexing import VersionIndexStatus
 from dkms.domain.jobs import JobKind, JobStatus
+from dkms.domain.validity import validate_validity_range
 
 MAX_TITLE_CHARS: Final = 512
 MAX_DESCRIPTION_CHARS: Final = 4000
@@ -77,6 +78,28 @@ class CreateDocumentCommand:
     references: tuple[ExternalReference, ...]
     collection_ids: tuple[UUID, ...]
     source_client: str | None
+    # Legal validity of the instrument (S11-015c). None means "not recorded" (the Stage 1 default).
+    valid_from: date | None = None
+    valid_to: date | None = None
+
+
+# Fields a PATCH /v1/documents/{id} request may change (S11-011c visibility, S11-015c validity).
+PATCHABLE_DOCUMENT_FIELDS: Final = frozenset({"visibility", "valid_from", "valid_to"})
+
+
+@dataclass(frozen=True)
+class DocumentPatchCommand:
+    """The fields one PATCH request carried. A field not named in ``present`` is left unchanged.
+
+    The route builds it from the request's set fields, so an explicit null (``valid_to: null``)
+    is in ``present`` with value None, which clears the date. ``visibility`` is never None when
+    present (the request DTO refuses null for it).
+    """
+
+    present: frozenset[str]
+    visibility: Literal["PRIVATE", "TENANT"] | None = None
+    valid_from: date | None = None
+    valid_to: date | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +174,9 @@ class DocumentView:
     created_at: datetime
     updated_at: datetime
     processing: ProcessingSummary
+    # S11-015c: the instrument's validity dates, NULL when not recorded.
+    valid_from: date | None = None
+    valid_to: date | None = None
 
 
 @dataclass(frozen=True)
@@ -249,6 +275,7 @@ def validate_create_document(
         validate_text(command.doc_type, field="doc_type", max_chars=MAX_DOC_TYPE_CHARS)
     _enum_or_fail(Language, command.language, "language")
     _enum_or_fail(DocumentVisibility, command.visibility, "visibility")
+    validate_validity_range(command.valid_from, command.valid_to)
     validate_metadata(command.metadata, max_bytes=metadata_max_bytes)
     seen_refs: set[tuple[str, str, str]] = set()
     for reference in command.references:
