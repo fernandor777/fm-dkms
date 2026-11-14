@@ -509,3 +509,10 @@ Decisions: PATCH /v1/documents/{id} (If-Match, owner or admin only, others 404, 
 Open (non-blocking): GET document sends no ETag header; two OpenAPI summaries stale ('private'); dedicated 403 code optional; make test-e2e and authz_matrix not run (S11-011d).
 Validation: make check exit 0; make test-unit 1925 passed; make test-integration 830 passed; make repo-checks 8/8; migration_checksums --check exit 0.
 Next: S11-011d (HTTP security and e2e tests; Haiku medium).
+
+Issue: S11-011d — Status: ACCEPTED (driver reviewed report, matrix changes and evidence; no src change)
+Files: tests/security/test_tenant_sharing_http.py (10 items), tests/e2e/{authz_matrix,world,test_authz_matrix}.py (PATCH document route and 24 cases; attach expectation WRITE_DOC -> READ_DOC per S11-011b; route count 21 -> 22; 4 scratch-resource e2e tests; search positive controls use limit 50).
+Evidence: hidden members are byte-identical in the member list; PRIVATE and cross-tenant objects return the uniform 404; scope=shared never lists another user's PRIVATE collection; audit metadata is exactly {old, new}.
+Not run: mutation probe (a deliberately broken predicate) for the new tests; make repo-checks (no API change).
+Validation: make check exit 0; make test-unit 1925 passed; make test-integration 840 passed; make test-e2e exit 0 (3 of 3 runs, 535 passed each; the first attempt failed on the three stale/window items now fixed).
+Next: S11-014a (migration 0008 lexical).

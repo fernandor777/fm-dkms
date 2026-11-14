@@ -162,9 +162,19 @@ class World:
                 else:
                     ids["document_id"] = self.docs[key].id
                     ids["version_id"] = self.docs[key].version_id
+                # The current revision as a strong ETag (If-Match of a visibility PATCH). A
+                # publication bumps row_revision, so it is read here, after any wait for READY.
+                ids["document_etag"] = self._document_etag(ids["document_id"], key)
             else:
                 raise ValueError(f"unknown placeholder {name}")
         return ids
+
+    def _document_etag(self, document_id: str, key: str) -> str:
+        """The document's ETag, read as its owner (GET sends no ETag; the body has row_revision)."""
+        owner = OWNER_BY_PREFIX[key[0]]
+        response = self.client(owner).request("GET", f"/v1/documents/{document_id}")
+        _expect(response, 200, f"revision of {document_id}")
+        return f'"{response.json()["row_revision"]}"'
 
     def _scratch_collection(self, key: str, label: str) -> str:
         owner = OWNER_BY_PREFIX[key[0]]

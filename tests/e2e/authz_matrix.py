@@ -18,7 +18,8 @@ Targets are shared world keys (see ``world.py``). Personas:
 
 Predicates (api.md and contracts.md section 2): read = same tenant AND (owner OR TENANT visibility
 OR admin); write = same tenant AND (owner OR admin); manage a collection = same tenant AND (owner
-OR admin). Collection membership grants no document permission.
+OR admin). Attaching a document to a collection needs manage of the collection AND read of the
+document (S11-011b). Collection membership grants no document permission.
 """
 
 from __future__ import annotations
@@ -146,6 +147,14 @@ def _build_list_collection_documents(
     return "GET", f"/v1/collections/{ids['collection_id']}/documents", {}
 
 
+def _build_patch_document(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[str, Any]]:
+    # Visibility is set to TENANT: a real change for a PRIVATE scratch document, a no-op for a
+    # TENANT one. Both answer 200. If-Match is the document's current revision (see world.resolve).
+    path = f"/v1/documents/{ids['document_id']}"
+    kwargs = {"json": {"visibility": "TENANT"}, "headers": {"If-Match": ids["document_etag"]}}
+    return "PATCH", path, kwargs
+
+
 def _build_create_document(ids: Mapping[str, str], label: str) -> tuple[str, str, dict[str, Any]]:
     metadata = {"title": f"Matrix {label}"[:200], "language": "en", "visibility": "PRIVATE"}
     kwargs: dict[str, Any] = _text_file(label)
@@ -219,6 +228,9 @@ ROUTES: Final[dict[tuple[str, str], RouteSpec]] = {
     ("GET", "/v1/documents/{document_id}"): RouteSpec(
         "read", 200, False, builder=_build_get("/v1/documents/{document_id}")
     ),
+    ("PATCH", "/v1/documents/{document_id}"): RouteSpec(
+        "write", 200, True, needs_ready=True, builder=_build_patch_document
+    ),
     ("GET", "/v1/documents/{document_id}/versions"): RouteSpec(
         "read", 200, False, builder=_build_get("/v1/documents/{document_id}/versions")
     ),
@@ -284,11 +296,13 @@ def _cases() -> list[Case]:
     for coll in COLL_KEYS:
         for doc in DOC_KEYS:
             for persona in PERSONAS:
+                # Association: manage the collection AND read the document (S11-011b). A TENANT
+                # document is therefore attachable by another user; a PRIVATE one is not.
                 if persona == ANON:
                     outcome: Outcome = _U
                 elif MANAGE_COLL[coll][persona] != _O:
                     outcome = _D
-                elif WRITE_DOC[doc][persona] != _O:
+                elif READ_DOC[doc][persona] != _O:
                     outcome = _D
                 else:
                     outcome = _O
@@ -328,6 +342,14 @@ def _cases() -> list[Case]:
             add(
                 "POST",
                 "/v1/documents/{document_id}/versions/{version_id}/reindex",
+                persona,
+                WRITE_DOC[doc][persona],
+                document_id=doc,
+            )
+            # Visibility change: owner or same-tenant admin only (TENANT grants read, not write).
+            add(
+                "PATCH",
+                "/v1/documents/{document_id}",
                 persona,
                 WRITE_DOC[doc][persona],
                 document_id=doc,

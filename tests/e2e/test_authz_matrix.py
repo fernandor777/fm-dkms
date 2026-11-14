@@ -50,6 +50,8 @@ from e2e.world import (
     UPLOAD_TEXT_TEMPLATE,
     World,
     list_all,
+    upload_document,
+    wait_until_ready,
 )
 
 NONEXISTENT_MARKER = "qnonexistentmarkerzz"
@@ -110,7 +112,7 @@ def test_route_enumeration_guard() -> None:
     assert not missing, f"routes without an authorization matrix row: {missing}"
     assert not stale, f"matrix rows that no route serves: {stale}"
     assert non_api <= NON_API_ROUTE_ALLOWLIST, f"unlisted non-API routes: {sorted(non_api)}"
-    assert len(actual) == len(expected) == 21, sorted(actual)
+    assert len(actual) == len(expected) == 22, sorted(actual)
 
 
 # -- the matrix --------------------------------------------------------------------------------
@@ -205,8 +207,11 @@ def test_no_leakage_search_without_filters(persona: str, mode: str, seeded_world
     for foreign_text in (alice_doc.title, alice_doc.marker):
         assert foreign_text not in results_text, f"{persona} {mode}: {foreign_text!r} in results"
 
-    # Positive control: the same search finds the persona's own document for its own marker.
-    own = client.search(world.docs[own_key].marker, mode=mode)
+    # Positive control: the same search finds the persona's own document for its own marker. The
+    # limit is the maximum (50): semantic and hybrid rank by fake, equal vectors, so with more
+    # visible scratch documents than the default 10 the own document could fall outside the top
+    # results (a tie-order effect of the fake embeddings, not an authorization result).
+    own = client.search(world.docs[own_key].marker, mode=mode, limit=50)
     assert world.docs[own_key].id in _hit_ids(own), own.text
 
 
@@ -256,7 +261,8 @@ def test_alice_sees_her_private_content_in_search(seeded_world: World) -> None:
     alice = seeded_world.client(ALICE)
     doc = seeded_world.docs["A_PRIV"]
     for mode in ("keyword", "semantic", "hybrid"):
-        assert doc.id in _hit_ids(alice.search(doc.marker, mode=mode))
+        # limit 50 (the maximum): see the positive control in the no-filter leakage test.
+        assert doc.id in _hit_ids(alice.search(doc.marker, mode=mode, limit=50))
 
 
 # -- lists -------------------------------------------------------------------------------------
@@ -352,7 +358,7 @@ def test_tenant_visibility_document_is_readable_but_not_writable(seeded_world: W
     assert chunks.json()["items"], chunks.text
     assert doc.id in _hit_ids(bob.search(doc.marker))
 
-    # Writes are the uniform 404: append, reindex, attach to Bob's own collection.
+    # Writes are the uniform 404: append and reindex (TENANT visibility grants read, not write).
     append = bob.request(
         "POST",
         f"{base}/versions",
@@ -364,18 +370,22 @@ def test_tenant_visibility_document_is_readable_but_not_writable(seeded_world: W
     assert append.json()["code"] == "DOCUMENT_NOT_FOUND"
     reindex = bob.request("POST", f"{base}/versions/{doc.version_id}/reindex", json={})
     assert reindex.status_code == 404, reindex.text
+    # Association needs manage of the collection AND read of the document (S11-011b): Bob reads
+    # Alice's TENANT document, so he may attach it to a collection of his own. A scratch
+    # collection keeps the shared B_COLL unchanged.
+    own = _create_collection(bob, "Bob attaches a tenant document", "PRIVATE")
     attach = bob.request(
         "POST",
-        f"/v1/collections/{world.colls['B_COLL'].id}/documents",
+        f"/v1/collections/{own}/documents",
         json={"document_id": doc.id},
     )
-    assert attach.status_code == 404, attach.text
-    assert attach.json()["code"] == "DOCUMENT_NOT_FOUND"
-    members = {
+    assert attach.status_code == 201, attach.text
+    members = {item["id"] for item in list_all(bob, f"/v1/collections/{own}/documents")}
+    assert doc.id in members
+    assert doc.id not in {
         item["id"]
         for item in list_all(bob, f"/v1/collections/{world.colls['B_COLL'].id}/documents")
     }
-    assert doc.id not in members
 
 
 def test_collection_membership_grants_no_document_permission(seeded_world: World) -> None:
@@ -457,3 +467,236 @@ def test_no_audit_row_contains_owner_title_or_marker(seeded_world: World) -> Non
         text = json.dumps(row, default=str)
         for needle in needles:
             assert needle not in text, f"audit row leaks {needle!r}: {row['action']}"
+
+
+# -- TENANT sharing (S11-011d) -------------------------------------------------------------------
+#
+# These tests create their own scratch documents and collections, so the shared world used by the
+# matrix above is never changed. Markers are letters only: one keyword lexeme each.
+
+
+def _letters(prefix: str) -> str:
+    """A lowercase, letters-only token (hex digits mapped to a..p) for keyword search."""
+    return prefix + "".join(chr(ord("a") + int(ch, 16)) for ch in uuid.uuid4().hex[:12])
+
+
+def _scratch_document(world: World, owner: str, *, visibility: str, marker: str) -> tuple[str, str]:
+    """A READY document of the owner's tenant, with the marker in its body. (id, title)."""
+    title = f"Scratch {marker}"
+    response = upload_document(
+        world.client(owner),
+        text=f"Scratch permit {marker} for a sharing case.\n".encode(),
+        filename=f"{marker}.txt",
+        metadata={"title": title, "language": "en", "visibility": visibility},
+        key=idempotency_key(f"s11d-doc-{marker}"),
+    )
+    assert response.status_code == 202, response.text
+    doc_id, version_id = str(response.json()["document_id"]), str(response.json()["version_id"])
+    wait_until_ready(world.client(owner), doc_id, version_id, world)
+    return doc_id, title
+
+
+def _document_etag(client: Any, document_id: str) -> str:
+    response = client.request("GET", f"/v1/documents/{document_id}")
+    assert response.status_code == 200, response.text
+    return f'"{response.json()["row_revision"]}"'
+
+
+def _collection_etag(client: Any, collection_id: str) -> str:
+    response = client.request("GET", f"/v1/collections/{collection_id}")
+    assert response.status_code == 200, response.text
+    return f'"{response.json()["row_revision"]}"'
+
+
+def _create_collection(client: Any, name: str, visibility: str) -> str:
+    response = client.request(
+        "POST", "/v1/collections", json={"name": name, "visibility": visibility}
+    )
+    assert response.status_code == 201, response.text
+    collection_id: str = response.json()["id"]
+    return collection_id
+
+
+def _attach(client: Any, collection_id: str, document_id: str) -> None:
+    response = client.request(
+        "POST", f"/v1/collections/{collection_id}/documents", json={"document_id": document_id}
+    )
+    assert response.status_code in (200, 201), response.text
+
+
+def _collection_ids(client: Any, scope: str) -> set[str]:
+    response = client.request("GET", "/v1/collections", params={"scope": scope, "limit": 100})
+    assert response.status_code == 200, response.text
+    assert response.json()["next_cursor"] is None
+    return {str(item["id"]) for item in response.json()["items"]}
+
+
+def _assert_uniform_404(denied: httpx.Response, absent: httpx.Response, code: str) -> None:
+    assert denied.status_code == 404, denied.text
+    assert absent.status_code == 404, absent.text
+    assert denied.json()["code"] == code, denied.text
+    assert _problem(denied) == _problem(absent), (denied.text, absent.text)
+
+
+def test_visibility_flip_takes_effect_on_the_next_request(seeded_world: World) -> None:
+    world = seeded_world
+    alice, bob = world.client(ALICE), world.client(BOB)
+    marker = _letters("qflip")
+    doc_id, _ = _scratch_document(world, ALICE, visibility="PRIVATE", marker=marker)
+    path = f"/v1/documents/{doc_id}"
+
+    assert bob.request("GET", path).status_code == 404
+    assert _hit_ids(bob.search(marker)) == set()
+
+    up = alice.request(
+        "PATCH",
+        path,
+        json={"visibility": "TENANT"},
+        headers={"If-Match": _document_etag(alice, doc_id)},
+    )
+    assert up.status_code == 200, up.text
+    assert bob.request("GET", path).status_code == 200
+    assert doc_id in _hit_ids(bob.search(marker))
+    assert doc_id in {item["id"] for item in list_all(bob, "/v1/documents")}
+
+    down = alice.request(
+        "PATCH", path, json={"visibility": "PRIVATE"}, headers={"If-Match": up.headers["etag"]}
+    )
+    assert down.status_code == 200, down.text
+    assert bob.request("GET", path).status_code == 404
+    assert _hit_ids(bob.search(marker)) == set()
+    assert doc_id not in {item["id"] for item in list_all(bob, "/v1/documents")}
+
+
+def test_tenant_collection_hides_private_members_and_scope_shared_lists_only_tenant(
+    seeded_world: World,
+) -> None:
+    world = seeded_world
+    alice, bob, admin = world.client(ALICE), world.client(BOB), world.client(ADMIN_A)
+    a_ten, a_priv = world.docs["A_TEN"], world.docs["A_PRIV"]
+    with_hidden = _create_collection(alice, "Shared with hidden CS1", "TENANT")
+    without_hidden = _create_collection(alice, "Shared without hidden CS2", "TENANT")
+    _attach(alice, with_hidden, a_ten.id)
+    _attach(alice, with_hidden, a_priv.id)
+    _attach(alice, without_hidden, a_ten.id)
+
+    got = bob.request("GET", f"/v1/collections/{with_hidden}")
+    assert got.status_code == 200, got.text
+    assert got.json()["visibility"] == "TENANT"
+
+    bob_with = bob.request("GET", f"/v1/collections/{with_hidden}/documents")
+    bob_without = bob.request("GET", f"/v1/collections/{without_hidden}/documents")
+    assert bob_with.status_code == 200, bob_with.text
+    assert {item["id"] for item in bob_with.json()["items"]} == {a_ten.id}
+    assert set(bob_with.json()) == {"items", "next_cursor"}
+    # The hidden member leaves no entry, count or reference: the body equals the one of the
+    # collection that never had it.
+    assert bob_with.json() == bob_without.json()
+    assert a_priv.id not in bob_with.text
+    assert a_priv.title not in bob_with.text
+    assert list_all(bob, f"/v1/collections/{with_hidden}/documents") == list_all(
+        bob, f"/v1/collections/{without_hidden}/documents"
+    )
+    assert _hit_ids(bob.search(a_priv.marker, collection_ids=[with_hidden])) == set()
+    assert _hit_ids(bob.search(a_ten.marker, collection_ids=[with_hidden])) == {a_ten.id}
+
+    bob_shared = _collection_ids(bob, "shared")
+    assert {with_hidden, without_hidden} <= bob_shared
+    assert world.colls["A_COLL"].id not in bob_shared
+    assert world.colls["T_COLL"].id not in bob_shared
+    admin_shared = _collection_ids(admin, "shared")
+    assert with_hidden in admin_shared
+    assert world.colls["A_COLL"].id not in admin_shared, "admin must not see Alice's PRIVATE"
+
+
+def test_another_user_cannot_manage_a_tenant_collection(seeded_world: World) -> None:
+    world = seeded_world
+    alice, bob = world.client(ALICE), world.client(BOB)
+    a_ten = world.docs["A_TEN"]
+    cid = _create_collection(alice, "Managed by owner CM1", "TENANT")
+    _attach(alice, cid, a_ten.id)
+    etag = _collection_etag(alice, cid)
+    path = f"/v1/collections/{cid}"
+    missing = f"/v1/collections/{uuid.uuid4()}"
+
+    _assert_uniform_404(
+        bob.request("PATCH", path, json={"name": "Bob renamed"}, headers={"If-Match": etag}),
+        bob.request("PATCH", missing, json={"name": "Bob renamed"}, headers={"If-Match": etag}),
+        "COLLECTION_NOT_FOUND",
+    )
+    _assert_uniform_404(
+        bob.request("PATCH", path, json={"visibility": "PRIVATE"}, headers={"If-Match": etag}),
+        bob.request("PATCH", missing, json={"visibility": "PRIVATE"}, headers={"If-Match": etag}),
+        "COLLECTION_NOT_FOUND",
+    )
+    _assert_uniform_404(
+        bob.request("DELETE", path, headers={"If-Match": etag}),
+        bob.request("DELETE", missing, headers={"If-Match": etag}),
+        "COLLECTION_NOT_FOUND",
+    )
+    attach_denied = bob.request("POST", f"{path}/documents", json={"document_id": a_ten.id})
+    attach_absent = bob.request("POST", f"{missing}/documents", json={"document_id": a_ten.id})
+    assert attach_denied.status_code == 404, attach_denied.text
+    assert _problem(attach_denied) == _problem(attach_absent)
+    assert bob.request("DELETE", f"{path}/documents/{a_ten.id}").status_code == 404
+
+    after = alice.request("GET", path).json()
+    assert after["name"] == "Managed by owner CM1"
+    assert after["visibility"] == "TENANT"
+    assert after["status"] == "ACTIVE"
+    assert after["row_revision"] == int(etag.strip('"'))
+    assert {item["id"] for item in list_all(alice, f"{path}/documents")} == {a_ten.id}
+
+
+def test_visibility_change_audit_rows_carry_only_old_and_new(seeded_world: World) -> None:
+    world = seeded_world
+    alice = world.client(ALICE)
+    marker = _letters("qaudit")
+    doc_id, title = _scratch_document(world, ALICE, visibility="PRIVATE", marker=marker)
+    up = alice.request(
+        "PATCH",
+        f"/v1/documents/{doc_id}",
+        json={"visibility": "TENANT"},
+        headers={"If-Match": _document_etag(alice, doc_id)},
+    )
+    assert up.status_code == 200, up.text
+    down = alice.request(
+        "PATCH",
+        f"/v1/documents/{doc_id}",
+        json={"visibility": "PRIVATE"},
+        headers={"If-Match": up.headers["etag"]},
+    )
+    assert down.status_code == 200, down.text
+
+    coll_name = f"Audit {marker}"
+    cid = _create_collection(alice, coll_name, "PRIVATE")
+    flip = alice.request(
+        "PATCH",
+        f"/v1/collections/{cid}",
+        json={"visibility": "TENANT"},
+        headers={"If-Match": _collection_etag(alice, cid)},
+    )
+    assert flip.status_code == 200, flip.text
+
+    rows = audit_rows(world.db)
+    doc_rows = [
+        row
+        for row in rows
+        if row["action"] == "DOCUMENT_VISIBILITY_CHANGED" and str(row["document_id"]) == doc_id
+    ]
+    coll_rows = [
+        row
+        for row in rows
+        if row["action"] == "COLLECTION_VISIBILITY_CHANGED" and str(row["collection_id"]) == cid
+    ]
+    assert [row["metadata"] for row in doc_rows] == [
+        {"old": "PRIVATE", "new": "TENANT"},
+        {"old": "TENANT", "new": "PRIVATE"},
+    ]
+    assert [row["metadata"] for row in coll_rows] == [{"old": "PRIVATE", "new": "TENANT"}]
+    needles = [title, marker, f"{marker}.txt", coll_name]
+    for row in doc_rows + coll_rows:
+        assert set(row["metadata"]) == {"old", "new"}, row
+        serialized = json.dumps(row, default=str)
+        for needle in needles:
+            assert needle not in serialized, f"{row['action']} leaks {needle!r}"
