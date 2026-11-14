@@ -858,6 +858,14 @@ tenant identifier (`cli/main.py:93`).
 key (`adapters/storage/s3.py:144-146`). It does not reveal the document ID, but a purge can match it
 by hashing the builder output. Keep.
 
+**S11-016e status (ADR-015, PROPOSED, no decision taken without the user).** Findings owned by
+S11-016e are documented, not fixed, and stay OPEN until Stage 2 or a user decision:
+F-02, F-03, F-04 (purge-execution options in ADR-015 section 2; note the F-03 correction: only
+`document_versions.original_filename` is immutable, `documents.title` is updatable), F-09 (errata
+E1 to E3 in ADR-015 section 1), F-10 (bucket state to be recorded, `docs/runbooks/backup-retention.md`),
+F-11 residual (`log_min_error_statement`, ADR-015 section 6), F-13, F-14 (decision needed from the
+user), F-17 (backup window parameter). Retention values are parameters for the DPO.
+
 ## 10. Verification performed (this audit)
 
 Commands and results. Evidence files are in the agent's scratch directory, not in the repository.

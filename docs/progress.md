@@ -669,3 +669,10 @@ Driver confirmations: withheld non-builder keys; tenant_id printed; no --json-on
 Open: production bucket versioning state (F-10) must be recorded before a purge relies on the plan; the "not enumerated" path is tested only with a stubbed client (SeaweedFS behaviour unverified, profile not run); fixture checks cover one document (the 100% scan is S11-016f).
 Validation: make check 0; make test-unit 2883 passed; make test-integration 0 (1185 passed); make repo-checks 8/8. Not run: make test-e2e (no API change), make test-gateway, make test-ml, make verify.
 Next: S11-016e (ADR-015 and backup-retention, drafted by the advisor), then S11-016f.
+
+Issue: S11-016e — Status: ACCEPTED AS PROPOSAL (documentation only; no policy decided)
+Files: docs/adr/015-erasure-readiness.md (drafted by the Opus advisor, finalized by the driver; status PROPOSED), docs/runbooks/backup-retention.md, docs/data-inventory.md (S11-016e status paragraph).
+Content: errata E1-E5 to design 5.5 (as-built prefixes, upload_operations not idempotency_keys, ADR number clash with 013); Stage 2 options for F-02 (recommended: dkms_purge role with a role-and-row-state exception in each guard), F-03 (recommended: placeholder tombstone values; correction: only original_filename is immutable) and F-04 (recommended: purge deletes the document's upload_operations rows after the idempotency window); ADR-014 S11-016b open items; crypto-shredding decision point (not in Stage 1.1); retention parameters; what Stage 1.1 does not guarantee.
+DECISION-NEEDED-FROM-USER (nothing decided): retention windows, F-14 owner/creator in the tombstone, crypto-shredding, log_min_error_statement=PANIC, cache TTL for purge. Not verified by the drafter: idempotency TTL default, a possible reverse generation trigger in 0003.
+Validation: documentation only; make check not affected beyond the inventory test (re-run below).
+Next: S11-016f (purge-plan vs independent scan 100%; log and audit scan of an E2E run).
