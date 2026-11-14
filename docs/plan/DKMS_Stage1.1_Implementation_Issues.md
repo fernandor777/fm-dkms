@@ -1,6 +1,6 @@
 # DKMS Stage 1.1 Implementation Issues
 
-Status: PLANNED (no ticket started)
+Status: IMPLEMENTED (S11-000 to S11-017); see docs/progress.md for per-ticket acceptance, open items and what is NOT claimed
 
 Baseline: docs/design/DKMS_Technical_Design_v0.3.0.md
 
@@ -48,14 +48,14 @@ S11-000 → S11-001 → 012 → 013 → 011 → 014 → 015 → 016 → 017.
 
 ### S11-000 Setup (Haiku medium, driver reviews)
 
-Status: NOT STARTED
+Status: DONE (S11-000b live smoke moved to backlog)
 - a. Copy v0.3.0 to `docs/design/`; create `docs/plan/DKMS_Stage1.1_Implementation_Issues.md` (this plan's tickets in Stage 1 style); add Stage 1.1 section to `docs/progress.md`; point CLAUDE.md/AGENTS.md at v0.3.0 and the new backlog.
 - b. Create the three new agent definitions under `.claude/agents/` and run a read-only smoke task per agent (verify model/effort; record in progress ledger; mark blocked if unverifiable, as in Stage 1).
 Acceptance: files present, smoke recorded, `make check` green.
 
 ### S11-001 As-built mapping ADR **[ADV]** (Opus advisor, Sonnet driver writes)
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 Decide and record (ADR-014 "Stage 1.1 as-built mapping"):
 1. Generation lifecycle: extend status check to add ACTIVE/RETIRED (keeping the pointer as source of truth) versus keep BUILDING/READY/FAILED plus a derived "active". Choose the one that keeps search results identical and migration reversible.
 2. `generation_embedding_status`: add table and backfill from `chunk_embeddings`, or derive. Design requires the table.
@@ -66,7 +66,7 @@ Output: ADR-014 plus short per-ticket "deltas vs design" notes appended to the b
 
 ### S11-012 Generations schema (first: foundation)
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 - a. [ADV review of S11-001 decisions] — covered by 001.
 - b. Migration `0005`: states, partial unique ACTIVE-per-version index, `generation_embedding_status`, backfill, downgrade; verification query "searchable chunk set before == after". **Haiku high**, driver reviews all SQL.
 - c. Publication service and search joins switched to the published-generation join (§7.5); retire previous generation on publish; semantic branch requires `COMPLETE` status for the active profile. **Haiku high**; driver writes the exact fencing and transaction invariant into the packet first (`publication_service.py`, `postgres_search.py`, `postgres_vector.py`).
@@ -75,7 +75,7 @@ Acceptance: design DKMS-012 acceptance list.
 
 ### S11-013 Poison jobs and idempotency
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 - a. Poison-job fixture (worker killed on every attempt) → DEAD after exactly `max_attempts`, version FAILED with `WORKER_CRASH_LOOP`, old version stays searchable; stale-worker publish rejected. **Haiku high** (tests + small error-code change).
 - b. Config validation `parser_timeout_seconds < worker_lease_seconds` + test. **Haiku medium**.
 - c. `Content-Digest` (RFC 9530) support in `api/upload/receiver.py`, `content_sha256` and `expires_at` columns in migration `0005b` (or fold into 0005), mismatch → `IDEMPOTENCY_KEY_REUSED`. **Haiku high**, driver reviews.
@@ -84,7 +84,7 @@ Status: NOT STARTED
 
 ### S11-011 Tenant visibility
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 - a. Migration `0006`: `collections.visibility IN ('PRIVATE','TENANT')`, drop/relax immutability trigger for owner/admin changes, `(tenant_id, visibility, lifecycle_status)` indexes, tested downgrade. **Haiku high**.
 - b. Consolidate predicates: make `scope.py` the only authority; remove or delegate the Python copies (`domain/authorization.py`, `documents.py:is_readable`, `reads.py`, `collections.py`); extend collection predicate with `c.visibility = 'TENANT'`; extend `tests/security/test_authorization_sql.py` to fail on new inline predicates. **Haiku high**, driver reviews.
 - c. API (**Haiku high**, pattern copy from existing PATCH endpoints): `PATCH /v1/documents/{id}` visibility with `If-Match`, `visibility` on upload metadata and collection POST/PATCH, `scope` filter on `GET /v1/collections`, `TENANT_VISIBILITY_REQUIRES_ROLE` option (off by default), audit `DOCUMENT_VISIBILITY_CHANGED`. OpenAPI snapshot update.
@@ -92,7 +92,7 @@ Status: NOT STARTED
 
 ### S11-014 Spanish/English FTS and identifiers
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 - a. Migration `0007`: `unaccent`, `pg_trgm` (check role privileges in `infra/postgres-init`), configs `dkms_es/en/simple`, `search_vector_simple` (per S11-001), `chunk_identifiers` with indexes, `JobKind.REFRESH_LEXICAL`. **Haiku high**.
 - b. `domain/identifiers.py`: patterns (permit case, article ref, BOE ID, cadastral ref, generic code), normalization rules, `IDENTIFIER_PATTERNS` config, unit tests with alternate formats (`GP 2026/0142`, `gp-2026-0142`, `GP20260142`). Pure code. **Haiku high**.
 - c. Index-time write path in `application/indexing.py` (vectors using new configs, identifiers rows) and add lexical/pattern versions to `pipeline_fingerprint` (`application/pipeline.py`). **Haiku high**, driver reviews fingerprint change.
@@ -102,7 +102,7 @@ Status: NOT STARTED
 
 ### S11-015 Currency and legal validity
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 - a. Migration `0010`: `documents.valid_from/valid_to` + check, `document_relations` (+composite FKs, no self-relation). **Haiku high**.
 - b. Currency block + `stale_result_count` in search and document GET (join on `current_version_id` status; schema DTOs in `api/schemas`). **Haiku high**; driver reviews join cost.
 - c. Endpoints: PATCH validity (`If-Match`, 422 on bad range), relations create/list/delete (read on both, write on source), audit events. **Haiku high**.
@@ -112,7 +112,7 @@ Status: NOT STARTED
 
 ### S11-016 Erasure readiness
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 - a. Data inventory `docs/data-inventory.md`: every table, object prefix (originals and derived use different roots, `originals/…` and `derived/…`), log stream, cache, metric; each with its `document_id` locator. **Haiku high** (driver reviews completeness against a DB and bucket scan).
 - b. Migration `0011`: `purge_state`, `legal_hold`; add `purge_state IS NULL` to `document_read_predicate` and every direct reader. **Haiku high**; driver reviews predicate.
 - c. Fix findings from (a): audit/log content leaks, `upload_operations.result_body` titles, cache keying. Scope set after (a). Worker per finding size.
@@ -122,7 +122,7 @@ Status: NOT STARTED
 
 ### S11-017 Regression, rehearsal, release gate (Haiku high workers, driver runs and judges the gate)
 
-Status: NOT STARTED
+Status: DONE (see docs/progress.md)
 - a. Migration rehearsal on a copy of a Stage 1 DB (upgrade, verification queries, downgrade).
 - b. Full Stage 1 matrix (§15.3) unchanged and Stage 1.1 matrix (§15.3.1), including the known flaky `make test-unit` failure and the e2e order dependencies recorded in MVP-030/031.
 - c. OpenAPI diff evidence (no breaking change), README flows, runbooks (dead jobs, `REFRESH_LEXICAL` backfill, visibility changes, `purge-plan`).
