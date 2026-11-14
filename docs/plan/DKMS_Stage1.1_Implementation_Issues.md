@@ -145,3 +145,22 @@ Evidence gaps recorded in the S11-017d ledger entry. Each runs only when the use
 - S11-018a `make test-ml-integration`: real BGE-M3 worker killed and reindexed through PostgreSQL and S3 publication. Never run for Stage 1.1.
 - S11-018b Stage 1 integration, e2e and security suites against a database at migration 0004 that was then upgraded to 0011 (the rehearsal in `docs/evidence/s11-017-rehearsal.md` ran the Stage 1 oracle on synthetic data only).
 - S11-018c Real `pg_dump`/restore rehearsal of a Stage 1 database upgraded to 0011, following `docs/runbooks/migration-rehearsal.md` (the procedure is written, not run). Real embeddings, not fake ones.
+
+## Backlog (decisions needed from the user, not scheduled)
+
+Nothing here is decided. Each item needs the user (or the DPO or records owner) before work starts. See ADR-015 (PROPOSED) and `docs/runbooks/backup-retention.md`.
+
+ADR-015 policy decisions:
+- S11-019a Retention windows: `AUDIT_RETENTION`, `SEARCH_TELEMETRY_RETENTION`, `GATEWAY_LOG_RETENTION`, `APP_LOG_RETENTION`, `PG_LOG_RETENTION`, `BACKUP_RETENTION`, `OBJECT_NONCURRENT_EXPIRY` (recommended defaults are in the runbook; confirm that `BACKUP_RETENTION` is not longer than the legal erasure deadline).
+- S11-019b F-14: keep `owner_user_id` and `created_by` in the tombstone (recommended) or replace them with a keyed pseudonym.
+- S11-019c Crypto-shredding: recommended not in Stage 1.1; revisit conditions are in ADR-015 section 4.
+- S11-019d `log_min_error_statement` (proposal: PANIC in both compose files and production).
+- S11-019e Artifact cache TTL before a purge deletes objects (proposal: 300 s).
+- S11-019f Purge-execution options for Stage 2: F-02 (A: `dkms_purge` role, recommended), F-03 (A: placeholder values, recommended), F-04 (A: delete rows after `expires_at`, or keep a marker row). No purge runs until these are decided.
+- S11-019g Legal-hold behaviour: whether a hold must also suspend backup and object expiry for the affected copies (needs a separate restorable archive).
+
+Other decisions:
+- S11-019h OpenAPI diff tooling: compare oasdiff, openapi-diff and Schemathesis with `scripts/openapi_compat.py`, and decide whether to add the script to the lint in `make check`.
+- S11-019i Accepted residuals to confirm or schedule: R4 `DKMS_IDENTIFIER_PATTERNS` drift between API and worker (no runtime guard); a pending refresh blocks a user reindex (409); no ETag on document GET; two OpenAPI summaries still say "private"; PATCH visibility schema allows null while the server returns 422; `Content-Digest` not declared in OpenAPI; table-level INSERT on `documents` (ADR-015 section 3.1).
+- S11-019j Stage 1 search-quality threshold: the 0.80 Recall acceptance threshold was set for the original 29 queries; the extended 74 queries scored 0.784 on Stage 1 code (current code 1.000). Decide the threshold for the extended set.
+- S11-019k Real-data readiness (Stage 1 and design 15.4, not Stage 1.1 scope): TLS and encrypted object storage, a real auth provider, upload scanning and quarantine, a production S3 provider check, a backup/restore demonstration, MVP-033. Decide order and owner.
