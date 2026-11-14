@@ -61,6 +61,8 @@ _EXTRACTION_LANGUAGES: Final = frozenset(_LANGUAGE_CONFIG)
 # search_vector_simple uses the literal 'dkms_simple' in the SQL text (never interpolated).
 _LEXICAL_CONFIG: Final = {"en": "dkms_en", "es": "dkms_es", "und": "dkms_simple"}
 _CONTROL_CHARS: Final = re.compile(r"[\x01-\x1f\x7f]")
+# Lower-case SHA-256 hex, the form stored in index_generations.lexical_fingerprint (migration 0009).
+_SHA256_HEX: Final = re.compile(r"[0-9a-f]{64}")
 
 
 class GenerationAlreadyStaged(RuntimeError):
@@ -176,10 +178,10 @@ def _check_batch_size(count: int) -> None:
 _INSERT_GENERATION_SQL: Final = """
 INSERT INTO index_generations (
     id, tenant_id, document_id, document_version_id, job_id, claim_generation,
-    pipeline_fingerprint, embedding_profile_id, status
+    pipeline_fingerprint, embedding_profile_id, status, lexical_fingerprint
 ) VALUES (
     :id, :tenant_id, :document_id, :version_id, :job_id, :claim_generation,
-    :pipeline_fingerprint, :embedding_profile_id, 'BUILDING'
+    :pipeline_fingerprint, :embedding_profile_id, 'BUILDING', :lexical_fingerprint
 )
 """
 
@@ -365,6 +367,7 @@ class IndexingRepository:
         version_id: uuid.UUID,
         embedding_profile_id: uuid.UUID,
         pipeline_fingerprint: str,
+        lexical_fingerprint: str,
         parser_id: str,
         parser_version: str,
         options_hash: str,
@@ -378,6 +381,9 @@ class IndexingRepository:
 
         A second call for the same claim raises ``GenerationAlreadyStaged``; it never reuses the
         earlier generation. ``pipeline_fingerprint`` must equal the leased job's fingerprint.
+        ``lexical_fingerprint`` is the lexical identity the generation is built with (S11-014e1,
+        ``compute_lexical_fingerprint``). It is required, has no default, and is written once; it
+        must be 64 lower-case hexadecimal characters.
         ``generation_id`` and ``extraction_id`` may be supplied by the caller (MVP-021b) so that
         the structured object key and the chunk IDs can be computed before this transaction; when
         omitted, fresh UUID4 values are generated here.
@@ -386,6 +392,8 @@ class IndexingRepository:
             raise ValueError("language_detected must be one of en, es, und")
         if pipeline_fingerprint != lease.pipeline_fingerprint:
             raise ValueError("pipeline_fingerprint must equal the leased job's fingerprint")
+        if not _SHA256_HEX.fullmatch(lexical_fingerprint):
+            raise ValueError("lexical_fingerprint must be 64 lower-case hexadecimal characters")
         self._lock_fence(lease)
         existing = self._session.execute(
             text(_EXISTING_CLAIM_GENERATION_SQL),
@@ -411,6 +419,7 @@ class IndexingRepository:
                 "claim_generation": lease.claim_generation,
                 "pipeline_fingerprint": pipeline_fingerprint,
                 "embedding_profile_id": embedding_profile_id,
+                "lexical_fingerprint": lexical_fingerprint,
             },
         )
         self._session.execute(

@@ -35,6 +35,8 @@ from dkms.domain.jobs import JobLease, JobStep
 pytestmark = pytest.mark.integration
 
 FINGERPRINT = "c" * 64
+# Lexical identity of a generation (S11-014e1, migration 0009). Any lower-case 64-hex value.
+LEXICAL_FINGERPRINT = "e" * 64
 CONTENT_ES = "Requisitos para el permiso de construcción en zona húmeda."
 CONTENT_EN = "Permit requirements for construction near a wetland."
 
@@ -177,6 +179,7 @@ def _stage_generation(h: Harness, lease: JobLease, seed: Seed) -> tuple[UUID, UU
             version_id=seed.version_id,
             embedding_profile_id=seed.profile_id,
             pipeline_fingerprint=lease.pipeline_fingerprint,
+            lexical_fingerprint=LEXICAL_FINGERPRINT,
             parser_id="dkms-text",
             parser_version="1",
             options_hash=FINGERPRINT,
@@ -359,6 +362,55 @@ def test_create_rejects_a_fingerprint_that_is_not_the_leased_job_fingerprint(h: 
             version_id=seed.version_id,
             embedding_profile_id=seed.profile_id,
             pipeline_fingerprint="d" * 64,
+            lexical_fingerprint=LEXICAL_FINGERPRINT,
+            parser_id="dkms-text",
+            parser_version="1",
+            options_hash=FINGERPRINT,
+            structured_json_object_key="derived/x/y/extraction.json",
+            page_count=None,
+            language_detected="es",
+        )
+    assert (
+        h.scalar("SELECT count(*) FROM index_generations WHERE job_id = :j", {"j": seed.job_id})
+        == 0
+    )
+
+
+# -- S11-014e1: the lexical fingerprint of a new generation (migration 0009) ----------------------
+
+
+def test_new_generation_row_carries_the_lexical_fingerprint(h: Harness) -> None:
+    """The runtime INSERT writes the column; the value is read back by the migrator-side query."""
+    seed = h.seed()
+    lease = h.claim(seed)
+    gen, _ = _stage_generation(h, lease, seed)
+    assert (
+        h.scalar(
+            "SELECT lexical_fingerprint FROM index_generations WHERE id = :g",
+            {"g": gen},
+        )
+        == LEXICAL_FINGERPRINT
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["E" * 64, "e" * 63, "e" * 65, "g" * 64, "", "e" * 63 + "\n", " " + "e" * 63],
+    ids=["upper", "short", "long", "non-hex", "empty", "trailing-newline", "leading-space"],
+)
+def test_create_rejects_a_malformed_lexical_fingerprint_before_any_write(
+    h: Harness, value: str
+) -> None:
+    seed = h.seed()
+    lease = h.claim(seed)
+    with h.uow.transaction() as session, pytest.raises(ValueError, match="lexical_fingerprint"):
+        IndexingRepository(session).create_generation_and_extraction(
+            lease,
+            document_id=seed.document_id,
+            version_id=seed.version_id,
+            embedding_profile_id=seed.profile_id,
+            pipeline_fingerprint=lease.pipeline_fingerprint,
+            lexical_fingerprint=value,
             parser_id="dkms-text",
             parser_version="1",
             options_hash=FINGERPRINT,

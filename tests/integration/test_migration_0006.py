@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0008_lexical_search"
+HEAD_REVISION = "0009_generation_lexical_fp"
 PREVIOUS_REVISION = "0005_generation_embedding_status"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]
 Conn = psycopg.Connection[Any]

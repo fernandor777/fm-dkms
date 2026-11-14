@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0008_lexical_search"
+HEAD_REVISION = "0009_generation_lexical_fp"
 PREVIOUS_REVISION = "0002_collections"
 MIGRATION_SQL = (
     Path(__file__).resolve().parents[2] / "migrations" / "sql" / "0003_index_pipeline.sql"

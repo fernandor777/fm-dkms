@@ -34,6 +34,7 @@ from dkms.application.indexing_service import (
     IndexingService,
 )
 from dkms.application.job_queue import LeaseLost
+from dkms.application.pipeline import compute_lexical_fingerprint
 from dkms.config import Settings
 from dkms.domain.embedding_spec import preprocessing_hash
 from dkms.domain.indexing import GenerationReceipt, ParsedDocument
@@ -234,6 +235,7 @@ class FakeRepo:
         version_id: UUID,
         embedding_profile_id: UUID,
         pipeline_fingerprint: str,
+        lexical_fingerprint: str,
         parser_id: str,
         parser_version: str,
         options_hash: str,
@@ -257,6 +259,7 @@ class FakeRepo:
             "document_id": document_id,
             "embedding_profile_id": embedding_profile_id,
             "key": structured_json_object_key,
+            "lexical_fingerprint": lexical_fingerprint,
         }
         self._db.extractions[ext] = {
             "generation_id": gen,
@@ -480,6 +483,10 @@ def test_stage_creates_private_counts_and_artifact(h: Harness) -> None:
 
     key = derived_artifact_key(TENANT, h.document_id, h.version_id, receipt.generation_id)
     assert h.db.generations[receipt.generation_id]["key"] == key
+    # S11-014e1: every staged generation records the lexical identity of the settings it used.
+    assert h.db.generations[receipt.generation_id]["lexical_fingerprint"] == (
+        compute_lexical_fingerprint(h.settings)
+    )
     artifact = load_artifact(h.store.objects[key])
     assert artifact.generation_id == receipt.generation_id
     assert artifact.extraction_id == receipt.extraction_id

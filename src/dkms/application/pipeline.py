@@ -85,24 +85,49 @@ def pipeline_identity(settings: Settings) -> dict[str, Any]:
             "dimensions": EMBEDDING_DIMENSIONS,
             "preprocessing_hash": preprocessing_hash(),
         },
-        "lexical": {
-            "version": LEXICAL_VERSION,
-            "configs": list(LEXICAL_CONFIGS),
-            "identifier_kinds": sorted(
-                kind.value for kind in parse_identifier_kinds(settings.identifier_patterns)
-            ),
-            "patterns": pattern_set_fingerprint(),
-        },
+        "lexical": lexical_identity(settings),
     }
 
 
-def compute_pipeline_fingerprint(settings: Settings) -> str:
-    """Lowercase 64-character hex SHA-256 of the canonical pipeline identity."""
+def lexical_identity(settings: Settings) -> dict[str, Any]:
+    """The ``lexical`` block of :func:`pipeline_identity` (S11-014e1).
+
+    Reads only the identifier pattern setting and the static lexical pins. It never loads the
+    embedding manifest, so it can run wherever the settings are available.
+    """
+    return {
+        "version": LEXICAL_VERSION,
+        "configs": list(LEXICAL_CONFIGS),
+        "identifier_kinds": sorted(
+            kind.value for kind in parse_identifier_kinds(settings.identifier_patterns)
+        ),
+        "patterns": pattern_set_fingerprint(),
+    }
+
+
+def _canonical_sha256(identity: dict[str, Any]) -> str:
+    """Lowercase hex SHA-256 of the canonical JSON (sorted keys, compact, UTF-8) of ``identity``."""
     encoded = json.dumps(
-        pipeline_identity(settings),
+        identity,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
         allow_nan=False,
     )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def compute_pipeline_fingerprint(settings: Settings) -> str:
+    """Lowercase 64-character hex SHA-256 of the canonical pipeline identity."""
+    return _canonical_sha256(pipeline_identity(settings))
+
+
+def compute_lexical_fingerprint(settings: Settings) -> str:
+    """Lowercase 64-character hex SHA-256 of the canonical ``lexical`` identity block.
+
+    This is the value stored in ``index_generations.lexical_fingerprint`` for every new generation
+    (S11-014e1). It is pure: it does not read the embedding manifest, so it does not depend on the
+    model or parser pins. It equals the SHA-256 of ``pipeline_identity(settings)["lexical"]`` in the
+    same canonical form as the pipeline fingerprint.
+    """
+    return _canonical_sha256(lexical_identity(settings))

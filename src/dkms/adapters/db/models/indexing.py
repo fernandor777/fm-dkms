@@ -54,6 +54,8 @@ class IndexGenerationRow(Base):
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # S11-014e1 (migration 0009): lexical identity of the build. NULL before that migration.
+    lexical_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ExtractionRow(Base):

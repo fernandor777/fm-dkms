@@ -7,6 +7,7 @@
   "sql/0006_upload_idempotency.sql": "330ba54aa1a39bfb2bf76ff33cf5687779fd04aee7e274e0417e2fc8313fbb25",
   "sql/0007_collection_visibility.sql": "4ca2a91777b44850af1e55aa30eba6bc85716788a08afd49daf2f2801681605c",
   "sql/0008_lexical_search.sql": "c4f74e9ee46d28ab74dba632f2addca70ab3c0670998c35455fec0c00e37a31d",
+  "sql/0009_generation_lexical_fp.sql": "6b59e47887308bdcc1b4610ee1ffc79acb48f3150af09e43eaedb172e2c01744",
   "versions/0001_documents_uploads_audit.py": "795c9fb12206f7c177d78c94471046706d969f90b2bf3dd88691858e869aea75",
   "versions/0002_collections.py": "6c6c06a9b630da6591d49a1736dea8a0013c18e4e3b04df43ae869b5b6bf284b",
   "versions/0003_index_pipeline.py": "ec5072b4fdd905cc9214638df59e670c08644f855ea81311bdcab771d1aaf7c2",
@@ -14,5 +15,6 @@
   "versions/0005_generation_embedding_status.py": "44d9a02e5f9549654e5a2e3dc83d85cdadfedfe827763e9d7f9e6f2804cc7494",
   "versions/0006_upload_idempotency.py": "c0ee1f5e295e59854c4eb22b2c2cce17386b2f269244cd0c9f5eaf567c446d46",
   "versions/0007_collection_visibility.py": "4f6a46bfa8eb92dff904adf88f4d9f8174bda2e80b7d4fda952175d6323d239c",
-  "versions/0008_lexical_search.py": "a20efb41256bf5076e0de512da928e3b49171ef885085461e6e390e5517e4966"
+  "versions/0008_lexical_search.py": "a20efb41256bf5076e0de512da928e3b49171ef885085461e6e390e5517e4966",
+  "versions/0009_generation_lexical_fp.py": "ed28243d1494964f5ea3fd627c7842a86f1c6cbd49c547015d7cb261fd4a1664"
 }

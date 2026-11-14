@@ -56,7 +56,11 @@ from dkms.adapters.parsing.artifact import serialize_artifact
 from dkms.adapters.storage.errors import StorageIntegrityError, StorageObjectError
 from dkms.adapters.storage.keys import derived_artifact_key
 from dkms.application.job_queue import LeaseLost
-from dkms.application.pipeline import CHUNK_MAX_TOKENS, CHUNK_OVERLAP_TOKENS
+from dkms.application.pipeline import (
+    CHUNK_MAX_TOKENS,
+    CHUNK_OVERLAP_TOKENS,
+    compute_lexical_fingerprint,
+)
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
 from dkms.domain import JsonValue
@@ -188,6 +192,8 @@ class IndexingService:
         self._identifier_kinds: frozenset[IdentifierKind] = parse_identifier_kinds(
             settings.identifier_patterns
         )
+        # Lexical identity written to every generation this service stages (S11-014e1).
+        self._lexical_fingerprint: str = compute_lexical_fingerprint(settings)
 
     # -- public surface --------------------------------------------------------------
 
@@ -427,6 +433,7 @@ class IndexingService:
                 version_id=source.version_id,
                 embedding_profile_id=profile.id,
                 pipeline_fingerprint=lease.pipeline_fingerprint,
+                lexical_fingerprint=self._lexical_fingerprint,
                 parser_id=parsed.parser_id,
                 parser_version=parsed.parser_version,
                 options_hash=parsed.options_hash,

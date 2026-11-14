@@ -218,3 +218,37 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   is not used for norms of 4 characters or fewer, and it is capped at four statements per query. The fused
   RRF order can place a trigram chunk with a strong lexical hit ahead of an exact chunk without one (see the
   S11-014d section of `docs/contracts.md`).
+
+## Addendum (S11-014e1): generation lexical fingerprint, migration 0009
+
+- **Column (additive, reversible).** Migration `0009_generation_lexical_fp` adds
+  `index_generations.lexical_fingerprint char(64) NULL` with CHECK `ck_index_generations_lexical_fingerprint`
+  (NULL, or 64 lower-case hexadecimal characters). It has no default, so the table is not rewritten.
+  Existing generations keep NULL. NULL means "lexical identity unknown", so the generation is stale.
+- **Value.** SHA-256 of the canonical JSON (sorted keys, compact, UTF-8) of `pipeline_identity()["lexical"]`,
+  from `compute_lexical_fingerprint(settings)` in `application/pipeline.py`. The function is pure. It reads
+  the identifier pattern setting and the static lexical pins, never the embedding manifest. `pipeline_identity()`
+  now builds its `lexical` block with the same helper (`lexical_identity`), and its output is unchanged
+  (pinned by `tests/unit/test_lexical_fingerprint_s11_014e1.py`). `PIPELINE_SCHEMA_VERSION` stays 3.
+- **Write path.** `IndexingRepository.create_generation_and_extraction` takes a required keyword
+  `lexical_fingerprint` (no default). It must be 64 lower-case hex characters, checked before any SQL. The
+  INSERT that creates the BUILDING generation writes it. `IndexingService` passes the value computed from its
+  settings. Nothing else writes the column.
+- **Immutability (decision 6 guard, no edit to 0003).** New trigger
+  `trg_index_generations_guard_lexical_fingerprint` (`BEFORE UPDATE OF lexical_fingerprint`), with its own
+  function `dkms_guard_index_generation_lexical_fingerprint`, refuses every change of the value for every role
+  that does not disable triggers. A rewrite of the same value is allowed. The 0003 lifecycle guard is not replaced.
+  It still refuses every change to a READY or FAILED generation.
+- **Runtime privileges unchanged.** `dkms_runtime` keeps table-level SELECT and INSERT from 0003, so the INSERT
+  covers the column. Its UPDATE grant is column-level (status, chunk_count, ready_at), so it cannot UPDATE the
+  column. A new column gets no grant of its own.
+- **No index.** The backfill reads READY generations per tenant. `uq_index_generations_tenant_id (tenant_id, id)`
+  from 0003 already serves that path, so no index is added.
+- **Downgrade never refuses.** It drops the trigger, its function, the CHECK and the column. The values are
+  derived metadata: no original, chunk, embedding, job or READY state depends on them. Losing them makes every
+  generation NULL, which the backfill treats as stale, so the result is safe (it rebuilds, it never trusts).
+- **Consequence for S11-014e2.** The backfill enqueues `REFRESH_LEXICAL` for READY generations whose value is NULL
+  or differs from the current `compute_lexical_fingerprint(settings)`. The REFRESH_LEXICAL handler and the claim
+  change are not part of S11-014e1.
+- **Renumbering.** The lexical fingerprint took revision 0009. Stage 1.1 backlog names of the following revisions
+  move by one: S11-015a becomes 0010 and S11-016b becomes 0011.
