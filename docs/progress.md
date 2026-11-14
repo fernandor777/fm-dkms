@@ -610,3 +610,12 @@ Edited existing pins: two contract snapshots (additive), authz matrix route coun
 Not covered: live race test for reverse-direction relation creates (lock SQL pinned by unit test only); mutation probes.
 Validation: make check 0; make test-unit 2703 passed; make test-integration 0 (1082 passed); make repo-checks 8/8; make test-e2e 3 of 3 (703 each).
 Next: S11-015d (legally_superseded only via readable documents).
+
+Issue: S11-015d — Status: ACCEPTED (driver reviewed the EXISTS and the scope.py change line by line)
+Files: adapters/db/scope.py (document_read_predicate gained an optional entity argument, default DocumentRow, same terms), adapters/db/currency.py (legally_superseded_exists, correlated by tenant and id, SUPERSEDES/REPEALS only, source judged by document_read_predicate on an alias), domain/currency.py, api/schemas/currency.py, reads.py, read_service.py, search_service.py, docs (ADR-014, contracts, api, openapi additive), tests (integration 16, security alias test, unit).
+Behaviour: currency.legally_superseded is true iff a readable source (caller's read predicate) has SUPERSEDES or REPEALS to the document; omitted otherwise (design example shows false, acceptance says absent; we omit). stale_result_count counts non-latest OR superseded once per result. The EXISTS is a SELECT column only; the WHERE of search and document statements is unchanged (pinned).
+Probe: replacing the read predicate in the EXISTS with a non-null test fails 4 tests; restored and verified.
+Planner note for S11-015f: for tenant-wide search the planner hashes the tenant's SUPERSEDES/REPEALS rows once per statement instead of probing per hit; bounded by relation rows, measure in the p95 test.
+Edited existing tests (forced): test_currency.py (mapping, split rejection test, add_currency signature, where-clause comparison), search_response snapshot (+1 optional property).
+Validation: make check 0; make test-unit 2706 passed; make test-integration 0 (1100 passed); make repo-checks 8/8; make test-e2e 3 of 3 (703 each).
+Next: S11-015e (validity_status, as_of, filters.valid_on).

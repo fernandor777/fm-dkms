@@ -535,3 +535,65 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
 - **Not in this addendum.** `legally_superseded` (S11-015d), `validity_status` and `filters.valid_on` (S11-015e), the
   relation-based search flag, and any change to the search response.
 
+## Addendum (S11-015d): legally_superseded through readable sources only (additive API, no migration)
+
+- **Scope.** `legally_superseded` joins the currency block of every search hit and of `GET /v1/documents/{id}`.
+  `stale_result_count` counts a result once when it is not latest OR legally superseded. No migration, no
+  endpoint, no `ErrorCode`, no change to any WHERE term or to the list endpoints. `validity_status` and
+  `filters.valid_on` are NOT part of this addendum (S11-015e).
+- **Rule.** True iff a `document_relations` row exists with `target_document_id` = the document, the same tenant,
+  `relation_type` in (`SUPERSEDES`, `REPEALS`), and its SOURCE document passes `document_read_predicate` for the
+  caller. `AMENDS` and `RELATED` never set it. Archived sources follow the predicate: it has no lifecycle term.
+- **Decision: omit the key when false.** The design v0.3.0 example (section 6.5) shows `"legally_superseded": false`.
+  The acceptance criterion says the key is ABSENT when the superseding document is hidden. We follow the acceptance
+  and omit the key whenever the value is false, so the wire never carries `false` or `null` for this field. A
+  hidden superseder is then indistinguishable from none, which is the no-leak requirement. Clients read an absent
+  key as false. `CurrencyView` uses `Field(exclude_if=...)` exactly as `newer_version_status` does. The OpenAPI
+  property is optional with `default: false` (additive). The design example is not changed by this addendum.
+- **One predicate authority, aliased.** `document_read_predicate(identity, document=DocumentRow)` takes the documents
+  entity as an optional argument. The default keeps every existing caller unchanged. The flag reads the source
+  through `aliased(DocumentRow, name="superseding_document")`. The alias changes only the table name in the SQL. The
+  security test `tests/security/test_authorization_sql.py::test_aliased_document_predicate_is_the_same_authority_on_the_alias`
+  pins that the alias carries the same terms. The source guard for inline owner and TENANT predicates still passes
+  unchanged.
+- **Shape.** One `EXISTS` in the SELECT list, correlated to the enclosing `documents` row by `(tenant_id, id)`,
+  joining the relation to its source by the composite key `(tenant_id, source_document_id)`. It is added to the
+  search hydration and to the document detail statement (`adapters/db/currency.py`, `legally_superseded_column`). It
+  is not a WHERE term, so a unit test pins that the compiled WHERE clause is identical with and without it. No
+  per-row query and no join that can multiply rows. The list endpoint does not compute the flag (list items carry no
+  currency block), so `DocumentPageRow.legally_superseded` stays False there, by design.
+- **Planner evidence (disposable PostgreSQL 16 with pgvector, 5000 documents, 400 relations, analyzed).** A
+  single-document lookup (the GET statement) reads the relation through `ix_document_relations_target` with the
+  target condition as the index condition, and the source through `uq_documents_tenant_id`. With sequential scans
+  disabled for the EXPLAIN only, the planner chooses that index path. With the default planner a 200-row relations
+  table is scanned sequentially, which is correct at that size. The integration test
+  `test_the_document_read_finds_the_superseding_relation_through_the_target_index` pins that the index is usable.
+  A tenant-wide statement (the search shape) is different. The planner rewrites the correlated EXISTS into one set
+  built per statement from the tenant's SUPERSEDES and REPEALS rows (a hashed subplan). The result is identical
+  (verified against an independent set query: zero mismatches), but the cost grows with the tenant's relation rows,
+  not with the hit count. The relation table is small for legal links. S11-015f measures this on the pilot corpus. If
+  it is not acceptable, the remedy is a different statement shape (not a different predicate), decided then.
+- **Mutation probe (recorded).** The `document_read_predicate` term of the EXISTS was replaced by a non-null test
+  (the source's owner and visibility terms dropped) on a copy, the focused integration run was executed, and four
+  tests failed: `test_a_source_the_caller_cannot_read_leaves_no_trace`,
+  `test_the_source_is_judged_by_the_document_read_predicate[other_member_hidden]`,
+  `test_a_tenant_flip_of_the_source_is_visible_on_the_next_request` and `test_the_flag_adds_no_statement_per_result`.
+  The file was restored and its SHA-256 matched the pre-probe copy.
+- **Tests.** `tests/unit/test_currency.py` (count rule, omission, DTO, compiled EXISTS shape, WHERE unchanged).
+  `tests/security/test_authorization_sql.py` (alias predicate). `tests/integration/test_legally_superseded_s11_015d.py`
+  (real PostgreSQL and the HTTP routes): readable REPEALS acceptance; hidden PRIVATE source (no key, no count, no
+  leak, owner and admin see it); TENANT flip by PATCH visible on the next request; archived readable source; the
+  four relation types; the historical hit and the latest hit of a superseded document, each counted once; cross-tenant
+  relation refused (404 over HTTP and the composite foreign key on a direct insert); result set, scores and order
+  unchanged by relations; statement count equal for one and three results; the target-index usability check.
+- **Existing pins edited (forced, additive).** `tests/unit/test_currency.py`: `test_legally_superseded_and_validity_status_are_not_accepted_in_stage_1_1`
+  became `test_legally_superseded_is_omitted_when_false_and_present_when_true` (old: `legally_superseded` rejected by the
+  DTO; new: accepted, omitted when false, sent when true) and `test_validity_status_is_not_accepted_in_stage_1_1` keeps
+  only the `validity_status` rejection. `test_currency_from_mapping_reads_the_labelled_columns` gained the new label
+  (the mapping now reads it). `add_currency` takes the identity (old: `add_currency(stmt)`, new: `add_currency(stmt,
+  identity)`) in the two SQL-shape tests. The WHERE-clause test compares the `whereclause` object instead of splitting
+  the compiled text on the first WHERE, because the new SELECT-list subquery has its own WHERE. Snapshots
+  `tests/contract/snapshots/search_response.json` and `docs/openapi.json` gained the one optional property (additive,
+  regenerated with `UPDATE_SNAPSHOTS=1` and `scripts/repo_checks.py --write-openapi`).
+- **Not in this addendum.** `validity_status` and `filters.valid_on` (S11-015e). The p95 overhead and the tenant-wide
+  plan measurement (S11-015f). Exposing the flag on the list endpoints (a DTO change only, if ever wanted).

@@ -19,7 +19,12 @@ from typing import Any
 from sqlalchemy import Row, and_, exists, or_, select
 from sqlalchemy.orm import Session
 
-from dkms.adapters.db.currency import CurrentVersion, join_current_version
+from dkms.adapters.db.currency import (
+    LABEL_LEGALLY_SUPERSEDED,
+    CurrentVersion,
+    join_current_version,
+    legally_superseded_column,
+)
 from dkms.adapters.db.models import (
     CollectionRow,
     DocumentReferenceRow,
@@ -53,12 +58,15 @@ class DocumentPageRow:
     """A document plus the processing summary of its CURRENT version (both NULL if none).
 
     ``current_version_number`` (S11-015b) is the number of the current version, NULL if none.
+    ``legally_superseded`` (S11-015d) is set by ``document_detail`` only. The list query does not
+    compute it (list items carry no currency block), so it stays False there.
     """
 
     document: DocumentRow
     current_index_status: str | None
     active_job_status: str | None
     current_version_number: int | None
+    legally_superseded: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,12 +103,13 @@ def _active_job_status() -> Any:
     )
 
 
-def _document_page_row(row: Row[Any]) -> DocumentPageRow:
+def _document_page_row(row: Row[Any], *, legally_superseded: bool = False) -> DocumentPageRow:
     return DocumentPageRow(
         document=row[0],
         current_index_status=row[1],
         active_job_status=row[2],
         current_version_number=row[3],
+        legally_superseded=legally_superseded,
     )
 
 
@@ -162,14 +171,21 @@ class ReadRepository:
     def document_detail(
         self, identity: IdentityContext, document_id: uuid.UUID
     ) -> DocumentPageRow | None:
-        """One readable document by ID, archived included (plan 7.1 decision in MVP-009)."""
+        """One readable document by ID, archived included (plan 7.1 decision in MVP-009).
+
+        The legally_superseded EXISTS (S11-015d) is a SELECT column only: it adds no WHERE term.
+        """
         stmt = join_current_version(get_readable_document_stmt(identity, document_id)).add_columns(
             _current_index_status().label("current_index_status"),
             _active_job_status().label("active_job_status"),
             CurrentVersion.version_number.label("current_version_number"),
+            legally_superseded_column(identity),
         )
         row = self._session.execute(stmt).first()
-        return None if row is None else _document_page_row(row)
+        if row is None:
+            return None
+        superseded = bool(row._mapping[LABEL_LEGALLY_SUPERSEDED])
+        return _document_page_row(row, legally_superseded=superseded)
 
     def references_for(
         self, *, tenant_id: str, document_ids: Iterable[uuid.UUID]

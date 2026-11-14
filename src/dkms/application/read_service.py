@@ -360,6 +360,7 @@ class ReadService:
             current_version_number=row.current_version_number,
             valid_from=doc.valid_from,
             valid_to=doc.valid_to,
+            legally_superseded=row.legally_superseded,
         )
         return DocumentRecord(view=view, references=references, currency=currency)
 

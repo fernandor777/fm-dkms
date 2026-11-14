@@ -27,11 +27,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import make_url
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql import operators
 from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList, True_
 
 import factories
+from dkms.adapters.db.models import DocumentRow
 from dkms.adapters.db.scope import (
     collection_owner_predicate,
     collection_read_predicate,
@@ -410,6 +411,21 @@ def test_compiled_read_predicate_text_for_member_and_admin() -> None:
     admin_text = _literal_sql(document_read_predicate(admin))
     assert admin_text.startswith("documents.tenant_id = 'tenant-x' AND ")
     assert " OR " not in admin_text
+
+
+@pytest.mark.parametrize("admin", [False, True], ids=["member", "admin"])
+def test_aliased_document_predicate_is_the_same_authority_on_the_alias(admin: bool) -> None:
+    """S11-015d: the alias carries the same terms; only the table name in the SQL changes."""
+    identity = _identity("tenant-alias", "user-alias", admin=admin)
+    superseder = aliased(DocumentRow, name="superseding_document")
+    default_text = _literal_sql(document_read_predicate(identity))
+    aliased_text = _literal_sql(document_read_predicate(identity, superseder))
+    assert aliased_text == default_text.replace("documents.", "superseding_document.")
+    terms = _top_level_and_terms(document_read_predicate(identity, superseder))
+    tenant_terms = [t for t in terms if _is_tenant_equality(t)]
+    assert len(tenant_terms) == 1
+    assert tenant_terms[0].left.table.name == "superseding_document"
+    assert tenant_terms[0].right.value == "tenant-alias"
 
 
 # --- ASGI: uniform 404 and 401 through get_identity -----------------------------------------

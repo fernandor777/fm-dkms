@@ -314,9 +314,14 @@ Responses:
   is the document's current version), `current_version_number`, `newer_version_status` (present only when the
   hit is not the latest; `QUEUED`, `PROCESSING`, `RETRY_WAIT` or `FAILED`, the processing state of the current
   revision; `FAILED` means the newer revision may never become searchable; the key is absent otherwise),
-  `valid_from` and `valid_to` (`YYYY-MM-DD` or `null`). `stale_result_count` is the number of results whose
-  `is_latest_version` is false. `legally_superseded` and `validity_status` are not in this version of the
-  block (S11-015d and S11-015e). Results are not re-ranked or hidden because of these fields.
+  `valid_from` and `valid_to` (`YYYY-MM-DD` or `null`).
+- **`legally_superseded` (S11-015d).** `true` when a `SUPERSEDES` or `REPEALS` relation targets the hit's document
+  and its SOURCE document is readable by you (the same read rule as every document). The key is OMITTED when the
+  value would be false: a superseding document you cannot read is indistinguishable from no relation, so the key is
+  never sent as `false` or `null`. `AMENDS` and `RELATED` never set it. The flag is a fact of the document, so an
+  older hit of a superseded document carries it too. `validity_status` is not in this version of the block (S11-015e).
+- `stale_result_count` is the number of results whose `is_latest_version` is false OR whose `legally_superseded` is
+  true. A result counts once. Results are not re-ranked or hidden because of these fields.
 - `score_type` is `keyword_rank` (keyword), `cosine_similarity` (semantic) or `rrf` (hybrid). Scores are
   not probabilities and are only comparable within one response.
 - Keyword and hybrid results rank exact identifier matches (for example `GP 2026/0142`, `gp-2026-0142` and

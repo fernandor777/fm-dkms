@@ -8,7 +8,6 @@ rules, the DTO shape, and that the join adds no predicate to the authorized scop
 from __future__ import annotations
 
 import logging
-import re
 import uuid
 from datetime import date
 from typing import Any
@@ -22,11 +21,13 @@ from dkms.adapters.db.currency import (
     LABEL_CURRENT_INDEX_STATUS,
     LABEL_CURRENT_VERSION_ID,
     LABEL_CURRENT_VERSION_NUMBER,
+    LABEL_LEGALLY_SUPERSEDED,
     LABEL_VALID_FROM,
     LABEL_VALID_TO,
     add_currency,
     currency_from_mapping,
     join_current_version,
+    legally_superseded_exists,
 )
 from dkms.adapters.db.models import DocumentRow
 from dkms.adapters.db.scope import _RESOLVED as RESOLVED
@@ -201,6 +202,16 @@ def test_stale_count_counts_non_latest_blocks_only() -> None:
     assert count_stale([]) == 0
 
 
+def test_stale_count_adds_legally_superseded_results_and_counts_each_once() -> None:
+    latest = CurrencyBlock(True, 2, None, None, None)
+    superseded_latest = CurrencyBlock(True, 2, None, None, None, legally_superseded=True)
+    stale = CurrencyBlock(False, 2, NewerVersionStatus.QUEUED, None, None)
+    stale_and_superseded = CurrencyBlock(False, 1, None, None, None, legally_superseded=True)
+    assert count_stale([latest, superseded_latest]) == 1
+    assert count_stale([stale, stale_and_superseded]) == 2
+    assert count_stale([latest, superseded_latest, stale, stale_and_superseded]) == 3
+
+
 # ---------------------------------------------------------------------------------------------
 # Row mapping (labels defined in adapters/db/currency.py)
 # ---------------------------------------------------------------------------------------------
@@ -213,6 +224,7 @@ def test_currency_from_mapping_reads_the_labelled_columns() -> None:
         LABEL_CURRENT_INDEX_STATUS: "PROCESSING",
         LABEL_VALID_FROM: date(2024, 3, 1),
         LABEL_VALID_TO: None,
+        LABEL_LEGALLY_SUPERSEDED: True,
     }
     assert currency_from_mapping(V1, row) == CurrencyBlock(  # type: ignore[arg-type]
         is_latest_version=False,
@@ -220,6 +232,7 @@ def test_currency_from_mapping_reads_the_labelled_columns() -> None:
         newer_version_status=NewerVersionStatus.PROCESSING,
         valid_from=date(2024, 3, 1),
         valid_to=None,
+        legally_superseded=True,
     )
 
 
@@ -251,15 +264,29 @@ def test_non_latest_block_names_the_status_and_dates_are_iso_strings() -> None:
     }
 
 
-def test_legally_superseded_and_validity_status_are_not_accepted_in_stage_1_1() -> None:
+def test_legally_superseded_is_omitted_when_false_and_present_when_true() -> None:
+    """S11-015d: false is never sent (a hidden superseder looks like none); true is sent."""
+    latest = CurrencyView.from_domain(CurrencyBlock(True, 1, None, None, None))
+    assert "legally_superseded" not in latest.model_dump(mode="json")
+    superseded = CurrencyView.from_domain(
+        CurrencyBlock(True, 1, None, None, None, legally_superseded=True)
+    )
+    assert superseded.model_dump(mode="json") == {
+        "is_latest_version": True,
+        "current_version_number": 1,
+        "valid_from": None,
+        "valid_to": None,
+        "legally_superseded": True,
+    }
+
+
+def test_validity_status_is_not_accepted_in_stage_1_1() -> None:
     base: dict[str, Any] = {
         "is_latest_version": True,
         "current_version_number": 1,
         "valid_from": None,
         "valid_to": None,
     }
-    with pytest.raises(PydanticValidationError):
-        CurrencyView.model_validate({**base, "legally_superseded": False})
     with pytest.raises(PydanticValidationError):
         CurrencyView.model_validate({**base, "validity_status": "IN_FORCE"})
 
@@ -293,7 +320,7 @@ def _compile(stmt: Any) -> str:
 
 
 def test_the_search_join_is_a_left_outer_join_on_the_composite_pointer() -> None:
-    sql = _compile(add_currency(hydrate_chunks_stmt(_scope(), [uuid.uuid4()])))
+    sql = _compile(add_currency(hydrate_chunks_stmt(_scope(), [uuid.uuid4()]), _identity()))
     assert (
         "LEFT OUTER JOIN document_versions AS current_version ON "
         "current_version.tenant_id = documents.tenant_id AND "
@@ -305,15 +332,53 @@ def test_the_search_join_is_a_left_outer_join_on_the_composite_pointer() -> None
 
 
 def test_the_currency_join_adds_no_predicate_to_the_authorized_where_clause() -> None:
+    """The WHERE clause object is the same; the EXISTS lives in the SELECT list only (S11-015d).
+
+    The compiled text is not split on the first WHERE: the legally_superseded subquery in the
+    SELECT list has its own WHERE, which comes before the outer one.
+    """
     ids = [uuid.uuid4()]
-    base = _compile(hydrate_chunks_stmt(_scope(), ids))
-    joined = _compile(add_currency(hydrate_chunks_stmt(_scope(), ids)))
-    base_where = re.split(r"\s+WHERE\s+", base, maxsplit=1)[1]
-    joined_where = re.split(r"\s+WHERE\s+", joined, maxsplit=1)[1]
-    assert base_where == joined_where
+    identity = _identity()
+    base = hydrate_chunks_stmt(_scope(), ids)
+    joined = add_currency(hydrate_chunks_stmt(_scope(), ids), identity)
+    assert base.whereclause is not None and joined.whereclause is not None
+    assert _compile(base.whereclause) == _compile(joined.whereclause)
+    assert "EXISTS" not in _compile(joined.whereclause)
+    assert "EXISTS (SELECT document_relations.target_document_id" in _compile(joined)
 
 
 def test_the_document_read_join_is_outer_and_keyed_on_the_composite_pointer() -> None:
     sql = _compile(join_current_version(select(DocumentRow)))
     assert "LEFT OUTER JOIN document_versions AS current_version ON" in sql
     assert "current_version.id = documents.current_version_id" in sql
+
+
+def _literal(clause: Any) -> str:
+    return str(
+        clause.compile(dialect=postgresql.psycopg.dialect(), compile_kwargs={"literal_binds": True})
+    )
+
+
+def test_legally_superseded_exists_is_correlated_and_uses_the_read_predicate() -> None:
+    """S11-015d: one correlated EXISTS. The source is the alias, read by the predicate."""
+    sql = _literal(select(DocumentRow.id, legally_superseded_exists(_identity())))
+    assert (
+        "JOIN documents AS superseding_document ON "
+        "superseding_document.tenant_id = document_relations.tenant_id AND "
+        "superseding_document.id = document_relations.source_document_id"
+    ) in sql
+    # Correlated to the enclosing documents row by (tenant_id, id); no second documents FROM.
+    assert (
+        "document_relations.tenant_id = documents.tenant_id AND "
+        "document_relations.target_document_id = documents.id"
+    ) in sql
+    assert "FROM documents AS" not in sql
+    # Only the two superseding types: AMENDS and RELATED never set the flag.
+    assert "document_relations.relation_type IN ('SUPERSEDES', 'REPEALS')" in sql
+    assert "AMENDS" not in sql and "RELATED" not in sql
+    # The source is readable exactly as a document is: the same predicate, on the alias.
+    assert (
+        "superseding_document.tenant_id = 'tenant-one' AND "
+        "(superseding_document.owner_user_id = 'alice' OR "
+        "superseding_document.visibility = 'TENANT')"
+    ) in sql

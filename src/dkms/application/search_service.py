@@ -620,7 +620,8 @@ class SearchService:
                 add_currency(
                     hydrate_chunks_stmt(candidates.scope, [h.chunk_id for h in hits]).add_columns(
                         DocumentRow.title, DocumentVersionRow.version_number
-                    )
+                    ),
+                    candidates.scope.identity,
                 )
             ).all()
             by_id = {row[0].id: row for row in rows}

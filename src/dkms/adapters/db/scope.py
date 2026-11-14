@@ -47,6 +47,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.sql.elements import ColumnElement
 
 from dkms.adapters.db.models import (
@@ -97,13 +98,23 @@ def _admin_term(identity: IdentityContext) -> ColumnElement[bool]:
     return true() if identity.is_admin else false()
 
 
-def document_read_predicate(identity: IdentityContext) -> ColumnElement[bool]:
-    """Same tenant AND (owner OR visibility TENANT OR same-tenant admin)."""
+def document_read_predicate(
+    identity: IdentityContext,
+    document: type[DocumentRow] | AliasedClass[DocumentRow] = DocumentRow,
+) -> ColumnElement[bool]:
+    """Same tenant AND (owner OR visibility TENANT OR same-tenant admin).
+
+    ``document`` is the documents entity the terms are written against. It is the table by default.
+    A statement that reads the documents table a second time (the legally_superseded EXISTS in
+    ``adapters/db/currency.py`` reads the SOURCE document of a relation through an alias) passes
+    ``aliased(DocumentRow)``. The alias changes only the table name in the SQL: the terms, and so
+    the authorization decision, are the same for every entity.
+    """
     return and_(
-        DocumentRow.tenant_id == identity.tenant_id,
+        document.tenant_id == identity.tenant_id,
         or_(
-            DocumentRow.owner_user_id == identity.user_id,
-            DocumentRow.visibility == DocumentVisibility.TENANT.value,
+            document.owner_user_id == identity.user_id,
+            document.visibility == DocumentVisibility.TENANT.value,
             _admin_term(identity),
         ),
     )

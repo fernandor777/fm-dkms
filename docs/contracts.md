@@ -2114,8 +2114,8 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   `dkms.adapters.db.currency` (`CurrentVersion` alias, `join_current_version`, `add_currency`,
   `currency_columns`, `currency_from_mapping`). The DTO is `dkms.api.schemas.currency.CurrencyView`.
 - **Fields.** `is_latest_version` (bool), `current_version_number` (int or null), `newer_version_status`
-  (present only when not latest), `valid_from` and `valid_to` (ISO dates `YYYY-MM-DD` or null). `legally_superseded`
-  and `validity_status` are not part of this block yet (S11-015d and S11-015e).
+  (present only when not latest), `valid_from` and `valid_to` (ISO dates `YYYY-MM-DD` or null) and
+  `legally_superseded` (present only when true, see below). `validity_status` is not part of this block yet (S11-015e).
 - **`is_latest_version`.** True only when the hit's `version_id` equals `documents.current_version_id`. False
   when the document has no current pointer.
 - **`newer_version_status`.** From the CURRENT version's `index_status`, only when `is_latest_version` is false.
@@ -2134,8 +2134,26 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
 - **READY.** Publication sets READY with the search pointer, so a READY current revision is already
   published: the field is omitted (a historical hit is stale but names no pending status).
   `test_historical_hit_after_publish_omits_newer_status` pins it.
+- **`legally_superseded` (S11-015d).** True iff a relation with `relation_type` in (`SUPERSEDES`, `REPEALS`)
+  exists with `target_document_id` = this document, in the same tenant, and its SOURCE document passes
+  `document_read_predicate` for the caller. `AMENDS` and `RELATED` never set it. The flag is per document: every
+  block of a superseded document carries it, latest or historical, and it is computed from the document row,
+  not from the version.
+- **Wire decision: omit when false.** The design example (v0.3.0 section 6.5) shows `"legally_superseded": false`,
+  while the acceptance says that a hidden superseding document leaves the flag ABSENT. The implementation omits
+  the key whenever the value is false (never `false`, never `null`), exactly like `newer_version_status`. A
+  superseding document the caller cannot read is then indistinguishable from no relation. A reader who needs an
+  explicit boolean treats an absent key as `false`. The OpenAPI property has `default: false` and is not required.
+- **Archived or otherwise unreadable sources.** The source is judged by `document_read_predicate` and nothing else.
+  That predicate has no lifecycle term, so an ARCHIVED source the caller can read still sets the flag. A PRIVATE
+  source of another user does not, unless the caller is a same-tenant admin.
+- **Predicate reuse.** `document_read_predicate(identity, document=...)` takes the documents entity as an optional
+  argument (default `DocumentRow`, so every existing caller is unchanged). The flag passes
+  `aliased(DocumentRow, name="superseding_document")` (`SupersederDocument`). The alias changes only the table name.
+  `tests/security/test_authorization_sql.py` pins that the alias carries the same terms, and the source guard
+  still rejects inline owner or TENANT predicates outside `scope.py`.
 - **Search response.** Every result has `currency`. `SearchResponse.stale_result_count` is the number of
-  returned results with `is_latest_version` false. It is counted from the returned list only, so it never
+  returned results with `is_latest_version` false OR `legally_superseded` true (a result counts once). It is counted from the returned list only, so it never
   includes a document the caller cannot read, and it is not a total.
 - **Document GET.** `GET /v1/documents/{id}` returns `DocumentCurrencyDetailView`: `DocumentDetailView` plus
   `currency`, computed for the document's current version (`is_latest_version` is true when a current version
@@ -2149,10 +2167,18 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   duplicate a row, and it adds no predicate: `tests/unit/test_currency.py` compares the compiled WHERE
   clause with and without it. `tests/integration/test_currency_s11_015b.py` counts the SQL statements of one
   request for one result and for three results and requires equal counts.
-- **Authorization.** Unchanged. `scope.py` remains the only read-predicate authority. A hidden document never
-  reaches the join's output, so it is absent from results and from `stale_result_count`.
+- **Authorization.** `scope.py` remains the only read-predicate authority. A hidden document never reaches
+  the join's output, so it is absent from results and from `stale_result_count`. The `legally_superseded`
+  EXISTS is a SELECT column, not a WHERE term: it cannot add or remove a row (`tests/unit/test_currency.py`
+  compares the compiled WHERE clause).
+- **Statement and plan.** The EXISTS is correlated to the enclosing `documents` row by `(tenant_id, id)`, so
+  there is no per-row query. Its relation lookup can use `ix_document_relations_target (tenant_id,
+  target_document_id, relation_type)`. The planner evidence in the S11-015d addendum (ADR-014) shows that the planner decorrelates
+  the tenant-wide search statement into one set built per statement from the tenant's SUPERSEDES/REPEALS rows
+  (same result). Measured in S11-015f.
 - **OpenAPI.** Additive (`docs/openapi.json`, `tests/contract/snapshots/search_response.json`,
-  `search_operation.json`). New component schemas: `CurrencyView`, `NewerVersionStatus`,
+  `search_operation.json`). `CurrencyView` gains the optional boolean `legally_superseded` (default false, not
+  required, omitted from the JSON when false). New component schemas: `CurrencyView`, `NewerVersionStatus`,
   `DocumentCurrencyDetailView`. New required search fields: `SearchResult.currency`, `SearchResponse.stale_result_count`.
 - **Tests.** `tests/unit/test_currency.py` (every `VersionIndexStatus` member has an expectation; the omission
   and the no-log rule; latest and non-latest derivation; DTO shape; no legal or validity-status field accepted),
@@ -2160,9 +2186,13 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   (real PostgreSQL and the real queue: QUEUED, PROCESSING, RETRY_WAIT and FAILED newer revisions; published
   latest; historical explicit scope; stale counts with hidden and other-tenant documents; document GET and list;
   ISO validity dates; statement count; absent current pointer), `tests/integration/test_migration_0010.py`
-  (ORM mappings for `documents` validity columns and `document_relations`).
-- **Not proved here.** The p95 overhead of the join on the pilot corpus (S11-015f). The EXPLAIN plan is not
-  recorded in this ticket.
+  (ORM mappings for `documents` validity columns and `document_relations`), and for `legally_superseded`
+  (S11-015d) `tests/integration/test_legally_superseded_s11_015d.py` (real PostgreSQL and HTTP: acceptance,
+  hidden and flipped sources, archived source, relation types, historical hit, cross-tenant, unchanged result
+  set, statement count, index usability), `tests/security/test_authorization_sql.py` (alias predicate) and
+  `tests/unit/test_currency.py` (count rule, omission, compiled EXISTS shape).
+- **Not proved here.** The p95 overhead of the join and the EXISTS on the pilot corpus (S11-015f). The
+  tenant-wide search plan is recorded in the S11-015d addendum (ADR-014); the p95 is not.
 
 ## Validity dates and document relations (S11-015c, ADR-014 addendum)
 
@@ -2226,5 +2256,5 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   (the server still refuses an explicit null with 422). This is a relaxation for clients, not a removal.
 - **Pinned snapshots.** `tests/contract/snapshots/create_document_metadata.json` and `document_view.json` gain
   the two date fields (regenerated with `UPDATE_SNAPSHOTS=1`, reviewed as additive).
-- **Not in this section.** `legally_superseded` (S11-015d) and `validity_status` or `filters.valid_on`
-  (S11-015e). Relations grant nothing, so none of them is read here.
+- **Not in this section.** `validity_status` or `filters.valid_on` (S11-015e). The flag itself is in the
+  S11-015d section above. Relations grant nothing, so none of them is read here.

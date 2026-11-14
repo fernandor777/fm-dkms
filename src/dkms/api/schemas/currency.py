@@ -1,10 +1,14 @@
-"""Currency block DTO (design v0.3.0 section 6.5, S11-015b). Additive: Stage 1 clients ignore it.
+"""Currency block DTO (design v0.3.0 section 6.5, S11-015b/d). Additive: Stage 1 clients ignore it.
 
 ``newer_version_status`` is present only when the version is not the latest. It is OMITTED from the
-JSON otherwise (not sent as null), which matches "only when not latest" in the design. The other
-fields are always present: ``current_version_number`` and the two validity dates may be null.
+JSON otherwise (not sent as null), which matches "only when not latest" in the design.
 
-``legally_superseded`` and ``validity_status`` are not here yet (S11-015d and S11-015e).
+``legally_superseded`` is present only when true (S11-015d). It is OMITTED when false, never sent as
+false or null, so a superseding document the caller cannot read is indistinguishable from none.
+The design example shows false; the acceptance and the ADR-014 addendum decide omission.
+
+The other fields are always present: ``is_latest_version``, ``current_version_number`` and the two
+validity dates may be null. ``validity_status`` is not here yet (S11-015e).
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ class CurrencyView(StrictModel):
     )
     valid_from: date | None
     valid_to: date | None
+    # S11-015d: omitted from the JSON when False (never sent as false), like newer_version_status.
+    legally_superseded: bool = Field(default=False, exclude_if=lambda value: value is False)
 
     @classmethod
     def from_domain(cls, block: CurrencyBlock) -> Self:
@@ -38,4 +44,5 @@ class CurrencyView(StrictModel):
             newer_version_status=block.newer_version_status,
             valid_from=block.valid_from,
             valid_to=block.valid_to,
+            legally_superseded=block.legally_superseded,
         )

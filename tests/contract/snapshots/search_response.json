@@ -19,6 +19,11 @@
           "title": "Is Latest Version",
           "type": "boolean"
         },
+        "legally_superseded": {
+          "default": false,
+          "title": "Legally Superseded",
+          "type": "boolean"
+        },
         "newer_version_status": {
           "anyOf": [
             {

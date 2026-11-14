@@ -6,9 +6,13 @@ Pure values and functions. No SQL, no HTTP. ``adapters/db/currency.py`` fetches 
 same statement as the results. This module derives the block from them.
 
 Stage 1.1 fields here: ``is_latest_version``, ``current_version_number``, ``newer_version_status``,
-``valid_from`` and ``valid_to``. ``legally_superseded`` and ``validity_status`` are NOT part of this
-module yet (S11-015d and S11-015e). ``stale_result_count`` counts ``is_latest_version`` false only;
-the legal-supersession term joins it in S11-015d.
+``valid_from``, ``valid_to`` and ``legally_superseded`` (S11-015d). ``validity_status`` is NOT part
+of this module yet (S11-015e).
+
+``legally_superseded`` is a fact of the DOCUMENT, not of one version: a readable SUPERSEDES or
+REPEALS relation targets it. It is set on every block of that document, latest or not.
+``stale_result_count`` counts a result once when it is not the latest version OR is legally
+superseded (``count_stale``).
 
 ``newer_version_status`` is the processing state of the document's current version, seen from an
 older revision. ``READY`` (and SUPERSEDED, unknown) maps to nothing and the field is omitted:
@@ -73,6 +77,9 @@ class CurrencyBlock:
     newer_version_status: NewerVersionStatus | None  # None when the version is the latest
     valid_from: date | None
     valid_to: date | None
+    # S11-015d: a readable SUPERSEDES or REPEALS source targets the document. False is omitted on
+    # the wire (CurrencyView), so a hidden source is indistinguishable from no relation.
+    legally_superseded: bool = False
 
 
 def derive_currency(
@@ -83,6 +90,7 @@ def derive_currency(
     current_index_status: str | None,
     valid_from: date | None,
     valid_to: date | None,
+    legally_superseded: bool = False,
 ) -> CurrencyBlock:
     """Currency of one version of a document (search hit).
 
@@ -98,6 +106,7 @@ def derive_currency(
         newer_version_status=newer,
         valid_from=valid_from,
         valid_to=valid_to,
+        legally_superseded=legally_superseded,
     )
 
 
@@ -107,6 +116,7 @@ def document_currency(
     current_version_number: int | None,
     valid_from: date | None,
     valid_to: date | None,
+    legally_superseded: bool = False,
 ) -> CurrencyBlock:
     """Currency block of ``GET /v1/documents/{id}``: the block describes the current version.
 
@@ -120,9 +130,13 @@ def document_currency(
         current_index_status=None,
         valid_from=valid_from,
         valid_to=valid_to,
+        legally_superseded=legally_superseded,
     )
 
 
 def count_stale(blocks: Iterable[CurrencyBlock]) -> int:
-    """``stale_result_count``: the results whose version is not the document's latest."""
-    return sum(1 for block in blocks if not block.is_latest_version)
+    """``stale_result_count``: the results that are not the latest version or are superseded.
+
+    One result counts once, even when both facts hold.
+    """
+    return sum(1 for block in blocks if not block.is_latest_version or block.legally_superseded)
