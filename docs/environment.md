@@ -220,6 +220,16 @@ Ordering and credentials (MVP-006 review round 2):
   Settings. The command makes no network or model calls. `make seed-profiles` uses the dev DSN when
   `DKMS_MIGRATION_DATABASE_URL` is not exported.
 
+## TENANT sharing gate (S11-011c)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DKMS_TENANT_VISIBILITY_REQUIRES_ROLE` | `false` | `false`: any owner may set `TENANT` visibility on a document or a collection (create, upload or PATCH). `true`: setting `TENANT` requires a role in `DKMS_TENANT_SHARING_ROLES`; otherwise 403 `HTTP_ERROR`. Clearing to `PRIVATE` is never refused. |
+| `DKMS_TENANT_SHARING_ROLES` | `DKMS_ADMIN` | Comma list of roles allowed to share under the gate. Each name must be a known role (`DKMS_ADMIN` is the only one today); an unknown name fails startup. Blanks around names are ignored. Must name at least one role when the gate is `true`. |
+
+The gate changes who may set `TENANT`. It never grants read or write: `TENANT` readers still need the
+read predicates, and owner or admin still governs writes. Changes take effect on the next request.
+
 ## Audit key, readiness and keyword-only mode (MVP-028c)
 
 | Variable | Default | Meaning |

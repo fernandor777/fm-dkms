@@ -170,7 +170,7 @@ def test_collection_create_valid_and_context_pairs() -> None:
     [
         {"parent_id": None},
         {"parent_id": COLLECTION_ID},
-        {"visibility": "TENANT"},
+        {"visibility": None},  # S11-011c: visibility accepts PRIVATE/TENANT; null is refused
         {"tenant_id": "tenant-b"},
         {"owner_user_id": "user-bob"},
     ],
@@ -180,7 +180,7 @@ def test_collection_create_rejects_parent_visibility_and_identity(extra: dict[st
         CollectionCreate.model_validate({"name": "X", **extra})
 
 
-@pytest.mark.parametrize("extra", [{"parent_id": None}, {"visibility": "TENANT"}])
+@pytest.mark.parametrize("extra", [{"parent_id": None}, {"visibility": None}])
 def test_collection_patch_rejects_parent_and_visibility_even_when_null(
     extra: dict[str, object],
 ) -> None:

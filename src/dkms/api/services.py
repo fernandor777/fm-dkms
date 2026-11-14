@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
     from dkms.application.collection_service import CollectionService
+    from dkms.application.document_visibility_service import DocumentVisibilityService
     from dkms.application.reindex_service import ReindexResult
     from dkms.application.search_service import CitedChunk
     from dkms.domain.search import SearchCommand
@@ -166,6 +167,7 @@ class ServiceContainer:
         version_service: VersionAppender | None = None,
         read_service: ReadService | None = None,
         collection_service: CollectionService | None = None,
+        document_visibility_service: DocumentVisibilityService | None = None,
         reindex_service: Reindexer | None = None,
         search_service: Searcher | None = None,
     ) -> None:
@@ -174,6 +176,7 @@ class ServiceContainer:
         self._versions: VersionAppender | None = version_service
         self._reads: ReadService | None = read_service
         self._collections: CollectionService | None = collection_service
+        self._document_visibility: DocumentVisibilityService | None = document_visibility_service
         self._reindex: Reindexer | None = reindex_service
         self._search: Searcher | None = search_service
         self._audit: AuditRecorder | None = None
@@ -220,6 +223,17 @@ class ServiceContainer:
                         lambda: _build_collection_service(self._settings, self._get_backend)
                     )
         return self._collections
+
+    def document_visibility(self) -> DocumentVisibilityService:
+        if self._document_visibility is None:
+            with self._lock:
+                if self._document_visibility is None:
+                    self._document_visibility = self._build(
+                        lambda: _build_document_visibility_service(
+                            self._settings, self._get_backend
+                        )
+                    )
+        return self._document_visibility
 
     def reindex(self) -> Reindexer:
         if self._reindex is None:
@@ -335,7 +349,18 @@ def _build_collection_service(
     from dkms.application.collection_service import CollectionService
 
     backend = get_backend()
-    return CollectionService(backend.session_factory)
+    return CollectionService(backend.session_factory, sharing=settings.tenant_sharing_policy())
+
+
+def _build_document_visibility_service(
+    settings: Settings, get_backend: Callable[[], _UploadBackend]
+) -> DocumentVisibilityService:
+    from dkms.application.document_visibility_service import DocumentVisibilityService
+
+    backend = get_backend()
+    return DocumentVisibilityService(
+        backend.session_factory, sharing=settings.tenant_sharing_policy()
+    )
 
 
 def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:

@@ -441,6 +441,7 @@ Issue: S11-000b — Status: ACCEPTED (definitions reviewed; live smoke NOT RUN)
 Files: .claude/agents/dkms-implementer-hi.md (claude-haiku-5-5, effort high), .claude/agents/dkms-implementer-sonnet.md (claude-sonnet-5-5, effort medium, fallback only), .claude/agents/dkms-advisor.md (claude-opus-5-5, effort medium, read-only tools).
 Validation: frontmatter check (two '---' delimiters, keys name/description/model/effort/tools) on all three; `make check` exit 0 (worker-run log).
 Not run: read-only smoke task per new agent to confirm the model and effort actually used. The agent types now load in this session, so the smoke is pending; no write task goes to dkms-implementer-hi until it passes.
+Moved to BACKLOG by the user on 2026-11-14: the live smoke of the three agents is run only when the user commands it. Until then dkms-implementer (Haiku medium) and dkms-implementer-hi (Haiku high) are used as already exercised in this session.
 Next: S11-001 (ADR-014 as-built mapping; advisor-assisted).
 
 Issue: S11-001 — Status: ACCEPTED (advisory by dkms-advisor on Opus; driver decided and wrote ADR-014 in fca9a42)
@@ -501,3 +502,10 @@ Known gap for S11-011c: CollectionVisibility enum lacks TENANT, so GET of a TENA
 Not in scope yet: purge_state predicate (S11-016).
 Validation: make check exit 0; make test-unit exit 0 (1893 passed); make test-integration exit 0 (821 passed, 1 deselected); make repo-checks exit 0 (8/8).
 Next: S11-011c (API: PATCH document visibility, TENANT on collection POST/PATCH and the enum; additive OpenAPI diff).
+
+Issue: S11-011c — Status: ACCEPTED (driver reviewed service, predicates, endpoint, edited tests)
+Files: domain/{collections,visibility,audit,authorization}.py, adapters/db/scope.py (listing predicates mine/shared; read SQL unchanged), application/{document_visibility_service,collection_service,document_service}.py, config.py, api/{schemas,v1,services}, docs/{openapi.json,contracts.md,api.md,environment.md,adr/014}, .env.example, tests (unit 32, integration 9; contract snapshots regenerated, enum/probe cases adjusted for TENANT).
+Decisions: PATCH /v1/documents/{id} (If-Match, owner or admin only, others 404, same value = no-op); optional sharing gate DKMS_TENANT_VISIBILITY_REQUIRES_ROLE (default off, DKMS_ADMIN only role); 403 uses HTTP_ERROR; GET /v1/collections scope mine|shared|all (default all unchanged); OpenAPI additive.
+Open (non-blocking): GET document sends no ETag header; two OpenAPI summaries stale ('private'); dedicated 403 code optional; make test-e2e and authz_matrix not run (S11-011d).
+Validation: make check exit 0; make test-unit 1925 passed; make test-integration 830 passed; make repo-checks 8/8; migration_checksums --check exit 0.
+Next: S11-011d (HTTP security and e2e tests; Haiku medium).

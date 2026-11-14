@@ -373,12 +373,13 @@ def test_full_lifecycle_with_etag_per_revision(env: Env) -> None:
     assert all(row["collection_id"] == cid for row in env.audit("COLLECTION_CREATED"))
 
 
-def test_client_cannot_send_owner_tenant_visibility_or_parent(env: Env) -> None:
+def test_client_cannot_send_owner_tenant_or_parent(env: Env) -> None:
+    # S11-011c: visibility is a real field now (PRIVATE/TENANT); an unknown value is still 422.
     app = env.app()
     for extra in (
         {"owner_user_id": BOB},
         {"tenant_id": "tenant-other"},
-        {"visibility": "TENANT"},
+        {"visibility": "SHARED"},
         {"parent_id": None},
     ):
         response = env.call(app, "POST", "/v1/collections", json_body={"name": "x", **extra})

@@ -1,4 +1,14 @@
 {
+  "$defs": {
+    "CollectionVisibility": {
+      "enum": [
+        "PRIVATE",
+        "TENANT"
+      ],
+      "title": "CollectionVisibility",
+      "type": "string"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "context_id": {
@@ -61,6 +71,10 @@
       "minLength": 1,
       "title": "Name",
       "type": "string"
+    },
+    "visibility": {
+      "$ref": "#/$defs/CollectionVisibility",
+      "default": "PRIVATE"
     }
   },
   "required": [

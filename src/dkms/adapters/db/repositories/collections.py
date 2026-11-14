@@ -13,11 +13,12 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from dkms.adapters.db.models import CollectionDocumentRow, CollectionRow, DocumentRow
 from dkms.adapters.db.scope import (
+    collection_listing_predicate,
     collection_owner_predicate,
-    collection_read_predicate,
     document_read_predicate,
     get_readable_collection_stmt,
 )
+from dkms.domain.collections import CollectionListScope
 from dkms.domain.identity import IdentityContext
 
 
@@ -147,13 +148,16 @@ class CollectionLifecycleRepository:
         context: tuple[str, str, str | None] | None,
         after: tuple[datetime, uuid.UUID] | None,
         limit: int,
+        scope: CollectionListScope = CollectionListScope.ALL,
     ) -> list[CollectionRow]:
-        """Readable collections (own and TENANT-visible) with one status, newest first.
+        """Collections of one status that the caller may read, newest first.
 
-        ``limit`` is the page size + 1.
+        ``scope`` selects the authorization term (``collection_listing_predicate``): ``all`` is the
+        read predicate (own, TENANT-visible, admin), ``mine`` only owned, ``shared`` only TENANT
+        collections of other owners. ``limit`` is the page size + 1.
         """
         stmt = select(CollectionRow).where(
-            collection_read_predicate(identity),
+            collection_listing_predicate(identity, scope),
             CollectionRow.lifecycle_status == status,
         )
         if context is not None:

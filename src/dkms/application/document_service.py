@@ -4,7 +4,8 @@ Sequence (no HTTP here; MVP-012b adds the route and maps ``UploadError`` to prob
 
 0. Read-only transaction: unless the key already holds a COMMITTED result, every requested
    collection must exist in the tenant, be manageable by the caller (owner or same-tenant admin)
-   and be ACTIVE. Nothing is reserved or written before this passes.
+   and be ACTIVE. Nothing is reserved or written before this passes. Visibility TENANT also passes
+   the sharing gate first (S11-011c, off by default): refused as 403 before anything is reserved.
 1-3. The shared protocol (``dkms.application.upload_protocol``): reservation transaction, object
    write with NO transaction open, optional lease refresh, release on any failure.
 4. Final transaction, committed once: fence on the locked operation row, lock the requested
@@ -73,6 +74,12 @@ from dkms.domain.documents import (
 )
 from dkms.domain.identity import IdentityContext
 from dkms.domain.indexing import VersionIndexStatus
+from dkms.domain.visibility import (
+    SHARING_FORBIDDEN_CODE,
+    SHARING_FORBIDDEN_DETAIL,
+    SHARING_FORBIDDEN_STATUS,
+    is_tenant_value,
+)
 from dkms.ports.object_store import ObjectStore
 
 __all__ = [
@@ -163,6 +170,7 @@ class DocumentService:
         self._settings = settings
         self._hooks = hooks or ServiceHooks()
         self._pipeline_fingerprint = compute_pipeline_fingerprint(settings)
+        self._sharing = settings.tenant_sharing_policy()
 
     def accept_initial_upload(
         self,
@@ -178,7 +186,7 @@ class DocumentService:
         request_hash = compute_request_hash(command, upload)
         collection_ids = lock_order(command.collection_ids)
 
-        self._precheck(identity, idempotency_key, request_hash, collection_ids)
+        self._precheck(identity, idempotency_key, request_hash, collection_ids, command.visibility)
 
         return self._protocol.run(
             identity,
@@ -204,8 +212,9 @@ class DocumentService:
         idempotency_key: str,
         request_hash: str,
         collection_ids: tuple[UUID, ...],
+        visibility: str,
     ) -> None:
-        """Key reuse is decided first; collections are evaluated only for a non-replay."""
+        """Key reuse first. For a non-replay: the TENANT sharing gate, then the collections."""
         with self._uow.transaction() as session:
             existing = UploadOperationRepository(session).find_status_and_hash(
                 tenant_id=identity.tenant_id,
@@ -215,10 +224,15 @@ class DocumentService:
             )
             if existing is not None and existing[1] != request_hash:
                 raise key_reused_error()
-            if not collection_ids:
-                return
             if existing is not None and existing[0] == UploadOperationStatus.COMMITTED.value:
-                # A replay returns the stored result; collections are not re-evaluated.
+                # A replay returns the stored result; neither the gate nor the collections are
+                # re-evaluated.
+                return
+            if is_tenant_value(visibility) and not self._sharing.permits(identity):
+                raise UploadError(
+                    SHARING_FORBIDDEN_CODE, SHARING_FORBIDDEN_STATUS, SHARING_FORBIDDEN_DETAIL
+                )
+            if not collection_ids:
                 return
             statuses = CollectionRepository(session).manageable_statuses(
                 identity, collection_ids, lock=False

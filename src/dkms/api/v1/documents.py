@@ -5,20 +5,32 @@ off the event loop, parses the ``metadata`` JSON into a command and hands the fi
 ``DocumentService.accept_initial_upload`` (also off the loop). The temp directory exists only
 inside the ``receive_upload`` block, which stays open across the service call so ``local_path``
 is still readable. No parser or model runs here.
+
+``PATCH /v1/documents/{id}`` (S11-011c) changes ``visibility`` (PRIVATE or TENANT). ``If-Match`` is
+the document's ``row_revision`` as a strong ETag, required, with the same 428/412 rules as the
+collection routes. The response is the document view with the new ETag.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from typing import Annotated, Any
+from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from dkms.api.dependencies import get_identity, get_services, get_settings
 from dkms.api.errors import PROBLEM_MEDIA_TYPE, ErrorCode, ProblemDetails, ProblemError
-from dkms.api.schemas.documents import CreateDocumentMetadata, UploadAccepted
+from dkms.api.schemas.documents import (
+    CreateDocumentMetadata,
+    DocumentDetailView,
+    DocumentVisibilityPatch,
+    UploadAccepted,
+)
 from dkms.api.services import ServiceContainer, ServicesNotConfiguredError
 from dkms.api.upload import (
     UploadClientDisconnected,
@@ -34,6 +46,12 @@ from dkms.api.v1._upload_common import (
     accepted_response,
     checked_idempotency_key,
     reject_upload,
+)
+from dkms.api.v1.collections import format_etag, parse_if_match
+from dkms.api.v1.reads import _document_view
+from dkms.application.document_visibility_service import (
+    DocumentVisibilityError,
+    DocumentVisibilityService,
 )
 from dkms.application.upload_protocol import UploadError
 from dkms.config import Settings
@@ -69,6 +87,9 @@ CREATE_DOCUMENT_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     401: _problem_response("Identity headers missing or invalid."),
+    403: _problem_response(
+        "HTTP_ERROR: visibility TENANT needs a sharing role (DKMS_TENANT_VISIBILITY_REQUIRES_ROLE)."
+    ),
     404: _problem_response("A requested collection was not found or is not accessible."),
     409: _problem_response(
         "IDEMPOTENCY_KEY_REUSED (different request), UPLOAD_IN_PROGRESS (Retry-After set), "
@@ -137,3 +158,72 @@ async def create_document(
         await reject_upload(services, identity, exc)
         raise
     return accepted_response(accepted)
+
+
+# ----------------------------------------------------------------------- visibility (S11-011c)
+
+_IfMatch = Annotated[str | None, Header(alias="If-Match")]
+
+
+async def _visibility_service(services: ServiceContainer) -> DocumentVisibilityService:
+    try:
+        return await run_in_threadpool(services.document_visibility)
+    except ServicesNotConfiguredError:
+        raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
+
+
+async def _call_visibility[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Run the visibility service off the loop and map its error to problem+json."""
+    try:
+        return await run_in_threadpool(partial(fn, *args, **kwargs))
+    except DocumentVisibilityError as exc:
+        raise ProblemError(ErrorCode(exc.code), exc.detail, status=exc.status) from None
+
+
+@router.patch(
+    "/documents/{document_id}",
+    response_model=None,
+    responses={
+        200: {
+            "model": DocumentDetailView,
+            "description": "Visibility set, or already equal. ETag is the new row revision.",
+        },
+        401: _problem_response("Identity headers missing or invalid."),
+        403: _problem_response(
+            "HTTP_ERROR: visibility TENANT needs a sharing role "
+            "(DKMS_TENANT_VISIBILITY_REQUIRES_ROLE)."
+        ),
+        404: _problem_response(
+            "DOCUMENT_NOT_FOUND: missing, archived, other tenant, or not writable by you "
+            "(only the owner or a same-tenant admin may change visibility)."
+        ),
+        412: _problem_response(
+            "PRECONDITION_FAILED: If-Match is malformed or not the current ETag."
+        ),
+        422: _problem_response("Validation failure: visibility must be PRIVATE or TENANT."),
+        428: _problem_response("PRECONDITION_REQUIRED: If-Match is absent."),
+    },
+    summary="Set document visibility PRIVATE or TENANT (If-Match required; owner or admin)",
+)
+async def patch_document_visibility(
+    document_id: UUID,
+    body: DocumentVisibilityPatch,
+    identity: Annotated[IdentityContext, Depends(get_identity)],
+    services: Annotated[ServiceContainer, Depends(get_services)],
+    if_match: _IfMatch = None,
+) -> JSONResponse:
+    expected = parse_if_match(if_match)
+    service = await _visibility_service(services)
+    record = await _call_visibility(
+        service.set_visibility,
+        identity,
+        document_id,
+        expected_revision=expected,
+        visibility=body.visibility.value,
+    )
+    view = _document_view(record)
+    return JSONResponse(
+        content=view.model_dump(mode="json"),
+        status_code=200,
+        headers={"ETag": format_etag(view.row_revision)},
+    )

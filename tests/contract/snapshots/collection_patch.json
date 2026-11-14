@@ -1,4 +1,14 @@
 {
+  "$defs": {
+    "CollectionVisibility": {
+      "enum": [
+        "PRIVATE",
+        "TENANT"
+      ],
+      "title": "CollectionVisibility",
+      "type": "string"
+    }
+  },
   "additionalProperties": false,
   "description": "Whitelisted PATCH body. Use ``model_fields_set`` to tell omitted from null.",
   "properties": {
@@ -70,6 +80,17 @@
       ],
       "default": null,
       "title": "Name"
+    },
+    "visibility": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CollectionVisibility"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "title": "CollectionPatch",

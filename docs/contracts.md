@@ -165,8 +165,8 @@ AND. Admin means `DKMS_ADMIN` in roles and the same tenant.
 | Function | Rule |
 |---|---|
 | `can_read_document(identity, DocumentFacts)` | same tenant AND (owner OR visibility TENANT OR admin) |
-| `can_write_document(identity, DocumentFacts)` | same tenant AND (owner OR admin); TENANT visibility grants no write, append or association |
-| `can_manage_collection(identity, CollectionFacts)` | same tenant AND (owner OR admin); collections are PRIVATE only |
+| `can_write_document(identity, DocumentFacts)` | same tenant AND (owner OR admin); TENANT visibility grants no write or append (association needs READ, S11-011b) |
+| `can_manage_collection(identity, CollectionFacts)` | same tenant AND (owner OR admin); collections may be PRIVATE or TENANT (TENANT grants read, never manage) |
 
 Collection membership grants no document permission.
 
@@ -1855,3 +1855,44 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   or omit `Content-Digest`.
 - **Downgrade.** Migration 0006 refuses to downgrade while any row has `key_epoch > 1`. Nothing is
   changed when it refuses; the operator resolves those rows first.
+
+## TENANT visibility API (S11-011c, ADR-014 addendum)
+
+- **Enum (additive).** `CollectionVisibility` is `PRIVATE`, `TENANT`. `DocumentVisibility` was already
+  both. The DB CHECK (migration 0007) is unchanged; no migration in this ticket.
+- **Service.** `dkms.application.document_visibility_service.DocumentVisibilityService(session_factory,
+  sharing=)` with `set_visibility(identity, document_id, expected_revision=, visibility=)` returning a
+  `DocumentRecord`. Errors are `DocumentVisibilityError(code, status, detail)`. Container accessor
+  `ServiceContainer.document_visibility()`; injection seam `document_visibility_service=`.
+- **Gate.** `dkms.domain.visibility`: `TenantSharingPolicy(requires_role, roles).permits(identity)`,
+  `parse_sharing_roles(raw)`, `is_tenant_value(value)`. Built from `Settings.tenant_sharing_policy()`.
+  The gate is checked where `TENANT` is set: collection create and PATCH, document upload (precheck,
+  before any reservation) and document PATCH. A refusal is `403` with code `HTTP_ERROR` (no new
+  `ErrorCode` value). It is never checked for a change to `PRIVATE` or for an idempotent replay.
+- **Document PATCH.** `PATCH /v1/documents/{document_id}`, body `{"visibility": "PRIVATE" | "TENANT"}`
+  (required, not nullable, no other fields). `If-Match` is the strong ETag `"<row_revision>"`:
+  absent 428 `PRECONDITION_REQUIRED`; malformed (`W/`, `*`, unquoted, list, zero, non-numeric) or
+  stale 412 `PRECONDITION_FAILED`. Order: document missing, not writable by you or archived (404
+  `DOCUMENT_NOT_FOUND`), then 412, then the gate (403). A same-value request is a no-op: 200, same
+  ETag, no revision bump, no audit. A real change updates `visibility` and `row_revision` in one
+  UPDATE and returns 200 with the `DocumentDetailView` and `ETag: "<new row_revision>"`. Writers are
+  the document write rule: owner or same-tenant admin. TENANT visibility grants no write.
+- **Collection PATCH and create.** `visibility` is optional on create (default `PRIVATE`) and on PATCH.
+  `null` is 422 (not clearable). The owner or admin may change it (existing MANAGE rule). A real change
+  bumps the revision, lists `visibility` in `COLLECTION_UPDATED`'s `fields`, and adds one
+  `COLLECTION_VISIBILITY_CHANGED`. The create response is `visibility: TENANT` when requested. Creating
+  a collection as `TENANT` writes no visibility-change event (it is a create, not a change).
+- **Audit.** `DOCUMENT_VISIBILITY_CHANGED` (`document_id`) and `COLLECTION_VISIBILITY_CHANGED`
+  (`collection_id`), outcome `SUCCESS`, in the same transaction as the change. Metadata is exactly
+  `{"old": "<PRIVATE|TENANT>", "new": "<PRIVATE|TENANT>"}`: no titles, names or content.
+- **Listing scope.** `GET /v1/collections?scope=mine|shared|all` (default `all`). `mine` is owned by the
+  caller in the tenant. `shared` is TENANT-visible and owned by someone else in the tenant (never a
+  PRIVATE collection of another user, even for an admin). `all` is `collection_read_predicate`, the
+  previous result set. Invalid values are 422 `VALIDATION_ERROR`. The predicates live in
+  `dkms.adapters.db.scope` (`collection_mine_predicate`, `collection_shared_predicate`,
+  `collection_listing_predicate`).
+- **Settings.** `tenant_visibility_requires_role` (`DKMS_TENANT_VISIBILITY_REQUIRES_ROLE`, default
+  `false`) and `tenant_sharing_roles` (`DKMS_TENANT_SHARING_ROLES`, default `DKMS_ADMIN`). Documented in
+  `docs/environment.md` and `.env.example`.
+- **Known gap.** `GET /v1/documents/{id}` does not send an `ETag` header. Clients take the revision from
+  the body's `row_revision` and send it as `If-Match` on PATCH.

@@ -137,6 +137,23 @@ counts. `next_cursor` is null on the last page. Each item has the document field
 
 One readable document, archived documents included. Response: `DocumentDetailView`.
 `404 DOCUMENT_NOT_FOUND` when the document is missing, belongs to another tenant or is not readable.
+This response carries no `ETag` header; use the body's `row_revision` for `If-Match` (see below).
+
+## PATCH /v1/documents/{document_id} (S11-011c)
+
+Body `{"visibility": "PRIVATE" | "TENANT"}` (required; `null` and other fields are 422). `If-Match` is
+required and is the document's strong ETag `"<row_revision>"` (take `row_revision` from the GET body).
+
+- 428 `PRECONDITION_REQUIRED` when `If-Match` is absent. 412 `PRECONDITION_FAILED` when it is malformed
+  (`W/`, `*`, unquoted, list, zero) or stale.
+- 404 `DOCUMENT_NOT_FOUND` when the document is missing, archived, in another tenant, or not writable by
+  you. Only the owner or a same-tenant admin may change visibility; a TENANT reader is refused with 404.
+- 403 `HTTP_ERROR` when setting `TENANT` is refused by the sharing gate (`DKMS_TENANT_VISIBILITY_REQUIRES_ROLE`).
+- 200 with the `DocumentDetailView` and the new `ETag`. A request for the value the document already has
+  is a no-op: 200, same `ETag`, no revision bump, no audit row.
+
+The change is visible to other users from the moment it commits. Each real change writes one
+`DOCUMENT_VISIBILITY_CHANGED` audit row with `{"old", "new"}` only.
 
 ## GET /v1/documents/{document_id}/versions
 
@@ -177,10 +194,10 @@ unquoted, a list, zero): `412 PRECONDITION_FAILED`. Stale: `412 PRECONDITION_FAI
 
 | Method and path | Behavior |
 |---|---|
-| `POST /v1/collections` | Body `{name, description?, context_type?, context_id?, context_system?}`. 201 with `Location`, `ETag: "1"`, and the collection. |
-| `GET /v1/collections` | Cursor list of ACTIVE collections you manage, newest first. Optional `context_type` and `context_id` (paired), plus `context_system` (needs the pair). `limit` 1..100, default 20. No counts. Archived collections are not listed; fetch them by ID. |
+| `POST /v1/collections` | Body `{name, description?, visibility?, context_type?, context_id?, context_system?}`. `visibility` is `PRIVATE` (default) or `TENANT` (S11-011c). 201 with `Location`, `ETag: "1"`, and the collection. 403 `HTTP_ERROR` when `TENANT` is refused by the sharing gate (`DKMS_TENANT_VISIBILITY_REQUIRES_ROLE`). |
+| `GET /v1/collections` | Cursor list of ACTIVE collections you can read, newest first. `scope`: `all` (default: yours plus TENANT collections of the tenant), `mine` (yours), or `shared` (TENANT collections owned by others; never their PRIVATE ones). Optional `context_type` and `context_id` (paired), plus `context_system` (needs the pair). `limit` 1..100, default 20. No counts. Archived collections are not listed; fetch them by ID. |
 | `GET /v1/collections/{id}` | 200 with the collection (any status) and its `ETag`. |
-| `PATCH /v1/collections/{id}` | Body fields `name`, `description`, `context_type`, `context_id`, `context_system`. Omitted means unchanged; `null` clears a nullable field; `name: null` is 422. The merged context pair is validated. 200 with the new `ETag`. A body with no effective change (empty, or values equal to the stored ones) is a no-op: 200, same `ETag`, no revision bump. 409 `COLLECTION_ARCHIVED` if archived. |
+| `PATCH /v1/collections/{id}` | Body fields `name`, `description`, `visibility`, `context_type`, `context_id`, `context_system`. Omitted means unchanged; `null` clears a nullable field; `name: null` and `visibility: null` are 422. The owner or an admin may change `visibility` (`PRIVATE` or `TENANT`); other users get 404 `COLLECTION_NOT_FOUND`. The merged context pair is validated. 200 with the new `ETag`. A body with no effective change (empty, or values equal to the stored ones) is a no-op: 200, same `ETag`, no revision bump. 409 `COLLECTION_ARCHIVED` if archived. |
 | `DELETE /v1/collections/{id}` | Archive. 204 with the new `ETag`. Already archived at the current revision is 204 with no change. Memberships and documents are kept. A stale `If-Match` is 412 even when archived. |
 | `POST /v1/collections/{id}/documents` | Body `{document_id}`. 201 with `{collection_id, document_id, added_at, created: true}` when new, 200 with `created: false` on replay. The collection must be manageable and ACTIVE (409 if archived). The document must be writable by you (owner or admin) and ACTIVE, otherwise 404 `DOCUMENT_NOT_FOUND`. TENANT visibility does not allow association. |
 | `DELETE /v1/collections/{id}/documents/{document_id}` | Idempotent 204. The collection must be manageable (even if archived). An existing membership is always removed, even if the document is no longer readable by you. Only when no membership exists is the document required to be readable (else 404 `DOCUMENT_NOT_FOUND`). |

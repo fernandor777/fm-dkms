@@ -15,6 +15,8 @@ from typing import Any, Literal, Self
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dkms.domain.visibility import TenantSharingPolicy, parse_sharing_roles
+
 MiB = 1024 * 1024
 
 EMBEDDING_MODEL_ID = "BAAI/bge-m3"
@@ -65,6 +67,12 @@ class Settings(BaseSettings):
     # Idempotency replay window (design 5.2, ADR-014 decision 3): a new upload_operations row gets
     # expires_at = now() + this many hours. Migration 0006 backfills existing rows with 48 hours.
     idempotency_ttl_hours: int = Field(default=48, gt=0)
+
+    # TENANT sharing gate (S11-011c). Off by default: any owner may set TENANT visibility on a
+    # document or a collection. When on, setting TENANT requires one of the roles in
+    # tenant_sharing_roles (comma list of Role values; DKMS_ADMIN is the only role today).
+    tenant_visibility_requires_role: bool = False
+    tenant_sharing_roles: str = "DKMS_ADMIN"
 
     # Search limits -------------------------------------------------------
     search_max_query_chars: int = Field(default=2000, gt=0)
@@ -163,7 +171,20 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DKMS_PARSER_TIMEOUT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"
             )
+        roles = parse_sharing_roles(self.tenant_sharing_roles)
+        if self.tenant_visibility_requires_role and not roles:
+            raise ValueError(
+                "DKMS_TENANT_SHARING_ROLES must name at least one role when "
+                "DKMS_TENANT_VISIBILITY_REQUIRES_ROLE is true"
+            )
         return self
+
+    def tenant_sharing_policy(self) -> TenantSharingPolicy:
+        """The TENANT sharing gate from settings (validated by ``_check_production_safety``)."""
+        return TenantSharingPolicy(
+            requires_role=self.tenant_visibility_requires_role,
+            roles=parse_sharing_roles(self.tenant_sharing_roles),
+        )
 
     def test_pause_seam(self) -> tuple[str, Path] | None:
         """``(step, gate file)`` when the pause seam is armed; always None outside ``test``."""

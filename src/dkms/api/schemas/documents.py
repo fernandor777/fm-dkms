@@ -43,6 +43,7 @@ __all__ = [
     "DocumentDetailView",
     "DocumentListQuery",
     "DocumentView",
+    "DocumentVisibilityPatch",
     "ExternalReferenceBody",
     "ExternalReferenceView",
     "NewVersionMetadata",
@@ -96,6 +97,12 @@ class CreateDocumentMetadata(StrictModel):
         with domain_validation():
             validate_create_document(self.to_domain())
         return self
+
+
+class DocumentVisibilityPatch(StrictModel):
+    """``PATCH /v1/documents/{id}`` body (S11-011c). ``visibility`` is required and not nullable."""
+
+    visibility: DocumentVisibility
 
 
 class NewVersionMetadata(StrictModel):

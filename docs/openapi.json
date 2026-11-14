@@ -184,6 +184,10 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/CollectionVisibility",
+            "default": "PRIVATE"
           }
         },
         "required": [
@@ -191,6 +195,16 @@
         ],
         "title": "CollectionCreate",
         "type": "object"
+      },
+      "CollectionListScope": {
+        "description": "Scope of ``GET /v1/collections``: owned by the caller, TENANT and owned by others, or all.",
+        "enum": [
+          "mine",
+          "shared",
+          "all"
+        ],
+        "title": "CollectionListScope",
+        "type": "string"
       },
       "CollectionPatch": {
         "additionalProperties": false,
@@ -259,6 +273,16 @@
               }
             ],
             "title": "Name"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "CollectionPatch",
@@ -373,7 +397,8 @@
       },
       "CollectionVisibility": {
         "enum": [
-          "PRIVATE"
+          "PRIVATE",
+          "TENANT"
         ],
         "title": "CollectionVisibility",
         "type": "string"
@@ -519,6 +544,20 @@
         ],
         "title": "DocumentVisibility",
         "type": "string"
+      },
+      "DocumentVisibilityPatch": {
+        "additionalProperties": false,
+        "description": "``PATCH /v1/documents/{id}`` body (S11-011c). ``visibility`` is required and not nullable.",
+        "properties": {
+          "visibility": {
+            "$ref": "#/components/schemas/DocumentVisibility"
+          }
+        },
+        "required": [
+          "visibility"
+        ],
+        "title": "DocumentVisibilityPatch",
+        "type": "object"
       },
       "ErrorCode": {
         "description": "Stable machine-readable error codes (plan sections 7.1-7.3).",
@@ -2049,6 +2088,15 @@
               ],
               "title": "Context System"
             }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CollectionListScope",
+              "default": "all"
+            }
           }
         ],
         "responses": {
@@ -2132,6 +2180,21 @@
               }
             },
             "description": "Identity headers missing or invalid."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "HTTP_ERROR: visibility TENANT needs a sharing role (DKMS_TENANT_VISIBILITY_REQUIRES_ROLE)."
           },
           "422": {
             "content": {
@@ -2401,6 +2464,21 @@
               }
             },
             "description": "Identity headers missing or invalid."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "HTTP_ERROR: visibility TENANT needs a sharing role (DKMS_TENANT_VISIBILITY_REQUIRES_ROLE)."
           },
           "404": {
             "content": {
@@ -3014,6 +3092,21 @@
             },
             "description": "Identity headers missing or invalid."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "HTTP_ERROR: visibility TENANT needs a sharing role (DKMS_TENANT_VISIBILITY_REQUIRES_ROLE)."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3191,6 +3284,150 @@
           }
         },
         "summary": "Read one document (archived documents are readable by ID)"
+      },
+      "patch": {
+        "operationId": "patch_document_visibility_v1_documents__document_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentVisibilityPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetailView"
+                }
+              }
+            },
+            "description": "Visibility set, or already equal. ETag is the new row revision."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Identity headers missing or invalid."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "HTTP_ERROR: visibility TENANT needs a sharing role (DKMS_TENANT_VISIBILITY_REQUIRES_ROLE)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "DOCUMENT_NOT_FOUND: missing, archived, other tenant, or not writable by you (only the owner or a same-tenant admin may change visibility)."
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "PRECONDITION_FAILED: If-Match is malformed or not the current ETag."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failure: visibility must be PRIVATE or TENANT."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "PRECONDITION_REQUIRED: If-Match is absent."
+          }
+        },
+        "summary": "Set document visibility PRIVATE or TENANT (If-Match required; owner or admin)"
       }
     },
     "/v1/documents/{document_id}/processing": {

@@ -11,8 +11,8 @@ Covered here:
   user; a document or collection turned back to PRIVATE drops out on the next snapshot; a
   collection-filtered search needs a readable collection AND a readable document.
 - Repository and service layer: the collection list and member list apply the read predicate.
-  The collection detail and collection list are NOT rendered over HTTP here: the response enum
-  CollectionVisibility still lists only PRIVATE until S11-011c (see the report).
+  The HTTP rendering of collections and document visibility is covered by
+  tests/integration/test_tenant_visibility_api.py (S11-011c), not here.
 - Truth tables: every SQL predicate equals its pure Python mirror in
   dkms.domain.authorization over (tenant match, owner, visibility, lifecycle, admin).
   Document purge state is not part of the truth table: the column does not exist yet (S11-0xx).

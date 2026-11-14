@@ -109,7 +109,8 @@
     },
     "CollectionVisibility": {
       "enum": [
-        "PRIVATE"
+        "PRIVATE",
+        "TENANT"
       ],
       "title": "CollectionVisibility",
       "type": "string"

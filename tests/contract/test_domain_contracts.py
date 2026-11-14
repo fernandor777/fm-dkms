@@ -72,7 +72,7 @@ def test_state_vocabularies_match_plan_sections_5_1_to_5_3() -> None:
     assert _values(CollectionStatus) == {"ACTIVE", "ARCHIVED"}
     assert _values(DocumentLifecycleStatus) == {"ACTIVE", "ARCHIVED"}
     assert _values(DocumentVisibility) == {"PRIVATE", "TENANT"}
-    assert _values(CollectionVisibility) == {"PRIVATE"}
+    assert _values(CollectionVisibility) == {"PRIVATE", "TENANT"}
     assert _values(Language) == {"en", "es", "und"}
     assert _values(Role) == {"DKMS_ADMIN"}
     assert _values(SearchMode) == {"keyword", "semantic", "hybrid"}
@@ -221,8 +221,12 @@ def test_collection_context_pairs() -> None:
 
 
 def test_patch_rejects_non_whitelisted_and_uncleared_name() -> None:
+    # S11-011c: visibility is patchable now (see tests/unit/test_tenant_visibility_s11_011c.py);
+    # the non-whitelisted probe moved to owner_user_id.
     with pytest.raises(ValidationError):
-        validate_patch_collection(PatchCollectionCommand(changed_fields=frozenset({"visibility"})))
+        validate_patch_collection(
+            PatchCollectionCommand(changed_fields=frozenset({"owner_user_id"}))
+        )
     with pytest.raises(ValidationError):
         validate_patch_collection(
             PatchCollectionCommand(changed_fields=frozenset({"name"}), name=None)

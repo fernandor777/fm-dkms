@@ -120,13 +120,14 @@ def test_create_returns_201_location_etag_and_view(
     assert fake.calls == [("create", {"name": "Permits"})]
 
 
-def test_create_rejects_client_owner_tenant_visibility_and_parent(
+def test_create_rejects_client_owner_tenant_and_parent(
     client: TestClient, fake: FakeCollections
 ) -> None:
+    # S11-011c: "visibility" is accepted (PRIVATE or TENANT); an unknown value is still 422.
     extras = (
         {"owner_user_id": "x"},
         {"tenant_id": "y"},
-        {"visibility": "TENANT"},
+        {"visibility": "SHARED"},
         {"parent_id": None},
     )
     for extra in extras:
@@ -175,7 +176,8 @@ def test_patch_rejects_unknown_fields_and_null_name(
 ) -> None:
     headers = {**HEADERS, "If-Match": '"1"'}
     url = f"/v1/collections/{CID}"
-    assert client.patch(url, json={"visibility": "TENANT"}, headers=headers).status_code == 422
+    assert client.patch(url, json={"owner_user_id": "x"}, headers=headers).status_code == 422
+    assert client.patch(url, json={"visibility": None}, headers=headers).status_code == 422
     assert client.patch(url, json={"name": None}, headers=headers).status_code == 422
     assert fake.calls == []
 

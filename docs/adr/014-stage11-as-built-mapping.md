@@ -86,3 +86,26 @@ keys on the current states is in migrations 0003 and 0004.
 - Consequence: very large OCR runs longer than 240 s are now counted as parser timeouts (`PARSER_TIMEOUT`).
   Operators may raise `DKMS_PARSER_TIMEOUT_SECONDS` only together with `DKMS_WORKER_LEASE_SECONDS`,
   keeping the parser timeout strictly below the lease.
+
+## Addendum (S11-011c): TENANT visibility API
+
+- **Surface (additive).** `CollectionVisibility` gains `TENANT`. New `PATCH /v1/documents/{id}` with
+  `visibility` and `If-Match` (strong `row_revision` ETag). Collection create and PATCH accept
+  `visibility`. `GET /v1/collections` gains `scope` (`mine`, `shared`, `all`; default `all`, which is the
+  previous result set). No existing field, path or error code is removed or renamed.
+- **Document PATCH authority.** Writers only: owner or same-tenant admin, ACTIVE documents
+  (`document_write_predicate`). Anyone else gets the uniform 404. This matches version append. The
+  design's "owner/admin" is therefore kept, and TENANT readers get no write.
+- **Sharing gate.** `DKMS_TENANT_VISIBILITY_REQUIRES_ROLE` (bool, default `false`) and
+  `DKMS_TENANT_SHARING_ROLES` (comma list, default `DKMS_ADMIN`). Design v0.3.0 section 9 names one
+  optional role (`TENANT_VISIBILITY_REQUIRES_ROLE`, example `DKMS_PUBLISHER`). This ticket follows the
+  packet instead: a boolean switch plus a list of known roles. `DKMS_PUBLISHER` does not exist, so an
+  unknown role fails startup. The gate applies to every change to `TENANT` (create, upload, PATCH) and
+  never to a change to `PRIVATE`.
+- **Refusal code.** A refused `TENANT` change is `403` with `code: HTTP_ERROR`. No new `ErrorCode` value
+  is added. A dedicated code (for example `TENANT_SHARING_FORBIDDEN`) would be an additive enum change
+  and can follow if clients need to tell it apart.
+- **Audit.** `DOCUMENT_VISIBILITY_CHANGED` and `COLLECTION_VISIBILITY_CHANGED`, metadata `old` and `new`
+  only.
+- **Known gap.** `GET /v1/documents/{id}` returns no `ETag` header (the body carries `row_revision`).
+  Adding it is a follow-up and was not part of this ticket.

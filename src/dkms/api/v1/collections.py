@@ -1,8 +1,11 @@
 """Collection lifecycle and membership routes (plan 7.1-7.3, MVP-015).
 
-- ``POST /v1/collections``: create a private, flat collection. 201, ``Location``, ``ETag: "1"``.
-- ``GET /v1/collections``: cursor list of ACTIVE collections the caller manages. Archived ones are
-  not listed; they stay reachable by ID. Optional paired context filters. No totals.
+- ``POST /v1/collections``: create a flat collection, PRIVATE by default or TENANT (S11-011c).
+  201, ``Location``, ``ETag: "1"``.
+- ``GET /v1/collections``: cursor list of ACTIVE collections the caller can read (own, TENANT, or
+  any collection for an admin). ``scope`` narrows it to ``mine``, ``shared`` (TENANT, owned by
+  others) or ``all`` (default). Archived ones are not listed; they stay reachable by ID.
+  Optional paired context filters. No totals.
 - ``GET /v1/collections/{id}``: one manageable collection in any status, with its ``ETag``.
 - ``PATCH /v1/collections/{id}``: whitelisted metadata. ``If-Match`` is required.
 - ``DELETE /v1/collections/{id}``: archive. ``If-Match`` is required. Idempotent when the current
@@ -58,7 +61,7 @@ from dkms.api.v1.reads import _document_view
 from dkms.application.collection_service import CollectionError, CollectionService, MembershipRecord
 from dkms.application.read_service import DocumentRecord, PageResult
 from dkms.domain import ValidationError as DomainValidationError
-from dkms.domain.collections import CollectionStatus
+from dkms.domain.collections import CollectionListScope, CollectionStatus
 from dkms.domain.collections import CollectionView as DomainCollectionView
 from dkms.domain.identity import IdentityContext
 
@@ -96,6 +99,9 @@ _PRECONDITION: Final = _problem_response(
     "malformed or stale."
 )
 _ARCHIVED: Final = _problem_response("COLLECTION_ARCHIVED: the collection is archived.")
+_SHARING_FORBIDDEN: Final = _problem_response(
+    "HTTP_ERROR: visibility TENANT needs a sharing role (DKMS_TENANT_VISIBILITY_REQUIRES_ROLE)."
+)
 _NOT_FOUND_MEMBERSHIP: Final = _problem_response(
     "COLLECTION_NOT_FOUND: the collection is missing, not manageable, or other tenant. "
     "DOCUMENT_NOT_FOUND: the document is missing or not readable by you (for detach, only "
@@ -196,7 +202,12 @@ _IfMatch = Annotated[str | None, Header(alias="If-Match")]
     "/collections",
     status_code=201,
     response_model=None,
-    responses={201: {"model": CollectionView}, 401: _UNAUTH, 422: _VALIDATION},
+    responses={
+        201: {"model": CollectionView},
+        401: _UNAUTH,
+        403: _SHARING_FORBIDDEN,
+        422: _VALIDATION,
+    },
     summary="Create a private flat collection",
 )
 async def create_collection(
@@ -221,6 +232,7 @@ async def list_collections(
     context_type: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     context_id: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
     context_system: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    scope: Annotated[CollectionListScope, Query()] = CollectionListScope.ALL,
 ) -> Page[CollectionView]:
     query = _validated(
         CollectionListQuery,
@@ -229,6 +241,7 @@ async def list_collections(
         context_type=context_type,
         context_id=context_id,
         context_system=context_system,
+        scope=scope,
     )
     after = _cursor(query.cursor)
     context = (
@@ -244,6 +257,7 @@ async def list_collections(
         context=context,
         after=after,
         limit=query.limit,
+        scope=query.scope,
     )
     next_cursor: str | None = None
     if page.has_more:
@@ -277,6 +291,7 @@ async def get_collection(
     responses={
         200: {"model": CollectionView},
         401: _UNAUTH,
+        403: _SHARING_FORBIDDEN,
         404: _NOT_FOUND,
         409: _ARCHIVED,
         412: _PRECONDITION,

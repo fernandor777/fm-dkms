@@ -59,7 +59,7 @@ from dkms.adapters.db.models import (
     IndexGenerationRow,
 )
 from dkms.domain import ValidationError
-from dkms.domain.collections import CollectionStatus
+from dkms.domain.collections import CollectionListScope, CollectionStatus, CollectionVisibility
 from dkms.domain.documents import DocumentLifecycleStatus, DocumentVisibility
 from dkms.domain.identity import IdentityContext
 from dkms.domain.indexing import GenerationStatus
@@ -68,10 +68,13 @@ from dkms.domain.search import SearchCommand, validate_search_command
 __all__ = [
     "ScopeNotFound",
     "SearchScope",
+    "collection_listing_predicate",
     "collection_membership_exists",
+    "collection_mine_predicate",
     "collection_owner_predicate",
     "collection_read_predicate",
     "collection_search_predicate",
+    "collection_shared_predicate",
     "document_read_predicate",
     "document_write_predicate",
     "eligible_chunk_ids_subquery",
@@ -130,6 +133,11 @@ def collection_owner_predicate(identity: IdentityContext) -> ColumnElement[bool]
     )
 
 
+def _collection_tenant_visible() -> ColumnElement[bool]:
+    """The one term that makes a collection readable by the whole tenant (TENANT visibility)."""
+    return CollectionRow.visibility == _COLLECTION_TENANT_VISIBILITY
+
+
 def collection_read_predicate(identity: IdentityContext) -> ColumnElement[bool]:
     """Same tenant AND (owner OR visibility TENANT OR same-tenant admin). Authorization only.
 
@@ -142,7 +150,7 @@ def collection_read_predicate(identity: IdentityContext) -> ColumnElement[bool]:
         CollectionRow.tenant_id == identity.tenant_id,
         or_(
             CollectionRow.owner_user_id == identity.user_id,
-            CollectionRow.visibility == _COLLECTION_TENANT_VISIBILITY,
+            _collection_tenant_visible(),
             _admin_term(identity),
         ),
     )
@@ -157,6 +165,41 @@ def collection_search_predicate(identity: IdentityContext) -> ColumnElement[bool
         collection_read_predicate(identity),
         CollectionRow.lifecycle_status == CollectionStatus.ACTIVE.value,
     )
+
+
+def collection_mine_predicate(identity: IdentityContext) -> ColumnElement[bool]:
+    """Same tenant AND owned by the caller (S11-011c listing scope ``mine``). No admin term.
+
+    Owned collections are always readable, so this is a subset of ``collection_read_predicate``.
+    """
+    return and_(
+        CollectionRow.tenant_id == identity.tenant_id,
+        CollectionRow.owner_user_id == identity.user_id,
+    )
+
+
+def collection_shared_predicate(identity: IdentityContext) -> ColumnElement[bool]:
+    """Same tenant AND owned by someone else AND TENANT-visible (listing scope ``shared``).
+
+    Never includes a PRIVATE collection of another user, not even for an admin. It is a subset of
+    ``collection_read_predicate`` and grants no mutation right.
+    """
+    return and_(
+        CollectionRow.tenant_id == identity.tenant_id,
+        CollectionRow.owner_user_id != identity.user_id,
+        _collection_tenant_visible(),
+    )
+
+
+def collection_listing_predicate(
+    identity: IdentityContext, scope: CollectionListScope
+) -> ColumnElement[bool]:
+    """The authorization term of ``GET /v1/collections`` for one scope. Read-only, no lifecycle."""
+    if scope is CollectionListScope.MINE:
+        return collection_mine_predicate(identity)
+    if scope is CollectionListScope.SHARED:
+        return collection_shared_predicate(identity)
+    return collection_read_predicate(identity)
 
 
 def readable_documents_stmt(
@@ -265,10 +308,8 @@ def readable_version_stmt(
 # the statements below are built from SQLAlchemy expressions only (no text(), no f-strings).
 # ---------------------------------------------------------------------------------------------
 
-# The domain CollectionVisibility enum still lists only PRIVATE (it is the API response enum, and
-# its OpenAPI/contract snapshots belong to S11-011c). The SQL value is therefore spelled here and
-# is pinned to the migration 0007 CHECK by the S11-011b tests.
-_COLLECTION_TENANT_VISIBILITY: Final = "TENANT"
+# The SQL value comes from the domain enum; migration 0007's CHECK pins the same set.
+_COLLECTION_TENANT_VISIBILITY: Final = CollectionVisibility.TENANT.value
 _RESOLVED: Final = object()
 _UUID_ARRAY = ARRAY(PgUUID(as_uuid=True))
 _TEXT_ARRAY = ARRAY(Text())

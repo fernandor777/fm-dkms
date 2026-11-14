@@ -6,6 +6,11 @@ attach, detach, visibility) uses ``collection_owner_predicate``: owner or same-t
 TENANT visibility grants no mutation right. A missing, other-tenant or not-permitted collection
 raises the same ``CollectionError`` body (COLLECTION_NOT_FOUND).
 
+Visibility (S11-011c). The owner or an admin may change ``PRIVATE`` <-> ``TENANT`` through PATCH
+(one UPDATE, effective at commit). Setting ``TENANT`` (on create or PATCH) also passes the
+``TenantSharingPolicy`` gate, which is off by default; a refused change is 403 ``HTTP_ERROR``.
+Each real change writes ``COLLECTION_VISIBILITY_CHANGED`` with the old and new value only.
+
 Lock order (fixed, documented in docs/adr/007-collections.md):
 
 1. The collection row, ``SELECT ... FOR UPDATE`` with the owner/admin predicate. Every mutation
@@ -48,6 +53,7 @@ from dkms.application.read_service import DocumentRecord, PageResult, ReadServic
 from dkms.domain import ValidationError as DomainValidationError
 from dkms.domain import audit
 from dkms.domain.collections import (
+    CollectionListScope,
     CollectionStatus,
     CollectionView,
     CollectionVisibility,
@@ -57,6 +63,13 @@ from dkms.domain.collections import (
     validate_create_collection,
 )
 from dkms.domain.identity import IdentityContext
+from dkms.domain.visibility import (
+    SHARING_FORBIDDEN_CODE,
+    SHARING_FORBIDDEN_DETAIL,
+    SHARING_FORBIDDEN_STATUS,
+    TenantSharingPolicy,
+    is_tenant_value,
+)
 
 __all__ = [
     "COLLECTION_ARCHIVED_ACTION",
@@ -64,6 +77,7 @@ __all__ = [
     "COLLECTION_CREATED_ACTION",
     "COLLECTION_DETACHED_ACTION",
     "COLLECTION_UPDATED_ACTION",
+    "COLLECTION_VISIBILITY_CHANGED_ACTION",
     "CollectionError",
     "CollectionHooks",
     "CollectionService",
@@ -77,6 +91,7 @@ COLLECTION_UPDATED_ACTION: Final = audit.COLLECTION_UPDATED
 COLLECTION_ARCHIVED_ACTION: Final = audit.COLLECTION_ARCHIVED
 COLLECTION_ATTACHED_ACTION: Final = audit.COLLECTION_DOCUMENT_ATTACHED
 COLLECTION_DETACHED_ACTION: Final = audit.COLLECTION_DOCUMENT_DETACHED
+COLLECTION_VISIBILITY_CHANGED_ACTION: Final = audit.COLLECTION_VISIBILITY_CHANGED
 OUTCOME_SUCCESS: Final = audit.SUCCESS
 
 _NOT_FOUND_COLLECTION: Final = "Collection not found."
@@ -160,16 +175,30 @@ def _view(row: CollectionRow) -> CollectionView:
     )
 
 
+def _require_sharing(policy: TenantSharingPolicy, identity: IdentityContext, value: str) -> None:
+    """Refuse a change TO ``TENANT`` when the sharing gate is on and the caller lacks a role.
+
+    Clearing to ``PRIVATE`` is never refused. Runs before any SQL, so a refusal opens no
+    transaction.
+    """
+    if is_tenant_value(value) and not policy.permits(identity):
+        raise CollectionError(
+            SHARING_FORBIDDEN_CODE, SHARING_FORBIDDEN_STATUS, SHARING_FORBIDDEN_DETAIL
+        )
+
+
 class CollectionService:
     def __init__(
         self,
         session_factory: sessionmaker[Session],
         *,
         hooks: CollectionHooks | None = None,
+        sharing: TenantSharingPolicy | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._hooks = hooks or CollectionHooks()
         self._recorder = AuditRecorder(session_factory)
+        self._sharing = sharing or TenantSharingPolicy()
 
     # ------------------------------------------------------------------ helpers
 
@@ -215,6 +244,7 @@ class CollectionService:
             validate_create_collection(command)
         except DomainValidationError as exc:
             raise CollectionError("VALIDATION_ERROR", 422, exc.message) from None
+        _require_sharing(self._sharing, identity, command.visibility)
         with self._session_factory.begin() as session:
             row = CollectionRow(
                 id=uuid.uuid4(),
@@ -222,7 +252,7 @@ class CollectionService:
                 owner_user_id=identity.user_id,
                 name=command.name,
                 description=command.description,
-                visibility="PRIVATE",
+                visibility=command.visibility,
                 parent_id=None,
                 context_type=command.context_type,
                 context_id=command.context_id,
@@ -275,6 +305,16 @@ class CollectionService:
             if "description" in command.changed_fields and command.description != row.description:
                 row.description = command.description
                 changed.append("description")
+            visibility_change: tuple[str, str] | None = None
+            if (
+                "visibility" in command.changed_fields
+                and command.visibility is not None
+                and command.visibility != row.visibility
+            ):
+                _require_sharing(self._sharing, identity, command.visibility)
+                visibility_change = (row.visibility, command.visibility)
+                row.visibility = command.visibility
+                changed.append("visibility")
             if merged != current:
                 row.context_type, row.context_id, row.context_system = merged
                 changed.extend(
@@ -296,6 +336,16 @@ class CollectionService:
                 document_id=None,
                 metadata={"fields": ",".join(changed)},
             )
+            if visibility_change is not None:
+                old_value, new_value = visibility_change
+                self._audit(
+                    session,
+                    identity,
+                    action=COLLECTION_VISIBILITY_CHANGED_ACTION,
+                    collection_id=row.id,
+                    document_id=None,
+                    metadata={"old": old_value, "new": new_value},
+                )
             return _view(row)
 
     def archive(
@@ -420,8 +470,9 @@ class CollectionService:
         context: tuple[str, str, str | None] | None,
         after: tuple[datetime, UUID] | None,
         limit: int,
+        scope: CollectionListScope = CollectionListScope.ALL,
     ) -> PageResult[CollectionView]:
-        """Readable collections (own and TENANT-visible), newest first. ``limit`` is 1..100."""
+        """Readable collections, newest first. ``limit`` is 1..100. ``scope`` is mine/shared/all."""
         with self._session_factory.begin() as session:
             rows = CollectionLifecycleRepository(session).page(
                 identity,
@@ -429,6 +480,7 @@ class CollectionService:
                 context=context,
                 after=after,
                 limit=limit + 1,
+                scope=scope,
             )
             page = rows[:limit]
             items = tuple(_view(row) for row in page)

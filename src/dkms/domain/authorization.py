@@ -24,12 +24,11 @@ no ORM, web framework or adapter code.
 
 from dataclasses import dataclass
 
+from dkms.domain.collections import CollectionVisibility
 from dkms.domain.documents import DocumentVisibility
 from dkms.domain.identity import IdentityContext
 
-# Same reason as in dkms.adapters.db.scope: the domain CollectionVisibility enum (API response
-# enum) still has only PRIVATE until S11-011c.
-_COLLECTION_TENANT_VISIBILITY = "TENANT"
+_COLLECTION_TENANT_VISIBILITY = CollectionVisibility.TENANT.value
 
 
 @dataclass(frozen=True)
