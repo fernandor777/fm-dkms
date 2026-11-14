@@ -15,6 +15,7 @@ All status codes are exact. Nothing here is skipped: missing configuration fails
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import uuid
@@ -25,6 +26,8 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
+
+from e2e.log_hygiene import CONTROL_PATH, FORBIDDEN
 
 GATEWAY: Final = os.environ.get("DKMS_TEST_GATEWAY_URL", "")
 GATEWAY_DEAD: Final = os.environ.get("DKMS_TEST_GATEWAY_DEADAUTH_URL", "")
@@ -580,3 +583,46 @@ def test_gateway_error_log_does_not_carry_query_arguments(http: httpx.Client) ->
         http, "GET", f"/v1/collections?gwquery={_marker('QUERY')}", token=ALICE, base=GATEWAY_DEAD
     )
     assert_gateway_denial(response, 503, "gateway_unavailable")
+
+
+# ---------------------------------------------------------------- S11-016f: fixture content
+
+
+def test_upload_and_search_content_is_in_no_gateway_or_api_log(http: httpx.Client) -> None:
+    """S11-016f: an upload and a search through the gateway, carrying fixture content.
+
+    The title, filename, description, metadata, reference and chunk text travel in the multipart
+    body, and the query in the JSON body. None of them is in a URL, so a correct gateway and API
+    write no line that contains them. scripts/ci-gateway.sh scans the gateway access and error logs
+    and the API access log for the forbidden values of tests/e2e/log_hygiene.py, and requires the
+    path control of this test (CONTROL_PATH, a path segment of a request the API answers with 422)
+    in each of those streams, so that an empty capture cannot pass.
+    """
+    meta = {
+        "title": FORBIDDEN["title"],
+        "description": FORBIDDEN["description"],
+        "language": "es",
+        "visibility": "PRIVATE",
+        "metadata": {"department": FORBIDDEN["metadata"]},
+        "references": [{"ref_type": "PROCESS_DEFINITION", "ref_id": FORBIDDEN["reference"]}],
+    }
+    upload = call(
+        http,
+        "POST",
+        "/v1/documents",
+        token=ALICE,
+        data={"metadata": json.dumps(meta)},
+        files={"file": (FORBIDDEN["filename"], FORBIDDEN["chunk"].encode(), "text/plain")},
+        headers=[("Idempotency-Key", f"gw-s11016f-{uuid.uuid4()}")],
+    )
+    assert upload.status_code == 202, upload.text
+    search = call(
+        http,
+        "POST",
+        "/v1/knowledge/search",
+        token=ALICE,
+        json={"query": FORBIDDEN["query"], "mode": "keyword", "limit": 5},
+    )
+    assert search.status_code == 200, search.text
+    control = call(http, "GET", f"/v1/collections/{CONTROL_PATH}", token=ALICE)
+    assert control.status_code == 422, control.text

@@ -17,6 +17,11 @@ block gains one symbol. The purge plan (`python -m dkms.cli purge-plan`, design 
 this file for its verdicts: the mapping in `src/dkms/application/purge_plan.py` is checked against
 sections 2.1, 3.1, 4, 5, 7 and 8 by `tests/unit/test_purge_plan_s11_016d.py`. No verdict and no
 schema row changed; the schema block is unchanged.
+Update S11-016f (F-30): audit rows that name a document, a version, a job or a generation in their
+metadata (`target_document_id`, `version_id`, `job_id`, `generation_id`) are locators too. The purge plan
+lists them in its own place, `audit_events (other document_id, names this document)`, verdict KEEP (section
+2.1, 2.3 and F-30). The audit row's locator set changed, so the `audit_events` row of section 2.1 and section
+2.3 changed. No column, schema row, object key or machine-checked block changed.
 Design baseline: `docs/design/DKMS_Technical_Design_v0.3.0.md` section 5.4 (invariant 18) and
 section 5.5 (purge design), DKMS-016.
 
@@ -68,7 +73,7 @@ Column classes (every column in section 2.6 has one):
 - Log and telemetry streams reviewed: 9 (section 4). Caches: 6 entries (section 5). Metrics: 9, none with an
   identifier label (section 6). External categories: backups, WAL, replicas, bucket versions
   (section 7).
-- Findings (section 9): 4 High, 13 Medium, 5 Low, 7 Info (confirmed clean or scope notes).
+- Findings (section 9): 4 High, 13 Medium, 6 Low, 7 Info (confirmed clean or scope notes).
 - The purge cannot run yet. The blocking items are F-02 (READY generations and most derived tables
   cannot be deleted under the 0003, 0005 and 0008 triggers, and the runtime role has no DELETE on
   ten tables), F-03 (titles and filenames cannot be overwritten under NOT NULL, CHECK and the
@@ -94,7 +99,7 @@ no path that deletes the row.
 | `document_versions` | 0001 | Yes: `original_filename`, `object_key`, `sha256`, `created_by` | `document_id` | `repositories/documents.py` (insert); `repositories/publication.py`, `repositories/jobs.py` (status, pointer, error code) | indefinite; DELETE blocked by trigger | REDACT (design step 3e); blocked by F-03 |
 | `document_references` | 0001 | Yes (EXTREF): `ref_type`, `ref_id` (external identifiers) | `document_id` | `repositories/documents.py` (insert) | indefinite; no DELETE grant | DELETE (design step 3d); blocked by F-02 |
 | `upload_operations` | 0001, +0006 | Yes: `actor_user_id`, `idempotency_key` (client text), `request_hash` and `request_body_sha256` (digests of title, metadata and filename), `content_sha256`, `object_key`; `result_body` holds IDs and links only | `document_id`, `version_id`; `object_key` contains `document_id` | `repositories/uploads.py` (reserve, commit, release, abandon); `application/upload_protocol.py` | indefinite; rows are never deleted; `expires_at` ends only the replay window | DELETE (replaces design "idempotency_keys", step 3c); blocked by F-04 |
-| `audit_events` | 0001 | Identifiers and allowlisted metadata; `actor_user_id` (user identifier) | `document_id` (NULL on search, upload-rejected and some denials), `document_version_id`, `collection_id` | `repositories/audit.py` via `application/audit_recorder.py` and the mutation services | indefinite; append-only (UPDATE, DELETE and TRUNCATE blocked) | KEEP-with-reason (design step 4: identifiers only); search rows UNLOCATABLE; retention decision F-13 |
+| `audit_events` | 0001 | Identifiers and allowlisted metadata; `actor_user_id` (user identifier) | `document_id` (NULL on search, upload-rejected and some denials), `document_version_id`, `collection_id`; metadata keys `target_document_id`, `version_id`, `job_id`, `generation_id` (F-30) | `repositories/audit.py` via `application/audit_recorder.py` and the mutation services | indefinite; append-only (UPDATE, DELETE and TRUNCATE blocked) | KEEP-with-reason (design step 4: identifiers only); search rows UNLOCATABLE; rows of another document that name this one: KEEP, listed (F-30); retention decision F-13 |
 | `collections` | 0002 | User labels (`name`, `description`), external context IDs (`context_type`, `context_id`, `context_system`), owner and creator IDs | NONE (membership is in `collection_documents`) | `repositories/collections.py`; `application/collection_service.py` | indefinite; archive only | KEEP-with-reason: not derived from documents; personal labels need their own review (F-14) |
 | `collection_documents` | 0002 | Membership only: IDs and `added_by` (user identifier) | `document_id` | `repositories/collections.py` (attach, `delete_membership`) | removed on detach | DELETE (design step 3d); grant present |
 | `embedding_profiles` | 0003 | No: model identifier and revision, configuration digest | NONE | `cli/models.py` (`seed-profile`) | indefinite | KEEP-with-reason: configuration only |
@@ -143,6 +148,12 @@ Verified facts behind the table (live catalogue, section 10):
 Audit rows are written in the same transaction as the change, or in their own short transaction for
 reads, denials and rejections. Metadata is an allowlist in every writer below. No writer puts a
 title, a filename, query text, chunk text or a user-entered string in `metadata`.
+
+Locators (S11-016f, F-30). An audit row names a document in its `document_id` and `document_version_id` columns,
+and, when it names an artifact of another row's document, in its metadata: `target_document_id` (the other end of a
+relation), `version_id`, `job_id` and `generation_id`. The writers put these keys in the table below. The purge
+plan reads all of them, by ID, in the place `audit_events (other document_id, names this document)` (verdict
+KEEP). The key set is pinned against the writers by `tests/unit/test_purge_plan_s11_016f.py`.
 
 | Action (`domain/audit.py`) | Writer (file:line) | Metadata keys |
 |---|---|---|
@@ -763,6 +774,8 @@ change for the purge. Owner: S11-016e.
 S11-016d status: LOCATABLE COUNT ONLY. The purge plan reports the tenant-wide count of audit rows
 with `document_id` NULL, by action, as UNLOCATABLE (`places`, `audit_events (document_id IS NULL)`).
 It never attributes them to a document.
+S11-016f status: RESOLVED BY F-30. The metadata-locator rows of other documents are listed by the plan. The
+retention decision (F-13) is unchanged.
 
 **F-14 Medium (personal data kept without a decision).** Owner and creator IDs are kept in
 `documents.owner_user_id`, `documents.created_by`, `document_versions.created_by`,
@@ -827,6 +840,16 @@ S11-016c status: FIXED. Every JSON response under `/v1` carries `Cache-Control: 
 free text for titles or content (`telemetry/logging.py:45-80, 195-240`). No call site does this today.
 Fix: a log-scan test in S11-016f that runs the E2E flow and asserts no title and no chunk text
 appears in any captured line (the DKMS-016 acceptance). Owner: S11-016f.
+S11-016f status: CHECKED BY TEST, NO LEAK ON THE SCANNED STREAMS. The E2E run
+(`tests/e2e/test_log_hygiene_s11_016f.py`) finds none of the fixture's title, filename, description,
+metadata, reference, chunk text, query or mixed-case token in the API and worker logs of every process start,
+in every column of `audit_events`, `processing_jobs` and `upload_operations`, or in the error columns of
+`document_versions`. The host scan (`scripts/ci-e2e.sh`, `tests/e2e/log_hygiene.py`) finds none in
+`compose.log` (PostgreSQL server log and the other services) or in the run logs. The gateway scan
+(`scripts/ci-gateway.sh`, exit 9) finds none in the gateway and API access logs. Each stream has a positive
+control. The design gap stays: the filter does not inspect free text, and PostgreSQL and nginx have no
+filter. Not scanned: OCR, real models, production sinks, Docker and host logs. Evidence:
+`docs/evidence/s11-016-acceptance.md`.
 
 **F-22 Low (derived store).** The evaluation report keeps the synthetic corpus titles and queries
 (`eval/runner.py:959-964`, `docs/evaluation-report.json`). Safe only while the corpus is synthetic.
@@ -865,6 +888,21 @@ F-02, F-03, F-04 (purge-execution options in ADR-015 section 2; note the F-03 co
 E1 to E3 in ADR-015 section 1), F-10 (bucket state to be recorded, `docs/runbooks/backup-retention.md`),
 F-11 residual (`log_min_error_statement`, ADR-015 section 6), F-13, F-14 (decision needed from the
 user), F-17 (backup window parameter). Retention values are parameters for the DPO.
+
+**F-30 Low (audit rows locatable only through metadata).** Audit rows name artifacts in `metadata`, not only
+in `document_id`. A relation writes `target_document_id` on the row of the document it is created from, and on the
+other end's row the purged document is named only in that metadata (`application/document_relation_service.py:212`).
+The writers also put `version_id`, `job_id` and `generation_id` in metadata (`document_service.py`,
+`version_service.py`, `reindex_service.py`, `publication_service.py`). The purge plan listed audit rows by
+`document_id` only, so the rows that name a purged document from another document's trail were not listed. The
+S11-016f completeness scan found one such row (`tests/integration/test_purge_plan_complete_s11_016f.py`). Fix (driver
+decision): the plan lists these rows in its own place, `audit_events (other document_id, names this document)`, with
+verdict KEEP. The reason is that the rows hold identifiers and action codes only and are the accountability record of
+the other document's change. The four keys are pinned against the writers (`tests/unit/test_purge_plan_s11_016f.py`).
+Owner: S11-016f.
+S11-016f status: FIXED IN PLAN (verdict KEEP). The row is listed by its ID, action and other-end document ID. No
+content is read. The other document's audit row keeps the purged document's ID; a purge does not delete it (F-13
+decides the retention).
 
 ## 10. Verification performed (this audit)
 

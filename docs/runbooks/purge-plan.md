@@ -74,6 +74,11 @@ in this order.
    - `reason` says why a place is `UNLOCATABLE`, or what its count means.
    - `audit_events (document_id IS NULL)` is the search, upload-rejection and some denial telemetry. Its
      count is **tenant-wide**, not this document's, and it can never be attributed (F-13).
+   - `audit_events (other document_id, names this document)` (F-30) is the audit rows of another document, or with
+     no document, that name this document: in `metadata` (`target_document_id` on a relation row, `version_id`,
+     `job_id`, `generation_id`) or in `document_version_id`. Each is listed by its ID, its action and the other
+     end's `document_id` (or the text `NULL`). Verdict `KEEP`: the row holds identifiers and action codes only, and
+     it is the accountability record of the other document's change. A purge does not delete it.
 4. **`objects`**: the bucket side, under the two roots of the document (`prefixes`: `originals/` and
    `derived/`, both with the tenant hash and the document ID in the path).
    - `found`: keys the database stores for this document that exist in the bucket. `referenced_by` names the

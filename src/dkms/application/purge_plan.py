@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from dkms.adapters.db.repositories.purge_plan import (
     PLACE_ALEMBIC_VERSION,
     PLACE_AUDIT_EVENTS,
+    PLACE_AUDIT_OTHER_DOCUMENT,
     PLACE_AUDIT_UNATTRIBUTED,
     PLACE_CHUNK_EMBEDDINGS,
     PLACE_CHUNK_IDENTIFIERS,
@@ -153,6 +154,17 @@ DATABASE_RULES: Final[tuple[PlaceRule, ...]] = (
         "none (document_id NULL)",
         verdict_in_cell=True,
         note="search rows, upload rejections and some denials carry no document_id (F-13)",
+    ),
+    PlaceRule(
+        PLACE_AUDIT_OTHER_DOCUMENT,
+        "2.1",
+        "`audit_events`",
+        VERDICT_KEEP,
+        "metadata.target_document_id, metadata.version_id, metadata.job_id, "
+        "metadata.generation_id, document_version_id",
+        verdict_in_cell=True,
+        note="rows of another document (or none) that name this document's artifacts (F-30); "
+        "identifiers and action codes only, kept with the audit trail of the other document",
     ),
     PlaceRule(PLACE_COLLECTIONS, "2.1", "`collections`", VERDICT_KEEP, "via collection_documents"),
     PlaceRule(

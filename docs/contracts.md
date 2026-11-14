@@ -2389,12 +2389,15 @@ OpenAPI change.
   `blocked_by_legal_hold`, `command` (`purge-plan`), `consistency`, `database_transaction` (`READ ONLY, REPEATABLE
   READ`), `document_id`, `legal_hold`, `mode` (`dry-run`), `not_enumerable`, `objects`, `places`, `purge_state`,
   `schema_version`, `summary`, `tenant_id`, `tenant_purge_states`.
-  - `places`: one entry per inventory table (17, including `alembic_version`) and one `audit_events (document_id IS
-    NULL)` UNLOCATABLE entry. Keys, exact: `count` (integer, or null for a place with no document locator),
+  - `places`: one entry per inventory table (17, including `alembic_version`), one `audit_events (document_id IS
+    NULL)` UNLOCATABLE entry and one `audit_events (other document_id, names this document)` KEEP entry (S11-016f,
+    F-30). The last one lists, by `id`, `action` and the other end's `document_id` (the text `NULL` if none), the
+    audit rows of other documents that name this document in `metadata` (`target_document_id`, `version_id`,
+    `job_id`, `generation_id`) or in `document_version_id`. Keys, exact: `count` (integer, or null for a place with no document locator),
     `details` (object), `inventory` (section), `key_columns` (array), `keys` (array of arrays of strings, key columns
     only), `keys_withheld` (string or null), `locator`, `place`, `reason` (string or null), `verdict`.
     `details` holds `by_status` (`index_generations`, `upload_operations`), `by_action` (`audit_events`, the
-    unattributed count), `by_identifier_kind` (`chunk_identifiers`), `as_source` and `as_target`
+    unattributed count; the other-document place, its rows), `by_identifier_kind` (`chunk_identifiers`), `as_source` and `as_target`
     (`document_relations`). `document_references` lists no keys (`keys_withheld` set). `chunk_identifiers` lists the
     chunk IDs with `keys_withheld` set for the text. The unattributed count is tenant-wide.
   - `objects`: keys `found`, `missing`, `orphans`, `prefixes`, `versions`. `prefixes`: one entry per root

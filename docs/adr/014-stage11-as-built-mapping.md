@@ -959,3 +959,78 @@ changed. The schema block is unchanged.
 Changes outside this addendum: `src/dkms/cli/main.py` (parser and dispatch), `README.md` and `docs/runbooks/README.md`
 (index), `docs/environment.md` ("Purge plan (S11-016d)"), `docs/contracts.md` (the section above). No migration,
 API route, DTO, OpenAPI snapshot or worker behaviour changed.
+
+## Addendum (S11-016f): completeness check against an independent scan, F-30 plan widening, and log hygiene of the E2E run
+
+Context: DKMS-016 asks two things. (1) `purge-plan` lists 100% of the artifacts that an independent DB and bucket
+scan finds, for a fixture document with versions, collections, relations and an idempotent upload. (2) A log and audit
+scan of the E2E run finds no chunk text and no document title. The addendum adds tests and CI steps, and one purge-plan
+place for audit rows that name a document in their metadata (F-30, driver decision). The production change is
+limited to `src/dkms/application/purge_plan.py` and `src/dkms/adapters/db/repositories/purge_plan.py`. No migration,
+route, DTO, OpenAPI document or worker behaviour changed. Evidence:
+`docs/evidence/s11-016-acceptance.md`.
+
+Decisions.
+
+1. **The expected set is computed without the plan.** `tests/integration/test_purge_plan_complete_s11_016f.py` does
+   not import the plan's module, SQL or report code. The database side walks `information_schema` (foreign keys paired
+   by position, primary keys, column types). It finds rows by four rules: the foreign-key walk from owned rows, a uuid
+   column equal to a found id, a case-insensitive text search of every text, json, jsonb and uuid column for the found
+   ids, and one hop to shared parents. Owned tables are the tables with a column named `document_id`,
+   `document_version_id`, `source_document_id`, `target_document_id` or `*generation_id`, and their FK children. The
+   bucket side is a raw boto3 `ListObjectVersions` over the whole bucket. Tenant columns are never locators.
+2. **Two-sided, per place.** The plan must list every row the scan finds and nothing the scan does not find, per
+   table. The counts of the count-only places (`document_references`, `chunk_identifiers`, the tenant-wide unattributed
+   audit count) are checked against the scan. The shared places (`collections`, `embedding_profiles`) are checked as
+   the one-hop parents. The embedding profile is shown to be shared (other documents of the tenant reference it).
+3. **The finding is resolved by widening the plan (F-30, driver decision).** The scan found one audit row that the plan
+   did not list: a `DOCUMENT_RELATION_ADDED` row written on the other end of a relation, with `document_id` the
+   incoming document and `metadata.target_document_id` the purged document. The plan lists audit rows by
+   `document_id` only. The driver decided to widen the plan, not to xfail the test and not to drop it. The plan now
+   reads a second audit place, `audit_events (other document_id, names this document)` (verdict KEEP, verdict cell
+   of the `audit_events` row), with the audit row's ID, action and other-end `document_id`. Its reason: identifiers
+   and action codes only, the accountability record of the other document's change. Keys: `id`, `action`,
+   `document_id`. Locator keys (`application`/`repositories/purge_plan.py`, `METADATA_LOCATOR_KEYS`):
+   `target_document_id` (document), `version_id` (document versions), `job_id` (processing jobs) and `generation_id`
+   (index generations), plus the `document_version_id` column. The writers' key set is pinned by
+   `tests/unit/test_purge_plan_s11_016f.py` (an AST walk over `src/dkms` must find exactly the identifier keys of the
+   mapping), so a new writer key fails the build until it is classified. The statement selects three columns and
+   filters on the rest; the 016d pin checks the SELECT list (before, it checked the whole statement, which named
+   `metadata` in the filter). The strict test `test_plan_lists_every_database_row_the_independent_scan_finds` now
+   passes with its expectation unchanged; its helper compares the non-document audit rows with the new place.
+4. **A comparator control.** `test_the_comparators_fail_on_a_planted_difference` drops a relation key, invents a chunk
+   key, removes an orphan and removes a delete marker from copies of the real output, and requires each comparator to
+   report it. The control compares against the real baseline, so the known finding in item 3 does not hide it.
+5. **E2E streams, in the container.** `tests/e2e/test_log_hygiene_s11_016f.py` runs the real API and worker processes
+   through upload, a neighbour upload, a relation, a PATCH, a reindex, two searches, four forced error paths (a
+   rejected MIME type, a non-UTF-8 body, a NUL byte in the title, a worker SIGKILL with lease expiry and recovery) and
+   a failing SQL statement. It scans every log file of every process start (`tmp_path/logs`), every column of
+   `audit_events`, `processing_jobs` and `upload_operations`, and the error columns of `document_versions`.
+   Titles, chunk text, the query and the reference are legitimately stored in the database and are not scanned there.
+6. **E2E streams, on the host.** The PostgreSQL server log and the other Compose logs exist only in `compose.log`, and
+   the pytest output in `run-N.log`. `scripts/ci-e2e.sh` scans them after the logs are saved
+   (`tests/e2e/log_hygiene.py scan --require pg=...`). The PostgreSQL control must occur in `compose.log`, or the
+   scan exits 2. A leak with a passing suite exits 6. The result is `log_hygiene.txt` in the run's log directory.
+7. **Gateway streams.** `tests/gateway/test_gateway.py::test_upload_and_search_content_is_in_no_gateway_or_api_log`
+   uploads and searches through nginx with the fixture values, and requests the path control. `scripts/ci-gateway.sh`
+   scans `api-gw-after.log`, `gateway-after.log` and `gateway-deadauth-after.log`, requires the control in the API and
+   gateway access logs, and exits 9 on a leak or a missing control.
+8. **Values that a filter cannot hide.** The DKMS filter masks mixed-case runs of 40 characters or more and hex runs of
+   32 or more (`telemetry/logging.py`). A forbidden value of that shape would be masked in the DKMS JSON streams, so a
+   leak would never show. The forbidden values are therefore lower-case, shorter than 32 characters and not hex. A test
+   proves the filter keeps such a value and masks the mixed-case token. The mixed-case token is still scanned, because
+   PostgreSQL and nginx have no filter. Every value is searched lower-cased, upper-cased and URL-encoded.
+9. **Controls before absences.** Every scan has a control that must be present in its stream: the path control in the
+   API access log, the gateway access logs and `compose.log` (through `log_hygiene.py`), and the planted values in every
+   searched form in a unit-level test. An absent forbidden value therefore has a positive capture behind it.
+
+Not in this addendum (named, not hidden).
+
+- No mutation probe of the production fixes (for example a removed `hide_parameters`) was run. Changing production code
+  was out of scope, so the F-01 path is exercised only as the NUL-title request.
+- The scan does not cover OCR, the real models, production log sinks, the S3 emulator's own logs, Docker and host logs,
+  backups or replicas (F-17), object-store versions outside the test bucket (F-10), or base64 and JSON-escaped forms.
+- The gateway topology has no worker, so the gateway test checks logs only, not the database state of its uploads.
+- The findings register: F-21 gets a status line (log hygiene); the relation audit gap is F-30 (Low, fixed in the
+  plan, verdict KEEP), with a status line on F-13 that points to it.
+- Retention of logs and audit rows (ADR-015) and the `log_min_error_statement` decision are unchanged.

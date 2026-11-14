@@ -16,13 +16,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 __all__ = [
+    "METADATA_LOCATOR_KEYS",
     "PLACE_NAMES",
     "DocumentFacts",
     "DocumentNotFoundError",
@@ -40,6 +41,7 @@ PLACE_DOCUMENT_REFERENCES = "document_references"
 PLACE_UPLOAD_OPERATIONS = "upload_operations"
 PLACE_AUDIT_EVENTS = "audit_events"
 PLACE_AUDIT_UNATTRIBUTED = "audit_events (document_id IS NULL)"
+PLACE_AUDIT_OTHER_DOCUMENT = "audit_events (other document_id, names this document)"
 PLACE_COLLECTIONS = "collections"
 PLACE_COLLECTION_DOCUMENTS = "collection_documents"
 PLACE_EMBEDDING_PROFILES = "embedding_profiles"
@@ -60,6 +62,7 @@ PLACE_NAMES: tuple[str, ...] = (
     PLACE_UPLOAD_OPERATIONS,
     PLACE_AUDIT_EVENTS,
     PLACE_AUDIT_UNATTRIBUTED,
+    PLACE_AUDIT_OTHER_DOCUMENT,
     PLACE_COLLECTIONS,
     PLACE_COLLECTION_DOCUMENTS,
     PLACE_EMBEDDING_PROFILES,
@@ -215,6 +218,44 @@ SELECT action, count(*) FROM audit_events
 WHERE tenant_id = :tenant_id AND document_id IS NULL GROUP BY action ORDER BY action
 """
 
+# S11-016f (F-30). Audit rows name artifacts in their metadata, not only in document_id. The writers
+# (application/*.py, pinned by tests/unit/test_purge_plan_s11_016f.py) put these keys in metadata.
+# The value says which table holds the named id; None means the id is a document id. A row whose
+# document_id is another document (or NULL) and whose metadata or document_version_id names one of
+# this document's artifacts is listed here. Only the audit row's id, action and document_id
+# are read.
+METADATA_LOCATOR_KEYS: Final[Mapping[str, str | None]] = {
+    "target_document_id": None,  # relation rows: the other end of the relation
+    "version_id": "document_versions",  # DOCUMENT_CREATED, VERSION_APPENDED, REINDEX_REQUESTED
+    "job_id": "processing_jobs",  # job-scoped rows (upload, append, reindex, publication)
+    "generation_id": "index_generations",  # INDEX_PUBLISHED
+}
+
+
+def _other_document_clauses() -> tuple[str, ...]:
+    clauses: list[str] = []
+    for key, table in METADATA_LOCATOR_KEYS.items():
+        if table is None:
+            clauses.append(f"metadata ->> '{key}' = :document_text")
+        else:
+            clauses.append(
+                f"metadata ->> '{key}' IN (SELECT id::text FROM {table} "
+                "WHERE tenant_id = :tenant_id AND document_id = :document_id)"
+            )
+    clauses.append(
+        "document_version_id IN (SELECT id FROM document_versions "
+        "WHERE tenant_id = :tenant_id AND document_id = :document_id)"
+    )
+    return tuple(clauses)
+
+
+OTHER_DOCUMENT_AUDIT_SQL = (
+    "SELECT id, action, document_id FROM audit_events "
+    "WHERE tenant_id = :tenant_id AND document_id IS DISTINCT FROM :document_id AND ("
+    + " OR ".join(_other_document_clauses())
+    + ") ORDER BY id"
+)
+
 DOCUMENT_RELATIONS_SQL = """
 SELECT source_document_id, target_document_id FROM document_relations
 WHERE tenant_id = :tenant_id
@@ -228,6 +269,11 @@ DOCUMENT_REFERENCES_WITHHELD = (
 )
 CHUNK_IDENTIFIERS_WITHHELD = (
     "the primary key includes identifier text (CONTENT); chunk IDs and kinds are listed"
+)
+OTHER_DOCUMENT_AUDIT_NOTE = (
+    "audit rows whose document_id is another document or NULL, and whose metadata or "
+    "document_version_id names this document's document, version, job or generation (F-30). "
+    "Identifiers and action codes only; kept with the audit trail (KEEP)"
 )
 AUDIT_UNATTRIBUTED_NOTE = (
     "document_id is NULL on these rows, so no document can be located from them. The count is "
@@ -343,6 +389,20 @@ class PurgePlanRepository:
             [(r[0],) for r in audit_rows],
             ("id",),
             details={"by_action": _counts(str(r[1]) for r in audit_rows)},
+        )
+        other_rows = self._rows(
+            OTHER_DOCUMENT_AUDIT_SQL,
+            {"tenant_id": tenant_id, "document_id": document_id, "document_text": str(document_id)},
+        )
+        places[PLACE_AUDIT_OTHER_DOCUMENT] = PlaceFacts(
+            place=PLACE_AUDIT_OTHER_DOCUMENT,
+            count=len(other_rows),
+            key_columns=("id", "action", "document_id"),
+            keys=tuple(
+                (str(r[0]), str(r[1]), "NULL" if r[2] is None else str(r[2])) for r in other_rows
+            ),
+            details={"by_action": _counts(str(r[1]) for r in other_rows)},
+            note=OTHER_DOCUMENT_AUDIT_NOTE,
         )
         unattributed = self._rows(AUDIT_UNATTRIBUTED_SQL, {"tenant_id": tenant_id})
         places[PLACE_AUDIT_UNATTRIBUTED] = PlaceFacts(

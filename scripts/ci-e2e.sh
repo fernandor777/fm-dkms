@@ -12,6 +12,11 @@
 # If that teardown fails, the script prints the leaked project and manual cleanup command and exits 3
 # when the suite passed (a failing suite keeps its own exit code).
 #
+# S11-016f: after the Compose logs are saved, tests/e2e/log_hygiene.py scans compose.log (the
+# PostgreSQL server log and the other services) and every run log for the forbidden fixture
+# values, and requires the PostgreSQL control in compose.log. A leak with a passing suite exits 6.
+# Output: <log root>/<project>/log_hygiene.txt (names only, never the values).
+#
 # Usage: scripts/ci-e2e.sh            (or `make test-e2e`)
 # Env:   DKMS_E2E_REPEAT (default 3, at least 1), DKMS_CI_LOG_ROOT (default ./.ci-logs)
 # Logs:  <log root>/<project>/run-<n>.log and run-<n>.exit (command, then exit=<code>)
@@ -40,6 +45,11 @@ cleanup() {
   # Evidence first, then teardown of this project only.
   "${COMPOSE[@]}" ps -a >"$LOG_DIR/ps.txt" 2>&1
   "${COMPOSE[@]}" logs --no-color --timestamps >"$LOG_DIR/compose.log" 2>&1
+  # S11-016f: host-side log hygiene (the PostgreSQL server log exists only in compose.log).
+  python3 "$REPO_ROOT/tests/e2e/log_hygiene.py" scan --require "pg=$LOG_DIR/compose.log" \
+    "$LOG_DIR/compose.log" "$LOG_DIR"/run-*.log >"$LOG_DIR/log_hygiene.txt" 2>&1
+  local hygiene_rc=$?
+  echo "$hygiene_rc" >"$LOG_DIR/log_hygiene_exit_code.txt"
   echo "$rc" >"$LOG_DIR/exit_code.txt"
   "${COMPOSE[@]}" down -v --remove-orphans --timeout 20 >"$LOG_DIR/down.log" 2>&1
   local down_rc=$?
@@ -51,6 +61,13 @@ cleanup() {
     # A failed teardown must not leave a green gate; a failing suite keeps its own exit code.
     if [[ "$rc" -eq 0 ]]; then
       rc=3
+    fi
+  fi
+  if [[ "$hygiene_rc" -ne 0 ]]; then
+    echo "ci-e2e: LOG HYGIENE FAILED (exit $hygiene_rc): see $LOG_DIR/log_hygiene.txt" >&2
+    # A failing suite keeps its own exit code; a passing suite with a leak exits 6.
+    if [[ "$rc" -eq 0 ]]; then
+      rc=6
     fi
   fi
   exit "$rc"

@@ -11,6 +11,8 @@
 #   - at least one gwmark-allowed request did (proves the log capture can see requests).
 # S11-016c adds: no query string in the API access log (exit 6), no user or tenant field in the
 # gateway access log (exit 7), no query argument in the dead-auth gateway error log (exit 8).
+# S11-016f adds: no fixture value (tests/e2e/log_hygiene.py) in the gateway access and error logs
+# or the API access log, and the path control present in the gateway and API access logs (exit 9).
 # A trap saves ps.txt, compose.log, exit_code.txt and teardown_exit_code.txt, then removes ONLY this
 # project (`down -v --remove-orphans`). Exit 3 when the suite passed but teardown failed.
 #
@@ -115,6 +117,20 @@ fi
 if [[ "$gateway_query_leaks" -ne 0 ]]; then
   echo "ci-gateway: FAIL: dead-auth gateway error log carries a query argument (F-18)" >&2
   exit 8
+fi
+# S11-016f: fixture content in the gateway streams. The path control must be present in the API
+# and gateway access logs (positive capture), and no forbidden value may be in any of the three.
+set +e
+python3 "$REPO_ROOT/tests/e2e/log_hygiene.py" scan \
+  --require "path=$LOG_DIR/api-gw-after.log" --require "path=$LOG_DIR/gateway-after.log" \
+  "$LOG_DIR/api-gw-after.log" "$LOG_DIR/gateway-after.log" "$LOG_DIR/gateway-deadauth-after.log" \
+  >"$LOG_DIR/log_hygiene.txt" 2>&1
+hygiene_rc=$?
+set -e
+cat "$LOG_DIR/log_hygiene.txt"
+if [[ "$hygiene_rc" -ne 0 ]]; then
+  echo "ci-gateway: FAIL: log hygiene (S11-016f) exit=$hygiene_rc (1: value found, 2: control or file missing)" >&2
+  exit 9
 fi
 echo "ci-gateway: all gateway checks passed (project $PROJECT)"
 exit 0

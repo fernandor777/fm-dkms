@@ -747,12 +747,17 @@ def _sql_constants() -> dict[str, str]:
 
 
 def test_the_plan_sql_selects_no_content_or_personal_column() -> None:
+    # S11-016f: the check is on the SELECT list, the columns a statement returns. A WHERE clause may
+    # name a column it does not return (the audit metadata locator, F-30 filters on metadata and
+    # returns only the row's id, action and document_id).
     constants = _sql_constants()
     assert len(constants) >= 17
     for name, statement in constants.items():
         lowered = statement.lower()
+        assert lowered.lstrip().startswith("select"), name
+        select_list = lowered.split(" from ", 1)[0]
         for column in FORBIDDEN_COLUMNS:
-            assert not re.search(rf"\b{column}\b", lowered), f"{name} selects {column}"
+            assert not re.search(rf"\b{column}\b", select_list), f"{name} selects {column}"
 
 
 def test_the_plan_sql_is_select_only() -> None:
