@@ -106,6 +106,8 @@ scripts/         preflight, ci.sh, migration checksum tool
 docs/            plan, design, ADRs, API and contract docs, progress ledger
 ```
 
+Operator runbooks are in `docs/runbooks/` (index: `docs/runbooks/README.md`).
+
 ## Conventions
 
 - One commit per issue (MVP-NNN), with a code review before each commit.

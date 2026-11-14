@@ -570,3 +570,11 @@ Driver decision (blocker): the first version reused the source structured_json k
 Handoff to S11-014e4: the enqueuer must set the refresh job's pipeline_fingerprint to the SOURCE generation's pipeline_fingerprint (the preflight refuses a mismatch).
 Validation: make check exit 0; make test-unit 2463 passed; make test-integration exit 0 (996 passed, 0 xfail); make repo-checks 8/8; make test-e2e exit 0 (3 of 3, 535 each; e2e creates no refresh jobs). Not run: mutation probes of copy, rebind and guard.
 Next: S11-014e4 (backfill CLI and enqueue, runbook, ADR).
+
+Issue: S11-014e4 — Status: ACCEPTED (driver reviewed the guarded INSERT: source fingerprint, key, predicates repeated, ON CONFLICT without target)
+Files: cli/refresh_lexical.py (enqueue [--apply --limit --tenant-id --retry-dead --page-size], status; runtime DSN only; dry run in a READ ONLY transaction; counts-only output), application/refresh_lexical_backfill.py, repositories/refresh_backfill.py, domain/audit.py (REFRESH_LEXICAL_ENQUEUED, actor system:reconcile), docs/runbooks/{refresh-lexical-backfill,README}.md, ADR-014/contracts/environment/README, tests (unit 56, integration 15 incl. end to end legacy -> enqueue -> worker refresh -> current).
+Driver decisions: archived documents are refreshed too (harmless, no exclusion); audit actor system:reconcile accepted; --limit bounds eligible versions per run; waves for R3.
+ACKNOWLEDGED RISK (ADR-014 decision 6): once any REFRESH_LEXICAL job exists, migration 0008 cannot be downgraded in place (its downgrade refuses by design; processing_jobs has no DELETE); rollback after the first enqueue is roll-forward or restore. Documented in the runbook.
+Open: R4 (API vs worker DKMS_IDENTIFIER_PATTERNS drift) has no runtime guard, documented only; e3 helper _stage_legacy calls monkeypatch.undo() on the shared fixture (footgun, S11-017 cleanup with moving helpers to helpers_indexing).
+Validation: make check exit 0; make test-unit 2519 passed; make test-integration exit 0 (1011 passed); make repo-checks 8/8. Not run: make test-e2e, mutation probes.
+Next: S11-014f (golden corpus extension and gates).

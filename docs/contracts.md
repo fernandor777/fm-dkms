@@ -1695,6 +1695,46 @@ DTO or OpenAPI change.
   batches; lease theft; publication guard; already current; tenant isolation; forged lease; missing, corrupt and
   unavailable source; store outage on the write; reconciler removes an orphan).
 
+## REFRESH_LEXICAL backfill (S11-014e4, ADR-014 addendum)
+
+Modules: `src/dkms/application/refresh_lexical_backfill.py` (`RefreshBackfillService`, `skip_reason`,
+`refresh_run_key`, `new_retry_run_key`, `REFRESH_RUN_KEY_NAMESPACE`), `src/dkms/adapters/db/repositories/refresh_backfill.py`
+(the eligibility and insert SQL), `src/dkms/cli/refresh_lexical.py` (the command). No migration, route, DTO or OpenAPI
+change. Runbook: `docs/runbooks/refresh-lexical-backfill.md`.
+
+- **Command.** `python -m dkms.cli refresh-lexical enqueue [--apply] [--limit N] [--tenant-id T] [--retry-dead]
+  [--page-size N]` and `python -m dkms.cli refresh-lexical status`. The runtime DSN (`DKMS_DATABASE_URL`) only. Limit 1..10000
+  (default 100), page size 1..1000 (default 100), tenant ID 1..128 characters with no control characters. Exit codes:
+  0 finished (a dry run included), 1 operational failure (the class name is printed, nothing else), 2 usage or configuration.
+- **Stale.** An ACTIVE generation of a READY version whose `lexical_fingerprint` is NULL or differs from
+  `compute_lexical_fingerprint(settings)`.
+- **Eligible.** Stale, with a COMPLETE `generation_embedding_status` row, a READY extraction, no PENDING, LEASED or
+  RETRY_WAIT job of any kind for the version, and a newest REFRESH_LEXICAL job that is not DEAD (or `--retry-dead`).
+- **Skip reasons (closed set, first failing check).** `no_complete_embedding`, `extraction_not_ready`,
+  `active_job_exists`, `dead_refresh_exists`; apply mode only: `insert_conflict` (the guarded insert wrote no row).
+- **Job.** `kind` REFRESH_LEXICAL, `status` PENDING, `attempts` 0, `claim_generation` 0, `max_attempts`
+  `DKMS_WORKER_MAX_ATTEMPTS`, `next_attempt_at` DB clock, `pipeline_fingerprint` the SOURCE generation's,
+  `run_key` `uuid5(REFRESH_RUN_KEY_NAMESPACE, "<source generation id>:<lexical fingerprint>")`, or a fresh `uuid4` for a
+  `--retry-dead` re-enqueue. The namespace is `1631a83b-eb3e-4c5a-92da-6e67805642ee`.
+- **Idempotency.** A rerun is a no-op: the one-active index, `uq_processing_jobs_run` and `ON CONFLICT DO NOTHING` (no
+  target) absorb every duplicate. The guarded INSERT repeats the predicates in the same statement.
+- **Order and transactions.** Keyset pages ordered by the source generation `(created_at, id)`. One short transaction per
+  wave (page). A dry run is `SET TRANSACTION READ ONLY`. `--limit` bounds the eligible versions of one run.
+- **Audit.** `REFRESH_LEXICAL_ENQUEUED`, outcome `SUCCESS`, actor `system:reconcile`, one row per tenant per committed wave in
+  the same transaction as its inserts, `document_id`, `document_version_id` and `collection_id` NULL, metadata exactly
+  `{"enqueued": <int>, "retry_dead": <bool>}`.
+- **Report (`enqueue`, stdout, `schema_version` 1, sorted keys, indent 2).** Top-level keys: `schema_version`, `command`
+  (`enqueue`), `mode` (`dry-run` or `apply`), `limit`, `retry_dead`, `limit_reached`, `counts`. `counts` keys: `scanned`,
+  `eligible`, `enqueued`, `would_enqueue` (dry run: the eligible count; apply: 0), `waves`, `skipped` (only the reasons that
+  occurred, keys sorted). `limit_reached` is true when the run enqueued or would enqueue exactly `--limit` versions; more may
+  remain. The report has no identifier and no content.
+- **Report (`status`, stdout, `schema_version` 1).** Top-level keys: `schema_version`, `command` (`status`),
+  `active_generations` (`current`, `stale`, `total`), `refresh_jobs` (`pending`, `leased`, `retry_wait`, `dead`; always all four).
+- **Progress and errors.** stderr. Per wave: counts only. Errors: the exception class name only. No DSN, SQL text, tenant,
+  title, content or identifier is printed.
+- **Tests.** `tests/unit/test_cli_refresh_lexical_s11_014e4.py`, `tests/unit/test_refresh_lexical_backfill_s11_014e4.py`,
+  `tests/integration/test_refresh_lexical_backfill_s11_014e4.py`.
+
 ## Dense retrieval and fusion (MVP-026)
 
 Modules: `src/dkms/adapters/db/postgres_vector.py` (vector candidates, active profile lookup),
@@ -1848,7 +1888,8 @@ Decision record: `docs/adr/011-metrics-and-readiness.md`. Source of truth for th
   `VERSION_APPENDED`, `COLLECTION_CREATED`, `COLLECTION_UPDATED`, `COLLECTION_ARCHIVED`,
   `COLLECTION_DOCUMENT_ATTACHED`, `COLLECTION_DOCUMENT_DETACHED`, `REINDEX_REQUESTED`, `INDEX_PUBLISHED`,
   `JOB_DEAD` (written by the job reaper in the terminalizing transaction, actor `system:worker`,
-  tenant taken from the job row).
+  tenant taken from the job row), `REFRESH_LEXICAL_ENQUEUED` (operator backfill, actor `system:reconcile`, counts only;
+  S11-014e4).
 - **Reads and downloads (short separate transactions; failures are logged and counted, except
   `VERSION_DOWNLOADED`, which fails closed):** `DOCUMENT_READ`, `DOCUMENT_LISTED`, `VERSION_LISTED`,
   `PROCESSING_READ`, `EXTRACTION_READ`, `CHUNKS_READ`, `COLLECTION_READ`, `COLLECTION_LISTED`,

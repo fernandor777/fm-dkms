@@ -9,6 +9,10 @@ Commands:
   reconcile uploads|generations [--apply] [--grace-hours N] [--limit N] [--page-size N]
       Orphan sweep (MVP-029d). Runtime DSN and object store; dry run unless --apply; see
       dkms.cli.reconcile. Uses DKMS_DATABASE_URL, never the migrator DSN.
+  refresh-lexical enqueue [--apply] [--limit N] [--tenant-id T] [--retry-dead] [--page-size N]
+  refresh-lexical status
+      REFRESH_LEXICAL backfill (S11-014e4). Runtime DSN; dry run unless --apply; see
+      dkms.cli.refresh_lexical and docs/runbooks/refresh-lexical-backfill.md.
 Exit codes: 0 success or no-op, 1 conflict, database, verification or download error,
 2 usage or configuration error. For `reconcile`: 1 also when the report has row errors.
 """
@@ -27,6 +31,7 @@ from sqlalchemy.pool import NullPool
 from dkms.cli.artifacts import add_models_parser, run_models_command
 from dkms.cli.models import ProfileConflictError, seed_profile
 from dkms.cli.reconcile import add_reconcile_parser, run_reconcile_command
+from dkms.cli.refresh_lexical import add_refresh_lexical_parser, run_refresh_lexical_command
 from dkms.config import Settings
 from dkms.domain import ValidationError
 
@@ -39,6 +44,7 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     add_models_parser(commands)
     add_reconcile_parser(commands)
+    add_refresh_lexical_parser(commands)
     seed = commands.add_parser(
         "seed-profile", help="insert the initial embedding profile for one tenant (idempotent)"
     )
@@ -57,6 +63,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_models_command(args)
     if args.command == "reconcile":
         return run_reconcile_command(args)
+    if args.command == "refresh-lexical":
+        return run_refresh_lexical_command(args)
     url = os.environ.get(MIGRATION_URL_ENV, "").strip()
     if not url.startswith(REQUIRED_DRIVER_PREFIX):
         print(

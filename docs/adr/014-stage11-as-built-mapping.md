@@ -342,3 +342,54 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   deselected, 0 xfailed: the blocker test now passes); make repo-checks exit 0 (8/8); make test-e2e exit 0 (3 of 3, 535
   passed each). Not run: mutation probes of the copy and the rebind.
 - **Next.** S11-014e4 (backfill enqueue with the fingerprint rule above, runbook, ADR).
+
+## Addendum (S11-014e4): REFRESH_LEXICAL backfill (operator CLI, runbook)
+
+- **Surface (operator CLI only; no API change).** `python -m dkms.cli refresh-lexical enqueue [--apply]
+  [--limit N] [--tenant-id T] [--retry-dead] [--page-size N]` and `refresh-lexical status`. Both use the
+  runtime DSN (`DKMS_DATABASE_URL`) and never read the migrator DSN. Exit codes match `reconcile`: 0
+  finished, 1 operational failure, 2 usage or configuration. No route, DTO or OpenAPI change.
+- **No migration and no grant change.** `dkms_runtime` already has INSERT on `processing_jobs` (0003), the
+  SELECT it needs on the read tables, and INSERT on `audit_events` (0001). The backfill runs with those.
+- **One eligibility rule.** A version is enqueued when its ACTIVE generation is READY with
+  `lexical_fingerprint` NULL or different from `compute_lexical_fingerprint(settings)`, its embedding status is
+  COMPLETE, its extraction is READY, it has no PENDING, LEASED or RETRY_WAIT job of any kind, and its newest
+  REFRESH_LEXICAL job is not DEAD (unless `--retry-dead`). The first failing check is the skip reason:
+  `no_complete_embedding`, `extraction_not_ready`, `active_job_exists`, `dead_refresh_exists`. The classification
+  SELECT and the guarded INSERT share the predicates (`adapters/db/repositories/refresh_backfill.py`).
+- **Run keys and dedup (the S11-014e open point, decided).** `run_key = uuid5(REFRESH_RUN_KEY_NAMESPACE,
+  "<source generation id>:<lexical fingerprint>")`. The namespace is a fixed UUID, pinned by a unit test. The
+  unique index `uq_processing_jobs_run` and the one-active index make a rerun a no-op. The INSERT repeats the
+  predicates and uses `ON CONFLICT DO NOTHING` without a target, so a race is absorbed (reported as
+  `insert_conflict`). `--retry-dead` uses a fresh uuid4 key for a version whose newest refresh job is DEAD, since
+  that job already holds the uuid5 key. The one-active index is unchanged: a pending refresh blocks a reindex of
+  its version (`409 REINDEX_ALREADY_RUNNING`), and the runbook uses waves to keep that backlog small.
+- **Pipeline fingerprint.** The job takes the SOURCE generation's `pipeline_fingerprint`, read in the INSERT. The
+  e3 preflight refuses any other value (the S11-014e3 handoff).
+- **Waves and limit.** Candidates are read in keyset pages ordered by the source generation `(created_at, id)`.
+  Each wave is one short transaction. `--limit` (1..10000, default 100) bounds the eligible versions of one run;
+  `--page-size` (1..1000, default 100) bounds a wave. The dry run runs in `SET TRANSACTION READ ONLY`.
+- **Version state unchanged.** The backfill writes only `processing_jobs` rows and audit rows. It never changes
+  a version's `index_status`, `error_code`, active pointer, a document, an extraction, a generation or a chunk.
+- **Audit (new additive action).** `REFRESH_LEXICAL_ENQUEUED`: one row per tenant per committed wave, in the same
+  transaction as its inserts, outcome `SUCCESS`, actor `system:reconcile` (the operator CLI identity used by the
+  reconcile CLI), no document or version ID, metadata `{"enqueued": n, "retry_dead": bool}`. The mutation audit
+  convention (same transaction; an audit failure aborts the wave) applies. No existing action is renamed.
+- **Report.** JSON with `schema_version` 1 and counts only (contracts, S11-014e4). No tenant, document, version,
+  generation or job identifier and no title, content or identifier value appears in stdout or stderr.
+- **Not decided here (driver decision needed before production).** Archived documents (`lifecycle_status =
+  'ARCHIVED'`) are not excluded. The packet's eligibility list does not name the lifecycle, and the refresh preflight
+  does not check it either. An archived document's stale generation is therefore refreshed too. A skip reason
+  for archived documents would be an additive change and needs its own decision.
+- **Rollback facts (decision 6).** Migration 0009's downgrade is never refused and drops only the column. Migration
+  0008's downgrade refuses while any `REFRESH_LEXICAL` job row exists, and processing jobs cannot be deleted. After
+  the first enqueue on a database, 0008 can be undone only by restoring a backup taken before it. The runbook
+  `docs/runbooks/refresh-lexical-backfill.md` records these facts with the commands.
+- **Tests.** `tests/unit/test_cli_refresh_lexical_s11_014e4.py` (parsing, bounds, exit codes, stdout, no migrator
+  read), `tests/unit/test_refresh_lexical_backfill_s11_014e4.py` (run keys, skip precedence, report shapes, bounds,
+  statement guards), `tests/integration/test_refresh_lexical_backfill_s11_014e4.py` (real PostgreSQL as
+  `dkms_runtime`: dry run writes nothing; apply and reapply; current and stale classification; pending REINDEX,
+  active refresh, DEAD refresh with and without `--retry-dead`; extraction and embedding skips; tenant scope;
+  limit and waves; source fingerprint and run key; guarded insert and run-key conflict with the classification
+  bypassed; audit per tenant and wave; no identifiers in output; status counts; the end-to-end refresh through the
+  real worker handler, then a quiet second enqueue).

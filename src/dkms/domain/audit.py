@@ -68,6 +68,11 @@ ORIGINAL_ORPHAN_DELETED: Final = "ORIGINAL_ORPHAN_DELETED"
 GENERATION_ABANDONED: Final = "GENERATION_ABANDONED"
 GENERATION_OUTPUT_DELETED: Final = "GENERATION_OUTPUT_DELETED"
 
+# REFRESH_LEXICAL backfill (S11-014e4; actor system:reconcile, the operator CLI identity). One row
+# per tenant and per committed wave, in the same transaction as the inserted jobs. Metadata holds
+# counts and the retry flag only: no document, version, generation or job identifiers.
+REFRESH_LEXICAL_ENQUEUED: Final = "REFRESH_LEXICAL_ENQUEUED"
+
 _QUERY_HASH_CONTEXT: Final = b"dkms-audit-query-v1|"
 
 
