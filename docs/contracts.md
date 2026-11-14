@@ -2311,3 +2311,46 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   inclusive boundaries, filter before the limit, hidden and cross-tenant documents, the list filter, the default
   date from the tenant zone over HTTP).
 - **Not in this section.** `valid_on` in audit metadata, per-tenant zones, the p95 measurement (S11-015f).
+
+## Purge readiness columns and read exclusion (S11-016b, ADR-014 addendum)
+
+- **Columns (migration 0011).** `documents.purge_state text NULL`, with `ck_documents_purge_state`: NULL,
+  `PURGE_REQUESTED` or `PURGED`. `documents.legal_hold boolean NOT NULL DEFAULT false`. No index, no
+  trigger, no new grant. Nothing in Stage 1.1 sets `purge_state`; only the migrator sets it, in tests.
+- **Grants.** `dkms_runtime` has SELECT and INSERT on `documents` at table level (0001), so it reads both
+  columns. It has no UPDATE on either column: the column-level UPDATE set is the 0010 set.
+- **Read and write exclusion (one authority).** `adapters/db/scope.py`: `document_read_predicate` and
+  `document_write_predicate` carry `documents.purge_state IS NULL` as the second top-level AND term, for
+  every identity including a same-tenant admin. The alias argument keeps the term. Every builder on top of
+  these predicates inherits it: list and GET, versions, processing, download, extraction, chunks, search
+  (every branch, through `eligible_chunks_stmt`), relations, collection listings and attach, PATCH, reindex,
+  version append, upload replay, and `legally_superseded` (a purged source does not supersede).
+- **Visibility of a purged document.** Absent, never forbidden: the uniform 404 (`DOCUMENT_NOT_FOUND`, the
+  collection 404, the relation 404) is the same body as for a missing ID. Search and list omit it.
+- **Legal hold.** `legal_hold` has no read, write or API effect in Stage 1.1. A held document is readable
+  exactly as an unheld one. The 409 `LEGAL_HOLD` refusal belongs to the Stage 2 purge.
+- **Raw SQL outside `scope.py` (the gate written inline).** `repositories/indexing.py` `_LOAD_SOURCE_VERSION_SQL`
+  and `_READ_REFRESH_SOURCE_SQL` join `documents` with `purge_state IS NULL`; `repositories/publication.py`
+  `_LOCK_DOCUMENT_SQL` locks only a non-purged document; `repositories/processing.py` `active_evidence` and
+  `chunk_page` join `documents` with the gate; `repositories/refresh_backfill.py` `_ACTIVE_READY_JOIN` joins
+  `documents` with the gate (candidate page, guarded insert and status count). Every other reader is built on
+  `scope.py`, runs after one of these checks in the same transaction, or is background maintenance. The
+  per-place table is in the ADR-014 S11-016b addendum.
+- **Worker refusals (existing closed codes, no new code).** A queued index job for a purged document fails
+  terminally with `SOURCE_UNAVAILABLE` before any staging. A refresh job fails with `REFRESH_SOURCE_INVALID`.
+  A publication staged before the purge is refused with `PublicationDenied(VERSION_STATE)` at the document
+  lock: no pointer moves and no version becomes active. The claim SQL is unchanged.
+- **Refresh backfill.** A purged document is never a candidate, never enqueued and never counted in the
+  status (`candidate_page`, `insert_refresh_job`, `count_active_generations`).
+- **Collection detach.** A collection manager may still remove an existing membership row of a purged
+  document (no document content is read or returned). With no row, the purged document gives 404.
+- **Errors and OpenAPI.** No `ErrorCode`, DTO, route or OpenAPI change. `docs/openapi.json` is unchanged.
+- **Tests.** `tests/integration/test_migration_0011.py` (migration: populated upgrade, CHECK, NOT NULL, grants,
+  no grant or trigger or index added, downgrade and round trip with the documented loss, offline SQL, ORM
+  mapping). `tests/integration/test_purge_readiness_s11_016b.py` (real PostgreSQL, HTTP and services, the
+  matrix above for owner, same-tenant admin and another member; controls before the purge; legal hold).
+  `tests/security/test_authorization_sql.py` (the purge gate in the compiled text, and the guard that fails
+  when a `src/dkms` module reads `documents` with neither the gate nor a `scope.py` builder).
+- **Not in this section.** Purge execution, the tombstone, the purge role and DELETE grants, the
+  `idempotency_keys` decision, owner and creator pseudonymisation, the `legal_hold` refusal, retention (all
+  Stage 2, ADR-015), and the `dkms purge-plan` command (S11-016d).

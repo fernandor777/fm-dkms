@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from dkms.adapters.db.models import (
     ChunkRow,
+    DocumentRow,
     DocumentVersionRow,
     ExtractionRow,
     IndexGenerationRow,
@@ -100,12 +101,21 @@ class ProcessingRepository:
                     ExtractionRow.document_version_id == IndexGenerationRow.document_version_id,
                 ),
             )
+            .join(
+                DocumentRow,
+                and_(
+                    DocumentRow.tenant_id == DocumentVersionRow.tenant_id,
+                    DocumentRow.id == DocumentVersionRow.document_id,
+                ),
+            )
             .where(
                 DocumentVersionRow.tenant_id == tenant_id,
                 DocumentVersionRow.document_id == document_id,
                 DocumentVersionRow.id == version_id,
                 IndexGenerationRow.status == GenerationStatus.READY.value,
                 ExtractionRow.status == GenerationStatus.READY.value,
+                # S11-016b: a purged document has no evidence. A purge gate, not authorization.
+                DocumentRow.purge_state.is_(None),
             )
         )
         row = self._session.execute(stmt).first()
@@ -157,11 +167,20 @@ class ProcessingRepository:
                     IndexGenerationRow.id == ChunkRow.index_generation_id,
                 ),
             )
+            .join(
+                DocumentRow,
+                and_(
+                    DocumentRow.tenant_id == ChunkRow.tenant_id,
+                    DocumentRow.id == ChunkRow.document_id,
+                ),
+            )
             .where(
                 ChunkRow.tenant_id == tenant_id,
                 ChunkRow.document_id == document_id,
                 ChunkRow.document_version_id == version_id,
                 IndexGenerationRow.status == GenerationStatus.READY.value,
+                # S11-016b: a purged document has no chunks served. Purge gate, not authorization.
+                DocumentRow.purge_state.is_(None),
             )
         )
         if after is not None:

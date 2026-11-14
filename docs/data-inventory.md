@@ -5,6 +5,9 @@ changed. The findings in section 9 are the input to S11-016c (fixes), S11-016b (
 S11-016d (`dkms purge-plan`) and S11-016e (ADR-015 and the backup-retention window).
 
 Baseline: `main` at commit 690f9d0 (S11-015f accepted). Migration head `0010_validity_relations`.
+Update S11-016b: migration head `0011_purge_readiness` adds `documents.purge_state` and
+`documents.legal_hold` (columns and read exclusion only). Sections 1, 2.1, 2.6, 9 (status notes)
+and 11 were updated for it. No audit verdict or finding was changed.
 Design baseline: `docs/design/DKMS_Technical_Design_v0.3.0.md` section 5.4 (invariant 18) and
 section 5.5 (purge design), DKMS-016.
 
@@ -48,8 +51,9 @@ Column classes (every column in section 2.6 has one):
 
 ## 1. Summary
 
-- Public tables: 17 (16 DKMS tables plus `alembic_version`). Columns: 190.
-- Column classes: CONTENT 8, EXTREF 5, FILENAME 1, HASH 11, ID 44, KEY 4, NONE 50, TELEMETRY 35, TENANT 16, TITLE 1, USER 9, USER_TEXT 6.
+- Public tables: 17 (16 DKMS tables plus `alembic_version`). Columns: 192 (190 at S11-016a, plus
+  `documents.purge_state` and `documents.legal_hold`, migration 0011).
+- Column classes: CONTENT 8, EXTREF 5, FILENAME 1, HASH 11, ID 44, KEY 4, NONE 50, TELEMETRY 37, TENANT 16, TITLE 1, USER 9, USER_TEXT 6.
 - Object storage: two roots, `originals/` and `derived/`, both segmented by
   `sha256(tenant)` and then `document_id`. No staging or temporary prefix exists in object storage.
 - Log and telemetry streams reviewed: 9 (section 4). Caches: 6 entries (section 5). Metrics: 9, none with an
@@ -77,7 +81,7 @@ no path that deletes the row.
 | Table | Created in | Holds content or personal data | Document locator | Written by | Retention today | Verdict |
 |---|---|---|---|---|---|---|
 | `alembic_version` | Alembic | No | NONE | Alembic | indefinite | KEEP-with-reason: schema revision only |
-| `documents` | 0001, +0010 | Yes: `title`, `description`, `doc_type`, `metadata` (user JSON), `owner_user_id`, `created_by` | `id` | `repositories/documents.py` (insert, `lock_writable`, `set_current_version`); `application/document_visibility_service.py` (visibility and validity on the locked row); `repositories/publication.py` (search pointer) | indefinite; DELETE blocked by trigger; ARCHIVED is reversible | REDACT (design step 3e); blocked by F-03, F-14 |
+| `documents` | 0001, +0010, +0011 | Yes: `title`, `description`, `doc_type`, `metadata` (user JSON), `owner_user_id`, `created_by` | `id` | `repositories/documents.py` (insert, `lock_writable`, `set_current_version`); `application/document_visibility_service.py` (visibility and validity on the locked row); `repositories/publication.py` (search pointer) | indefinite; DELETE blocked by trigger; ARCHIVED is reversible; `purge_state` NULL (reserved; nothing in Stage 1.1 sets it; no runtime UPDATE, see ADR-014 S11-016b) | REDACT (design step 3e); blocked by F-03, F-14. Read and write exclusion of `purge_state IS NOT NULL` in `scope.py` (S11-016b) |
 | `document_versions` | 0001 | Yes: `original_filename`, `object_key`, `sha256`, `created_by` | `document_id` | `repositories/documents.py` (insert); `repositories/publication.py`, `repositories/jobs.py` (status, pointer, error code) | indefinite; DELETE blocked by trigger | REDACT (design step 3e); blocked by F-03 |
 | `document_references` | 0001 | Yes (EXTREF): `ref_type`, `ref_id` (external identifiers) | `document_id` | `repositories/documents.py` (insert) | indefinite; no DELETE grant | DELETE (design step 3d); blocked by F-02 |
 | `upload_operations` | 0001, +0006 | Yes: `actor_user_id`, `idempotency_key` (client text), `request_hash` and `request_body_sha256` (digests of title, metadata and filename), `content_sha256`, `object_key`; `result_body` holds IDs and links only | `document_id`, `version_id`; `object_key` contains `document_id` | `repositories/uploads.py` (reserve, commit, release, abandon); `application/upload_protocol.py` | indefinite; rows are never deleted; `expires_at` ends only the replay window | DELETE (replaces design "idempotency_keys", step 3c); blocked by F-04 |
@@ -214,6 +218,8 @@ Generated from the live `information_schema.columns` dump. Every column has a cl
 | `updated_at` | timestamp with time zone | no | NONE |  |
 | `valid_from` | date | yes | NONE | user-set legal validity date |
 | `valid_to` | date | yes | NONE | user-set legal validity date |
+| `purge_state` | text | yes | TELEMETRY | S11-016b (0011): NULL, `PURGE_REQUESTED` or `PURGED`; every document predicate excludes non-NULL; no runtime UPDATE |
+| `legal_hold` | boolean | no | TELEMETRY | S11-016b (0011): default false; stored only, no read effect; no runtime UPDATE |
 
 #### `document_versions`
 
@@ -615,6 +621,8 @@ are terminal (`migrations/sql/0003_index_pipeline.sql:135-139`). The runtime rol
 migration 0011 (S11-016b): an explicit purge path, either a purge-only function owned by the
 migrator or `purge_state`-gated exceptions in the guards plus a purge role with DELETE. The order
 must clear the pointers, then the derived rows, then the generations. Decision for ADR-015.
+S11-016b status: NOT changed. Migration 0011 adds only `purge_state` and `legal_hold` and the read
+exclusion. No DELETE grant, guard or purge path was added; the obstacle is Stage 2 (ADR-015).
 
 **F-03 High (purge obstacle).** The tombstone of design step 3e cannot be written. `documents.title`
 is NOT NULL with a 1..512 CHECK (`0001:111, 0001:132`). `document_versions.original_filename` is
@@ -624,6 +632,8 @@ column grants). `owner_user_id` and `created_by` are not updatable either. Fix i
 placeholder for `title` and `original_filename` (for example `[purged]`), a purge-only exception in
 the guard keyed on `purge_state`, and an ADR-015 decision on the owner and creator IDs (F-14).
 Owner: S11-016b.
+S11-016b status: NOT changed. The columns and the NOT NULL, CHECK and immutability rules of `title`
+and `original_filename` are as in 0001; the placeholder and the guard exception are Stage 2 work.
 
 **F-04 High (purge obstacle and personal data).** `upload_operations` keeps a pseudonymous digest
 of the title, description, metadata and filename (`request_hash`,
@@ -634,6 +644,7 @@ trigger blocks changes to all of them (`0001:80-98`), a COMMITTED row must keep 
 purge role may DELETE the rows of a purged document (they have no dependents); document the replay
 effect (a replayed key after purge returns the purge state, not the old 202). Design step 3c names a
 table `idempotency_keys` that does not exist: correct it in ADR-015. Owner: S11-016b, S11-016e.
+S11-016b status: NOT changed. `upload_operations` keeps its rows and digests; no purge path exists.
 
 **F-05 Medium (leak, configuration; reproduced).** The uvicorn access log is on by default and
 writes the raw query string to stdout, outside the redaction filter (`uvicorn/protocols/utils.py:58-62`,
@@ -706,6 +717,8 @@ change for the purge. Owner: S11-016e.
 `document_relations.created_by`, and they are not updatable under the grants. The design keeps "IDs"
 in the tombstone without naming these. Fix: ADR-015 decides whether the tombstone pseudonymises them
 (which needs 0011 grants) or keeps them with a reason. Owner: S11-016b and S11-016e.
+S11-016b status: NOT changed. 0011 adds no grant on the owner and creator columns; ADR-015 records
+the decision (S11-016e).
 
 **F-15 Medium (copies of the title and headings).** `chunk_identifiers` stores the verbatim title as
 a `TITLE` row and each external reference as a `DOCUMENT_REF` row, once per generation, on the
@@ -731,6 +744,8 @@ verify with the gateway image (`make test-gateway`) and redact if confirmed. Own
 `chunk_identifiers` have no `document_id`; they reach it through `index_generation_id` or `chunk_id`.
 Invariant 18 holds, but the purge must join. Optional fix in 0011: add `document_id` with a composite
 foreign key. Owner: S11-016b (optional) and S11-016d.
+S11-016b status: the optional column is NOT added (0011 has no `document_id` on these tables). The
+purge joins through the chunk and generation keys, as the design allows.
 
 **F-20 Low (HTTP caching).** JSON responses that carry titles, metadata and search results have no
 `Cache-Control` set by DKMS; only the original download sets `private, no-store`
@@ -809,7 +824,7 @@ in the keys block. Both blocks are compared as sets with the live database and w
 
 ```dkms-inventory-schema
 alembic_version: version_num
-documents: id, tenant_id, owner_user_id, title, description, doc_type, language, metadata, visibility, lifecycle_status, current_version_id, search_version_id, row_revision, created_by, created_at, updated_at, valid_from, valid_to
+documents: id, tenant_id, owner_user_id, title, description, doc_type, language, metadata, visibility, lifecycle_status, current_version_id, search_version_id, row_revision, created_by, created_at, updated_at, valid_from, valid_to, purge_state, legal_hold
 document_versions: id, tenant_id, document_id, version_number, object_key, sha256, size_bytes, mime_type, original_filename, source_client, index_status, active_index_generation_id, error_code, error_summary, created_by, created_at
 document_references: tenant_id, document_id, ref_type, ref_id, relation_kind
 upload_operations: id, tenant_id, actor_user_id, endpoint_scope, idempotency_key, request_hash, status, lease_until, document_id, version_id, object_key, result_status, result_body, created_at, updated_at, content_sha256, request_body_sha256, expires_at, key_epoch

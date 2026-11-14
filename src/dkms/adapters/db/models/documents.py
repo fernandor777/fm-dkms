@@ -10,7 +10,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import CHAR, BigInteger, Date, DateTime, Integer, Text, text
+from sqlalchemy import CHAR, BigInteger, Boolean, Date, DateTime, Integer, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -47,6 +47,11 @@ class DocumentRow(Base):
     # NULL means "validity not recorded". Writes are S11-015c (row_revision and audit).
     valid_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     valid_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # S11-016b (migration 0011): purge readiness. Reserved. NULL and false until Stage 2. Every
+    # document read and write predicate in scope.py excludes purge_state IS NOT NULL. legal_hold
+    # has no read effect. No write path sets either column in Stage 1.1.
+    purge_state: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legal_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
 class DocumentVersionRow(Base):

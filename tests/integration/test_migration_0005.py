@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0010_validity_relations"
+HEAD_REVISION = "0011_purge_readiness"
 PREVIOUS_REVISION = "0004_publication_lock"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]
 Conn = psycopg.Connection[Any]

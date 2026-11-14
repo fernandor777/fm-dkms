@@ -23,6 +23,8 @@ __all__ = ["RefreshBackfillRepository"]
 
 # The active generation of a version, READY, read with the same tenant, document and version
 # predicates as the refresh source read (repositories/indexing.py, _READ_REFRESH_SOURCE_SQL).
+# S11-016b: the documents join carries the purge gate, so a purged document is never a candidate,
+# never enqueued and never counted (status). The backfill reads no document content.
 _ACTIVE_READY_JOIN: Final = """
 FROM document_versions v
 JOIN index_generations g
@@ -30,6 +32,10 @@ JOIN index_generations g
  AND g.document_id = v.document_id
  AND g.document_version_id = v.id
  AND g.id = v.active_index_generation_id
+JOIN documents d
+  ON d.tenant_id = v.tenant_id
+ AND d.id = v.document_id
+ AND d.purge_state IS NULL
 """
 
 _EXTRACTION_READY: Final = """EXISTS (

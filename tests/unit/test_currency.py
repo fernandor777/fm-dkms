@@ -412,9 +412,11 @@ def test_legally_superseded_exists_is_correlated_and_uses_the_read_predicate() -
     # Only the two superseding types: AMENDS and RELATED never set the flag.
     assert "document_relations.relation_type IN ('SUPERSEDES', 'REPEALS')" in sql
     assert "AMENDS" not in sql and "RELATED" not in sql
-    # The source is readable exactly as a document is: the same predicate, on the alias.
+    # The source is readable exactly as a document is: the same predicate, on the alias. S11-016b:
+    # the purge gate is part of it, so a purged source never supersedes its target.
     assert (
         "superseding_document.tenant_id = 'tenant-one' AND "
+        "superseding_document.purge_state IS NULL AND "
         "(superseding_document.owner_user_id = 'alice' OR "
         "superseding_document.visibility = 'TENANT')"
     ) in sql

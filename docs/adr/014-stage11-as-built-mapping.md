@@ -650,3 +650,167 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   `validity_status`; the search response gained `as_of`. Snapshots `search_request`, `search_response` and
   `search_operation` were regenerated (additive). `docs/openapi.json` was regenerated (additive).
 - **Not in this addendum.** Per-tenant zones, `valid_on` in audit metadata, and the p95 overhead measurement (S11-015f).
+
+## Addendum (S11-016b): purge readiness columns and read exclusion (migration 0011, no API change)
+
+- **Scope.** Two reserved columns on `documents` and the read and write exclusion of `purge_state IS NOT
+  NULL` (design v0.3.0 Stage 1.1 "Purge readiness", and the first step of section 5.5). Purge EXECUTION is
+  not here: no purge route, worker job, tombstone, DELETE grant, purge role, `idempotency_keys` decision or
+  retention rule. The obstacles F-02, F-03 and F-04 of `docs/data-inventory.md` stay open; ADR-015 decides
+  them (S11-016e). No API, DTO, error code or OpenAPI change.
+- **Revision.** `0011_purge_readiness` (`migrations/sql/0011_purge_readiness.sql`, executed by
+  `migrations/versions/0011_purge_readiness.py`), down_revision `0010_validity_relations`. The checksum
+  manifest has 22 entries. The unreleased 0011 module was re-recorded once with
+  `--rebless-unreleased 0011_purge_readiness` after a docstring-only line wrap made the first record stale.
+  No 0010 digest changed.
+- **Columns.** `purge_state text NULL` with `ck_documents_purge_state` (NULL, `PURGE_REQUESTED`, `PURGED`).
+  `legal_hold boolean NOT NULL DEFAULT false`: a constant default, stored as a fast default on PostgreSQL
+  11 and later, so the table is not rewritten and existing rows read false. No backfill.
+- **No index (decision).** Every read path tests `purge_state IS NULL` on rows that it reaches by key
+  (document id, version id, or the join from a version). A partial index `WHERE purge_state IS NOT NULL`
+  cannot serve those reads, and no Stage 1.1 path scans purged rows. Stage 2 may add an index for its
+  purge-plan scan, with its own migration.
+- **Privileges (no change).** No GRANT and no trigger in 0011. `dkms_runtime` has table-level SELECT and
+  INSERT on `documents` (0001), so it reads both columns. It has no UPDATE on either column (the column-level
+  UPDATE set is the 0010 set; `tests/integration/test_migration_0011.py` pins this).
+  **Observation for the driver (not changed).** The table-level INSERT grant also lets a runtime INSERT set
+  `purge_state` or `legal_hold` at creation. The application never does (`DocumentRepository.insert_document`
+  omits both; the ORM omits them). Closing it needs a column-level INSERT grant or a Stage 2 guard, which the
+  packet excludes from this ticket. Recorded for ADR-015 (S11-016e).
+- **One authority, extended.** `document_read_predicate` and `document_write_predicate` (`adapters/db/scope.py`)
+  carry `documents.purge_state IS NULL` as the second top-level AND term, for every identity including a
+  same-tenant admin. The alias argument (S11-015d) keeps the term, so the legally_superseded source is judged
+  with it. `legal_hold` has NO term: it is stored only.
+- **Decision: absent, not forbidden.** A purged document is the same uniform 404 as a missing or unreadable
+  one (`DOCUMENT_NOT_FOUND`, the collection 404, the relation 404). Search and list omit it. No new code.
+- **Decision: lifecycle and purge are separate gates.** ARCHIVED stays readable by ID, as in Stage 1.1. A
+  purged document is excluded whatever its lifecycle status.
+- **Decision: detach.** `CollectionService.detach` (`application/collection_service.py:436`) still removes an
+  existing membership row of a purged document (the collection manager's own row; no document content is
+  read or returned). With no row, `is_readable_document` gives 404. Stage 2 deletes memberships anyway
+  (design 5.5 step 3d).
+- **Decision: worker.** The gate sits in the worker's source reads, so a job for a purged document is refused
+  before any staging, with an existing terminal code: `SOURCE_UNAVAILABLE` (indexing) and
+  `REFRESH_SOURCE_INVALID` (refresh). The publication lock refuses a purged document (`VERSION_STATE`), so a
+  generation staged before the purge never becomes active. The claim SQL is unchanged: a claimed job for a
+  purged document is refused terminally rather than left pending.
+- **Decision: refresh backfill.** `_ACTIVE_READY_JOIN` carries the gate. A purged document is never a
+  candidate, never enqueued and never counted in the status.
+- **Decision: background maintenance keeps running on purged rows.** The reconciler (upload sweep and
+  generation sweep) fails stale BUILDING generations, deletes unreferenced objects and terminalises
+  abandoned uploads. It returns no content and changes no document row. Stage 2 relies on this cleanup for
+  the derived rows and the objects of a purged document, so the gate is not applied there.
+
+**Reader audit (every place that reads `documents`, its versions, chunks, extractions or objects, outside
+`scope.py` or with its own statement).** "Inherits" means the place is built on a `scope.py` builder that now
+carries the gate (no edit). "Gate" means the place got an inline gate in this ticket. "Keep" means no gate
+and the reason is given. Line numbers are for the S11-016b tree.
+
+| # | Place (file:line) | Reads | Decision |
+|---|---|---|---|
+| 1 | `adapters/db/scope.py:114` `document_read_predicate` | documents | Gate added (line 129, `_not_purged`). |
+| 2 | `scope.py:138` `document_write_predicate` | documents | Gate added (line 142). |
+| 3 | `scope.py:234` `readable_documents_stmt` | documents | Inherits (list). |
+| 4 | `scope.py:245` `get_readable_document_stmt` | documents | Inherits (GET, processing, attach-read). |
+| 5 | `scope.py:265` `get_writable_document_stmt` | documents | Inherits (writers). |
+| 6 | `scope.py:304` `readable_version_stmt` | versions | Inherits (download, extraction, chunks, version pair). |
+| 7 | `scope.py:405` `resolve_scope` | versions, collections | Inherits for versions (`document_read_predicate`, line 454); collection check unchanged. |
+| 8 | `scope.py:498` `_constrain` (eligible chunks) | chunks, documents | Inherits (every search branch). |
+| 9 | `scope.py:577` `collection_membership_exists` | memberships | Keep: correlation only; the caller applies the document predicate. |
+| 10 | `scope.py:479` `valid_on_predicate` | documents | Keep: a filter after the gate, not authorization. |
+| 11 | `adapters/db/currency.py:89` `legally_superseded_exists` | relations, documents | Inherits: the source is judged by `document_read_predicate` on the alias (line 111); a purged source does not supersede. |
+| 12 | `currency.py:77` `join_current_version`, `:139` `add_currency` | versions | Keep: joins the current version of a row the statement already authorized. |
+| 13 | `adapters/db/repositories/reads.py:123` `document_page` | documents | Inherits (list, collection members). `valid_on` filter at :157 is after the gate. |
+| 14 | `reads.py:176` `document_detail` | documents | Inherits. |
+| 15 | `reads.py:195` `references_for` | references | Keep: called with IDs of an authorized page in the same transaction. |
+| 16 | `reads.py:225` `is_readable_document` | documents | Inherits. |
+| 17 | `reads.py:232` `version_page` | versions | Inherits (`document_read_predicate` in WHERE). |
+| 18 | `reads.py:277` `readable_version` | versions | Inherits. |
+| 19 | `reads.py:287` `readable_collection_statuses` | collections | Keep: collections only. |
+| 20 | `adapters/db/repositories/documents.py:102` `set_current_version` | documents | Keep: runs after `lock_writable` in the same transaction. |
+| 21 | `documents.py:140` `is_readable`, `:145` `find_writable`, `:152` `is_writable`, `:156` `lock_writable` | documents | Inherit (write predicate, gate added). |
+| 22 | `documents.py:177` `version_belongs_to_document`, `:188` `next_version_number` | versions | Keep: called only after `lock_writable` (reindex, version append). |
+| 23 | `adapters/db/repositories/collections.py:176` `lock_document_for_attach` | documents | Inherits (`document_read_predicate`, FOR SHARE). |
+| 24 | `collections.py:62` `attach`, `:193` `insert_membership`, `:210` `membership_added_at`, `:220` `delete_membership` | memberships | Keep: membership rows, after the attach or manage lock; no document content. |
+| 25 | `adapters/db/repositories/relations.py:88` `list_visible` | relations, documents | Inherits on the OTHER end (`document_read_predicate`, lines 108 and 123); the path end is checked by `document_relation_service.py:193`. |
+| 26 | `application/document_relation_service.py:108`, `:160` `lock_writable`; `:110`, `:162` `is_readable` (target); `:193` `is_readable` (list) | documents | Inherit. |
+| 27 | `application/document_visibility_service.py:121` `lock_writable`; `:220` `document_detail` | documents | Inherit (PATCH). |
+| 28 | `application/reindex_service.py:92` `lock_writable` | documents | Inherit (reindex). |
+| 29 | `application/version_service.py:202` `is_writable`, `:229` `find_writable`, `:257` `lock_writable` | documents | Inherit (version append). |
+| 30 | `application/upload_protocol.py:601`, `:603` replay `is_writable` / `is_readable` | documents | Inherit (replayed upload; tested). |
+| 31 | `application/collection_service.py:392` `lock_document_for_attach`; `:436` `is_readable_document` (detach); `:516` `get_readable` (collection) and `list_members` → `document_page` | documents | Inherit; detach is the decision above. |
+| 32 | `application/read_service.py:381` `list_documents` | documents | Inherits (`document_page`). |
+| 33 | `read_service.py:430` `get_document`, `:496` `processing` | documents | Inherit (`document_detail`). |
+| 34 | `read_service.py:461` `list_versions` | versions | Inherits (`is_readable_document`, `version_page`). |
+| 35 | `read_service.py:505` `processing` → `recent_jobs` (`repositories/processing.py:51`) | processing_jobs | Keep: IDs and codes only, reached after `document_detail` in the same transaction. |
+| 36 | `read_service.py:598` `chunks`, `:644` `_active_evidence`, `:719` `resolve_download` | versions | Inherit (`readable_version`). |
+| 37 | `read_service.py:602`, `:607` `chunks` and `:650` `_active_evidence` → `ProcessingRepository.active_evidence` (`processing.py:66`), `chunk_page` (`processing.py:136`) | versions, extractions, chunks | Gate added (`processing.py:118`, `:183`). Defence in depth; the callers authorize first. |
+| 38 | `read_service.py:666` `_load_artifact`, `:679` object read; cache keyed by tenant and IDs | objects | Keep: reached only after authorization (rows 36, 37). Cache retention is F-12 (S11-016c). |
+| 39 | `application/search_service.py:632` hydration `hydrate_chunks_stmt` + `add_currency` | chunks, documents | Inherits (eligible statement). |
+| 40 | `adapters/db/postgres_search.py:319` `keyword_candidates_stmt`, `:437` `exact_identifier_norms_stmt`, `:449` `exact_identifier_chunks_stmt`, `:470` `trigram_identifier_chunks_stmt`, `:503` `identifier_candidates`, `:264` `_document_exact` | chunks, documents | Inherit (built on `eligible_chunks_stmt` / `eligible_identifier_chunks_stmt`). |
+| 41 | `adapters/db/postgres_vector.py:97` `vector_candidates_stmt` | chunks, embeddings | Inherits. `:66` `load_active_profile` reads `embedding_profiles` only: Keep. |
+| 42 | `repositories/indexing.py:200` `_LOAD_SOURCE_VERSION_SQL` | documents, versions | Gate added (`:216`). Callers: `indexing_service.py:234` (`SOURCE_UNAVAILABLE`), `refresh_lexical_service.py:408` (`REFRESH_SOURCE_INVALID`). |
+| 43 | `indexing.py:220` `_LOAD_REFERENCE_IDS_SQL` | references | Keep: called only after a source row (`indexing_service.py:236`, `refresh_lexical_service.py:411`). |
+| 44 | `indexing.py:339` `_READ_REFRESH_SOURCE_SQL` | versions, generations, extractions | Gate join added (`:361`, `:374`). Caller: `refresh_lexical_service.py:387` (`REFRESH_SOURCE_INVALID`). |
+| 45 | `indexing.py:255` `_INSERT_CHUNK_SQL`, `:274` `_INSERT_IDENTIFIER_SQL`, `:379` `_SUMMARIZE_SOURCE_CHUNKS_SQL`, `:390` `_READ_SOURCE_CHUNKS_SQL`, `:414` `_COPY_EMBEDDINGS_SQL` | chunks, identifiers, embeddings | Keep: fenced staging of a job that passed the source check. Any output of a purged document is refused at publication (row 46). |
+| 46 | `repositories/publication.py:31` `_LOCK_DOCUMENT_SQL` | documents | Gate added (`:34`). Caller: `publication_service.py:141` (`VERSION_STATE`). The choke point for visibility of worker output. |
+| 47 | `publication.py:38` `_LOCK_VERSION_SQL`, `:45` `_SEARCH_POINTER_SQL`, `:64` `_LOCK_GENERATION_SQL`, `:158` `_ACTIVATE_VERSION_SQL`, `:169` `_PROMOTE_DOCUMENT_SQL` | versions, generations, documents | Keep: run only after the document lock of row 46 in the same transaction. |
+| 48 | `repositories/processing.py:66` `active_evidence`, `:136` `chunk_page` | versions, chunks | Gate added (rows 37). |
+| 49 | `repositories/refresh_backfill.py:28` `_ACTIVE_READY_JOIN` → `candidate_page` (`:162`), `insert_refresh_job` (`:180`), `count_active_generations` (`:210`) | versions, generations | Gate join added (`:35`-`:38`). `count_refresh_jobs` (`:221`) counts jobs only: Keep. |
+| 50 | `application/refresh_lexical_backfill.py`, `cli/refresh_lexical.py` | (via row 49) | Inherit. |
+| 51 | `repositories/jobs.py:22` `CLAIM_SQL`, `:58` `REFRESH_CLAIM_SQL` | processing_jobs | Keep: no document read. A purged document's job is claimed and then refused terminally (rows 42, 44). |
+| 52 | `jobs.py:210` `_LOCK_VERSION_SQL`, `:217` `_VERSION_PROCESSING_SQL`, `:225` `_VERSION_FAILURE_SQL` | versions (index state) | Keep: index status of the leased job's own version, fenced by the claim; no content read or returned. |
+| 53 | `repositories/reconcile.py:34`-`:49` locks, `:77` `_READ_SCOPE_SQL`, `:157` `scan_page`, `:207` `key_referenced`, `:244` `scan_generation_page`, `:294` `lock_job`, `:305` `lock_version_active`, `:322` `lock_generation`, `:366` `read_generation_scope` | upload_operations, generations, versions, keys | Keep: background maintenance (decision above). `application/reconcile_service.py` and `cli/reconcile.py` are the same. |
+| 54 | `application/job_gauges.py` | processing_jobs | Keep: counts only. |
+| 55 | `adapters/db/models/documents.py:20` `DocumentRow` (ORM) | documents | Keep: mapping only; no statement. Columns mirror the database (tested). |
+| 56 | `api/**` | none | Keep: no SQL outside the services (`api/services.py:307` is `SELECT 1`). |
+| 57 | `adapters/storage/s3.py`, `adapters/parsing/artifact.py` | objects | Keep: object IO. Keys are read only after rows 36 to 44. |
+
+**Guard.** `tests/security/test_authorization_sql.py` extends the S11-011b source guard. A `src/dkms` module
+that reads `documents` (a `FROM` or `JOIN documents`, or `DocumentRow`) must mention `purge_state` or one of
+the `scope.py` builders; the ORM mapping package is exempt. A new module that reads documents inline without
+either fails. The check is per module, not per statement: the table above is the per-place record.
+
+**Tests.** `tests/integration/test_migration_0011.py` (23): populated 0010 upgrade keeps every row and the
+defaults; the CHECK accepts NULL, `PURGE_REQUESTED` and `PURGED` and refuses others; `legal_hold` NOT NULL and
+its default; runtime cannot UPDATE either column and can read both; only the owner holds UPDATE; no grant,
+trigger or index added (catalogue compared with 0010); downgrade on a populated database never refuses and
+drops the values; the round trip keeps rows and documents the loss; offline SQL for both directions; the ORM
+mapping. `tests/integration/test_purge_readiness_s11_016b.py` (16): controls before the purge for every
+identity; the purged document absent from list, GET, versions, processing, content, extraction, chunks;
+search keyword (content, identifier, title), semantic and hybrid, and the candidate SQL (keyword, identifier,
+vector) on a resolved scope; relations (list, create, delete, neighbour list); `legally_superseded` and
+`valid_on`; collection lists and attach; PATCH, reindex, version append and the lock and predicate helpers;
+replay of a committed upload; worker source load, publication lock, processing reads, queued index job,
+mid-flight publication, refresh backfill; legal hold readable for every identity. Both purge values hide the
+document. `tests/security/test_authorization_sql.py` (+3 guard tests, 2 pinned texts updated).
+
+**Mutation probes (recorded, restored byte for byte).** Removing the gate from `document_read_predicate` fails
+8 purge tests. From `document_write_predicate`: 6 (including the replay test). From the publication lock:
+2 (publication refused; worker source reads). From `_LOAD_SOURCE_VERSION_SQL`: 2 (queued job; worker reads).
+From `_ACTIVE_READY_JOIN`: 1 (refresh backfill). From the `processing.py` `active_evidence` gate: 1 (worker
+reads). The `chunk_page` gate and the `_READ_REFRESH_SOURCE_SQL` gate were not probed separately.
+
+**Existing tests edited (forced by the change, old to new).**
+- `tests/integration/conftest.py`, `test_migration_0001.py`, `test_migration_0002.py`, `test_migration_0003.py`,
+  `test_migration_0005.py`, `test_migration_0006.py`, `test_migration_0007.py`, `test_migration_0008.py`:
+  `HEAD_REVISION = "0010_validity_relations"` becomes `HEAD_REVISION = "0011_purge_readiness"` (the head pin, as
+  in S11-015a).
+- `tests/security/test_authorization_sql.py::test_tenant_comparison_is_the_only_top_level_tenant_term`: for
+  `documents` the rest of the text must start with `documents.purge_state IS NULL AND ` before the OR group
+  (was: the OR group directly after the tenant term).
+- `tests/security/test_authorization_sql.py::test_compiled_read_predicate_text_for_member_and_admin`: the
+  member text gains `AND documents.purge_state IS NULL AND` before the group (was
+  `documents.tenant_id = 'tenant-x' AND (documents.owner_user_id = ...)`); the admin text is pinned to
+  `documents.tenant_id = 'tenant-x' AND documents.purge_state IS NULL AND true` (was a prefix check).
+- `tests/unit/test_currency.py::test_legally_superseded_exists_is_correlated_and_uses_the_read_predicate`:
+  the source predicate text on the alias gains `superseding_document.purge_state IS NULL AND` before the
+  owner/TENANT group (the purged source does not supersede; was the tenant term directly before the group).
+- `docs/data-inventory.md`: the `documents` schema line and the `documents` column table gain
+  `purge_state` and `legal_hold`; the summary counts became 192 columns and TELEMETRY 37; the findings F-02,
+  F-03, F-04, F-14 and F-19 gained a status line each (their verdicts are unchanged).
+
+**Not in this addendum.** Purge execution and the tombstone (Stage 2), the purge role and DELETE grants,
+the `idempotency_keys` decision and the owner and creator pseudonymisation (ADR-015, S11-016e), the
+`legal_hold` refusal (409 `LEGAL_HOLD`), the retention window, the `dkms purge-plan` command (S11-016d), the
+INSERT-privilege observation above (ADR-015), and the cache retention of F-12 (S11-016c).

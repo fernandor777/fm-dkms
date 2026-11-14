@@ -4,12 +4,18 @@ This module is the ONLY place in ``src/`` that writes an authorization predicate
 ``owner_user_id`` or ``visibility``. ``dkms.domain.authorization`` is a pure Python reference
 mirror, checked against these builders by a truth-table test. Structure (fixed, tested):
 
-    tenant_id = :tenant AND (owner_user_id = :user OR visibility = 'TENANT' OR <admin>)
+    tenant_id = :tenant AND purge_state IS NULL
+                AND (owner_user_id = :user OR visibility = 'TENANT' OR <admin>)
 
 The tenant comparison is always a top-level AND term outside the owner/admin/TENANT
 disjunction. ``<admin>`` is a Python-evaluated ``true()``/``false()`` from ``identity.is_admin``,
 never a SQL column. SQLAlchemy may simplify a constant term, so the admin read predicate can
 compile to the tenant comparison alone; that is equivalent.
+
+Purge gate (S11-016b, migration 0011): ``purge_state IS NULL`` is the second top-level AND term of
+every DOCUMENT predicate, read and write, for every identity including a same-tenant admin. A
+document with a purge state is absent to every caller. ``legal_hold`` is not a term here: it has no
+read effect.
 
 Collections (S11-011b): ``collection_read_predicate`` is the same shape over ``collections``
 (visibility PRIVATE or TENANT). ``collection_owner_predicate`` is unchanged and still governs
@@ -100,20 +106,27 @@ def _admin_term(identity: IdentityContext) -> ColumnElement[bool]:
     return true() if identity.is_admin else false()
 
 
+def _not_purged(document: type[DocumentRow] | AliasedClass[DocumentRow]) -> ColumnElement[bool]:
+    """The purge gate (S11-016b): a document with any purge_state is never visible or writable."""
+    return document.purge_state.is_(None)
+
+
 def document_read_predicate(
     identity: IdentityContext,
     document: type[DocumentRow] | AliasedClass[DocumentRow] = DocumentRow,
 ) -> ColumnElement[bool]:
-    """Same tenant AND (owner OR visibility TENANT OR same-tenant admin).
+    """Same tenant AND not purged AND (owner OR visibility TENANT OR same-tenant admin).
 
     ``document`` is the documents entity the terms are written against. It is the table by default.
     A statement that reads the documents table a second time (the legally_superseded EXISTS in
     ``adapters/db/currency.py`` reads the SOURCE document of a relation through an alias) passes
     ``aliased(DocumentRow)``. The alias changes only the table name in the SQL: the terms, and so
-    the authorization decision, are the same for every entity.
+    the authorization decision, are the same for every entity. The purge gate applies to the
+    admin too.
     """
     return and_(
         document.tenant_id == identity.tenant_id,
+        _not_purged(document),
         or_(
             document.owner_user_id == identity.user_id,
             document.visibility == DocumentVisibility.TENANT.value,
@@ -123,9 +136,10 @@ def document_read_predicate(
 
 
 def document_write_predicate(identity: IdentityContext) -> ColumnElement[bool]:
-    """Same tenant AND (owner OR same-tenant admin). TENANT visibility grants no write."""
+    """Same tenant AND not purged AND (owner OR same-tenant admin). TENANT grants no write."""
     return and_(
         DocumentRow.tenant_id == identity.tenant_id,
+        _not_purged(DocumentRow),
         or_(
             DocumentRow.owner_user_id == identity.user_id,
             _admin_term(identity),

@@ -213,6 +213,7 @@ JOIN documents d
 WHERE v.tenant_id = :tenant_id
   AND v.document_id = :document_id
   AND v.id = :version_id
+  AND d.purge_state IS NULL
 """
 
 # Reference IDs are per document (document_references has no version column).
@@ -357,6 +358,9 @@ JOIN index_generations g
  AND g.document_id = v.document_id
  AND g.document_version_id = v.id
  AND g.id = v.active_index_generation_id
+JOIN documents d
+  ON d.tenant_id = v.tenant_id
+ AND d.id = v.document_id
 LEFT JOIN extractions e
   ON e.tenant_id = g.tenant_id
  AND e.index_generation_id = g.id
@@ -367,6 +371,7 @@ LEFT JOIN generation_embedding_status s
 WHERE v.tenant_id = :tenant_id
   AND v.document_id = :document_id
   AND v.id = :version_id
+  AND d.purge_state IS NULL
 """
 
 # Chunk count, and how many distinct text search configurations the source holds. A generation is

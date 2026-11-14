@@ -25,10 +25,13 @@ from dkms.domain.jobs import JobLease
 
 __all__ = ["PublicationRepository"]
 
+# S11-016b: a purged document is not locked, so publication refuses it (VERSION_STATE). Publication
+# is the only step that makes staged output visible. A job for a purged document is refused earlier
+# too, at its source load (_LOAD_SOURCE_VERSION_SQL, _READ_REFRESH_SOURCE_SQL) before any staging.
 _LOCK_DOCUMENT_SQL: Final = """
 SELECT id
 FROM documents
-WHERE tenant_id = :tenant_id AND id = :document_id
+WHERE tenant_id = :tenant_id AND id = :document_id AND purge_state IS NULL
 FOR UPDATE
 """
 

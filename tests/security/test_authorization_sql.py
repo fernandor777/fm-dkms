@@ -391,25 +391,33 @@ def test_tenant_comparison_is_the_only_top_level_tenant_term(
             assert isinstance(term, True_) or not isinstance(term, BooleanClauseList)
 
     # Textual form: tenant comparison first, joined by a top-level AND, nothing ORed before it.
+    # Documents carry the S11-016b purge gate as the second top-level AND term, before the group.
     compiled = _literal_sql(predicate)
     tenant_text = f"{table}.tenant_id = 'tenant-check'"
     assert compiled.startswith(tenant_text + " AND ")
     rest = compiled[len(tenant_text) + len(" AND ") :]
+    if table == "documents":
+        gate = f"{table}.purge_state IS NULL"
+        assert rest.startswith(gate + " AND "), rest
+        rest = rest[len(gate) + len(" AND ") :]
     assert "tenant_id" not in rest
     if " OR " in rest:
         assert rest.startswith("(") and rest.endswith(")")
 
 
 def test_compiled_read_predicate_text_for_member_and_admin() -> None:
+    # S11-016b: the purge gate is the second AND term for the member and for the admin.
     member = _identity("tenant-x", "user-x")
     admin = _identity("tenant-x", "user-x", admin=True)
     member_text = _literal_sql(document_read_predicate(member))
     assert member_text == (
-        "documents.tenant_id = 'tenant-x' AND "
+        "documents.tenant_id = 'tenant-x' AND documents.purge_state IS NULL AND "
         "(documents.owner_user_id = 'user-x' OR documents.visibility = 'TENANT')"
     )
     admin_text = _literal_sql(document_read_predicate(admin))
-    assert admin_text.startswith("documents.tenant_id = 'tenant-x' AND ")
+    assert (
+        admin_text == "documents.tenant_id = 'tenant-x' AND documents.purge_state IS NULL AND true"
+    )
     assert " OR " not in admin_text
 
 
@@ -591,3 +599,92 @@ def test_collection_search_predicate_is_read_and_active_in_that_order() -> None:
     read_text = _literal_sql(collection_read_predicate(identity))
     assert compiled == f"{read_text} AND collections.lifecycle_status = 'ACTIVE'"
     assert compiled.startswith("collections.tenant_id = 'tenant-check' AND (")
+
+
+# --- S11-016b: every reader of the documents table applies the purge gate ---------------------
+
+DOCUMENT_TABLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(?:FROM|JOIN)\s+documents\b", re.IGNORECASE),
+    re.compile(r"\bDocumentRow\b"),
+)
+PURGE_GATE_TOKEN = "purge_state"
+# A module built on one of these scope.py builders inherits the gate, because scope.py applies it.
+SCOPE_BUILDER_TOKENS: tuple[str, ...] = (
+    "document_read_predicate",
+    "document_write_predicate",
+    "readable_documents_stmt",
+    "get_readable_document_stmt",
+    "get_writable_document_stmt",
+    "readable_version_stmt",
+    "eligible_chunks_stmt",
+    "eligible_identifier_chunks_stmt",
+    "eligible_chunk_ids_subquery",
+    "hydrate_chunks_stmt",
+    "legally_superseded_column",
+    "legally_superseded_exists",
+    "join_current_version",
+    "add_currency",
+)
+# The ORM mapping issues no statement, so it reads nothing and needs no gate.
+MAPPING_ONLY_PREFIXES: tuple[str, ...] = ("adapters/db/models/",)
+
+
+def _reads_documents_without_gate(text: str) -> bool:
+    """True when a module reads the documents table and has neither the gate nor a scope builder.
+
+    A module passes when its text mentions ``purge_state`` (an inline gate) or one of the
+    ``SCOPE_BUILDER_TOKENS`` (the gate comes from scope.py). This is a module-level check: it cannot
+    prove every statement of a passing module, so the S11-016b audit table is the per-place record.
+    """
+    if not any(pattern.search(text) for pattern in DOCUMENT_TABLE_PATTERNS):
+        return False
+    if PURGE_GATE_TOKEN in text:
+        return False
+    return not any(re.search(rf"\b{token}\b", text) for token in SCOPE_BUILDER_TOKENS)
+
+
+def test_document_reader_detector_flags_a_reader_without_the_gate() -> None:
+    flagged = [
+        'text("SELECT id FROM documents WHERE tenant_id = :tenant")',
+        "stmt = select(DocumentRow).where(DocumentRow.tenant_id == tenant_id)",
+        'text("SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id")',
+    ]
+    passing = [
+        'text("SELECT id FROM documents WHERE tenant_id = :t AND purge_state IS NULL")',
+        "stmt = select(DocumentRow).where(document_read_predicate(identity))",
+        "stmt = select(ChunkRow).where(*eligible_chunks_stmt(scope).whereclause)",
+        'text("SELECT id FROM document_versions WHERE tenant_id = :tenant")',
+        "relation = DocumentRelationRow.target_document_id",
+    ]
+    for text_value in flagged:
+        assert _reads_documents_without_gate(text_value), text_value
+    for text_value in passing:
+        assert not _reads_documents_without_gate(text_value), text_value
+
+
+def test_every_documents_reader_outside_scope_applies_the_gate() -> None:
+    """Fails when a new src/dkms module reads ``documents`` inline and omits the purge gate."""
+    offenders: list[str] = []
+    scanned = 0
+    for path in sorted(SRC_DKMS.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        relative = path.relative_to(SRC_DKMS).as_posix()
+        if relative == SCOPE_MODULE or relative in REFERENCE_MIRROR_MODULES:
+            continue
+        if relative.startswith(MAPPING_ONLY_PREFIXES):
+            continue
+        scanned += 1
+        if _reads_documents_without_gate(path.read_text(encoding="utf-8")):
+            offenders.append(relative)
+    assert scanned > 20, "the guard must scan the whole package"
+    assert offenders == [], "documents reader without the purge gate: " + ", ".join(offenders)
+
+
+def test_scope_applies_the_gate_in_both_document_predicates() -> None:
+    """The gate is written once in scope.py and used by the read and the write predicate."""
+    scope_text = (SRC_DKMS / SCOPE_MODULE).read_text(encoding="utf-8")
+    assert scope_text.count("def _not_purged(") == 1
+    assert scope_text.count("_not_purged(document)") == 1
+    assert scope_text.count("_not_purged(DocumentRow)") == 1
+    assert "DocumentRow.purge_state" not in scope_text.split("def _not_purged(")[0]
