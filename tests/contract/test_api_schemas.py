@@ -352,15 +352,33 @@ def test_search_response_shape_snippet_limit_and_null_cursor() -> None:
             "document_url": f"/v1/documents/{DOC_ID}",
             "version_content_url": f"/v1/documents/{DOC_ID}/versions/{VERSION_ID}/content",
         },
+        "currency": {
+            "is_latest_version": True,
+            "current_version_number": 1,
+            "valid_from": None,
+            "valid_to": None,
+        },
     }
     response = SearchResponse.model_validate(
-        {"query": "q", "mode": "hybrid", "results": [result], "index_note": None}
+        {
+            "query": "q",
+            "mode": "hybrid",
+            "results": [result],
+            "stale_result_count": 0,
+            "index_note": None,
+        }
     )
     assert response.next_cursor is None
     assert response.results[0].score_type == "rrf"
     with pytest.raises(PydanticValidationError):
         SearchResponse.model_validate(
-            {"query": "q", "mode": "hybrid", "results": [], "next_cursor": "abc"}
+            {
+                "query": "q",
+                "mode": "hybrid",
+                "results": [],
+                "next_cursor": "abc",
+                "stale_result_count": 0,
+            }
         )
     with pytest.raises(PydanticValidationError):
         SearchResponse.model_validate(
@@ -368,11 +386,17 @@ def test_search_response_shape_snippet_limit_and_null_cursor() -> None:
                 "query": "q",
                 "mode": "hybrid",
                 "results": [{**result, "snippet": "s" * 601, "score_type": "rrf"}],
+                "stale_result_count": 0,
             }
         )
     with pytest.raises(PydanticValidationError):
         SearchResponse.model_validate(
-            {"query": "q", "mode": "hybrid", "results": [{**result, "score_type": "probability"}]}
+            {
+                "query": "q",
+                "mode": "hybrid",
+                "results": [{**result, "score_type": "probability"}],
+                "stale_result_count": 0,
+            }
         )
 
 

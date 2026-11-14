@@ -10,6 +10,7 @@ Real SQL, scope, hydration and citations are covered by tests/integration/test_a
 from __future__ import annotations
 
 import logging
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -23,6 +24,7 @@ from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
 from dkms.api.services import ServiceContainer, build_query_embedder
 from dkms.application.search_service import CitedChunk, SearchService
 from dkms.config import Settings
+from dkms.domain.currency import CurrencyBlock, NewerVersionStatus
 from dkms.domain.search import ScoreType, SearchCommand
 from dkms.main import create_app
 from dkms.ports.embeddings import EmbeddingInputError, EmbeddingUnavailable, ProfileMismatchError
@@ -74,6 +76,13 @@ def _item(**overrides: Any) -> CitedChunk:
         "page_end": None,
         "section_path": ("Capitulo 1", "Seccion 2"),
         "source_locator": {"kind": "text", "char_start": 0, "char_end": 24},
+        "currency": CurrencyBlock(
+            is_latest_version=True,
+            current_version_number=2,
+            newer_version_status=None,
+            valid_from=None,
+            valid_to=None,
+        ),
     }
     values.update(overrides)
     return CitedChunk(**values)
@@ -98,7 +107,15 @@ def test_defaults_and_success_shape() -> None:
     response = _post(_client(searcher), {"query": "requisitos"})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"query", "mode", "results", "next_cursor", "index_note"}
+    assert set(body) == {
+        "query",
+        "mode",
+        "results",
+        "next_cursor",
+        "stale_result_count",
+        "index_note",
+    }
+    assert body["stale_result_count"] == 0
     assert body["mode"] == "hybrid"
     assert body["next_cursor"] is None
     assert "not exhaustive" in body["index_note"]
@@ -118,6 +135,40 @@ def test_defaults_and_success_shape() -> None:
     }
     assert len(result["snippet"]) <= 600
     assert result["snippet"] == item.content[:600]
+    # S11-015b: a latest hit has no newer_version_status key at all (omitted, not null).
+    assert result["currency"] == {
+        "is_latest_version": True,
+        "current_version_number": 2,
+        "valid_from": None,
+        "valid_to": None,
+    }
+
+
+def test_non_latest_hit_carries_newer_status_and_is_counted_as_stale() -> None:
+    searcher = FakeSearcher()
+    latest = _item()
+    older = _item(
+        currency=CurrencyBlock(
+            is_latest_version=False,
+            current_version_number=3,
+            newer_version_status=NewerVersionStatus.PROCESSING,
+            valid_from=date(2024, 3, 1),
+            valid_to=None,
+        ),
+        version_number=1,
+    )
+    searcher.items = [latest, older]
+    body = _post(_client(searcher), {"query": "requisitos"}).json()
+    assert body["stale_result_count"] == 1
+    assert body["results"][0]["currency"]["is_latest_version"] is True
+    assert "newer_version_status" not in body["results"][0]["currency"]
+    assert body["results"][1]["currency"] == {
+        "is_latest_version": False,
+        "current_version_number": 3,
+        "newer_version_status": "PROCESSING",
+        "valid_from": "2024-03-01",
+        "valid_to": None,
+    }
 
 
 def test_snippet_is_plain_text_and_capped_by_unicode_characters() -> None:

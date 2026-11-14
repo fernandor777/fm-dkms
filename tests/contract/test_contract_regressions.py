@@ -386,6 +386,12 @@ def _search_result(**overrides: object) -> dict[str, object]:
         "score": 0.1,
         "score_type": "rrf",
         "source": {"document_url": "/d", "version_content_url": "/c"},
+        "currency": {
+            "is_latest_version": True,
+            "current_version_number": 1,
+            "valid_from": None,
+            "valid_to": None,
+        },
     }
     base.update(overrides)
     return base

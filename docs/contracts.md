@@ -1837,7 +1837,8 @@ The public description is in `docs/api.md`.
 - **One snapshot.** `search_cited` runs `resolve_scope`, the lexical and exact-cosine candidates, RRF
   or single-branch ranking, and hydration inside ONE `search_read_transaction` (REPEATABLE READ, READ
   ONLY). Hydration is `hydrate_chunks_stmt(scope, ids)` with the same scope object, plus
-  `DocumentRow.title` and `DocumentVersionRow.version_number`. IDs outside the scope are dropped (not
+  `DocumentRow.title` and `DocumentVersionRow.version_number`, and the currency join and columns (S11-015b,
+  see the Currency block section). IDs outside the scope are dropped (not
   expected inside one snapshot). Final order is the fused order. Each chunk appears once. `rank` is
   contiguous from 1.
 - **Embedding before the transaction.** Semantic and hybrid embed the query first, on a bounded daemon
@@ -2097,3 +2098,60 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   `docs/environment.md` and `.env.example`.
 - **Known gap.** `GET /v1/documents/{id}` does not send an `ETag` header. Clients take the revision from
   the body's `row_revision` and send it as `If-Match` on PATCH.
+
+## Currency block (S11-015b, ADR-014 addendum)
+
+- **Module.** `dkms.domain.currency` (pure): `NewerVersionStatus`, `CurrencyBlock`, `newer_version_status(index_status)`,
+  `derive_currency(...)`, `document_currency(...)`, `count_stale(blocks)`. The SQL side is
+  `dkms.adapters.db.currency` (`CurrentVersion` alias, `join_current_version`, `add_currency`,
+  `currency_columns`, `currency_from_mapping`). The DTO is `dkms.api.schemas.currency.CurrencyView`.
+- **Fields.** `is_latest_version` (bool), `current_version_number` (int or null), `newer_version_status`
+  (present only when not latest), `valid_from` and `valid_to` (ISO dates `YYYY-MM-DD` or null). `legally_superseded`
+  and `validity_status` are not part of this block yet (S11-015d and S11-015e).
+- **`is_latest_version`.** True only when the hit's `version_id` equals `documents.current_version_id`. False
+  when the document has no current pointer.
+- **`newer_version_status`.** From the CURRENT version's `index_status`, only when `is_latest_version` is false.
+  The mapping (`newer_version_status`):
+
+  | `index_status` of the current version | `newer_version_status` |
+  |---|---|
+  | `STORED`, `QUEUED` | `QUEUED` |
+  | `PROCESSING` | `PROCESSING` |
+  | `RETRY_WAIT` | `RETRY_WAIT` |
+  | `FAILED` | `FAILED` |
+  | `READY`, `SUPERSEDED`, any other value, no current version | field omitted (no log line) |
+
+  `FAILED` means the newer revision may never become searchable. The field is omitted from the JSON when it
+  is absent (never `null`). Serialization uses `Field(exclude_if=...)`.
+- **READY.** Publication sets READY with the search pointer, so a READY current revision is already
+  published: the field is omitted (a historical hit is stale but names no pending status).
+  `test_historical_hit_after_publish_omits_newer_status` pins it.
+- **Search response.** Every result has `currency`. `SearchResponse.stale_result_count` is the number of
+  returned results with `is_latest_version` false. It is counted from the returned list only, so it never
+  includes a document the caller cannot read, and it is not a total.
+- **Document GET.** `GET /v1/documents/{id}` returns `DocumentCurrencyDetailView`: `DocumentDetailView` plus
+  `currency`, computed for the document's current version (`is_latest_version` is true when a current version
+  exists, and `newer_version_status` is never set). The list (`GET /v1/documents`), the collection document
+  list and the visibility PATCH response keep `DocumentDetailView` without `currency`.
+- **One statement, no N+1.** The hydration statement (`search_service._search_cited`) and the document
+  reads (`ReadRepository.document_page` and `document_detail`) add `LEFT OUTER JOIN document_versions AS
+  current_version ON current_version.tenant_id = documents.tenant_id AND current_version.document_id = documents.id
+  AND current_version.id = documents.current_version_id`. The composite foreign key
+  `fk_documents_current_version` makes the row exist whenever the pointer is set. The join cannot drop or
+  duplicate a row, and it adds no predicate: `tests/unit/test_currency.py` compares the compiled WHERE
+  clause with and without it. `tests/integration/test_currency_s11_015b.py` counts the SQL statements of one
+  request for one result and for three results and requires equal counts.
+- **Authorization.** Unchanged. `scope.py` remains the only read-predicate authority. A hidden document never
+  reaches the join's output, so it is absent from results and from `stale_result_count`.
+- **OpenAPI.** Additive (`docs/openapi.json`, `tests/contract/snapshots/search_response.json`,
+  `search_operation.json`). New component schemas: `CurrencyView`, `NewerVersionStatus`,
+  `DocumentCurrencyDetailView`. New required search fields: `SearchResult.currency`, `SearchResponse.stale_result_count`.
+- **Tests.** `tests/unit/test_currency.py` (every `VersionIndexStatus` member has an expectation; the omission
+  and the no-log rule; latest and non-latest derivation; DTO shape; no legal or validity-status field accepted),
+  `tests/unit/test_api_search_wiring.py` (HTTP shape, omitted key, stale count), `tests/integration/test_currency_s11_015b.py`
+  (real PostgreSQL and the real queue: QUEUED, PROCESSING, RETRY_WAIT and FAILED newer revisions; published
+  latest; historical explicit scope; stale counts with hidden and other-tenant documents; document GET and list;
+  ISO validity dates; statement count; absent current pointer), `tests/integration/test_migration_0010.py`
+  (ORM mappings for `documents` validity columns and `document_relations`).
+- **Not proved here.** The p95 overhead of the join on the pilot corpus (S11-015f). The EXPLAIN plan is not
+  recorded in this ticket.

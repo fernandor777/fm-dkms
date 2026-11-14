@@ -32,10 +32,12 @@ from fastapi.routing import APIRoute
 from dkms.adapters.db.scope import ScopeNotFound
 from dkms.api.dependencies import get_identity, get_services
 from dkms.api.errors import PROBLEM_MEDIA_TYPE, ErrorCode, ProblemDetails, ProblemError
+from dkms.api.schemas.currency import CurrencyView
 from dkms.api.schemas.search import SearchRequest, SearchResponse, SearchResult, SearchSource
 from dkms.api.services import Searcher, ServiceContainer, ServicesNotConfiguredError
 from dkms.application.search_service import CitedChunk
 from dkms.domain import ValidationError
+from dkms.domain.currency import count_stale
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import MAX_SEARCH_SNIPPET_CHARS, SearchMode
 from dkms.ports.embeddings import EmbeddingError, EmbeddingInputError
@@ -143,6 +145,7 @@ def _result(item: CitedChunk) -> SearchResult:
             document_url=document_url,
             version_content_url=f"{document_url}/versions/{item.version_id}/content",
         ),
+        currency=CurrencyView.from_domain(item.currency),
     )
 
 
@@ -178,5 +181,6 @@ async def search_knowledge(
         mode=SearchMode(command.mode),
         results=[_result(item) for item in items],
         next_cursor=None,
+        stale_result_count=count_stale(item.currency for item in items),
         index_note=INDEX_NOTE,
     )

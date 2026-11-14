@@ -222,12 +222,18 @@
           },
           "title": "Results",
           "type": "array"
+        },
+        "stale_result_count": {
+          "minimum": 0.0,
+          "title": "Stale Result Count",
+          "type": "integer"
         }
       },
       "required": [
         "query",
         "mode",
-        "results"
+        "results",
+        "stale_result_count"
       ],
       "title": "SearchResponse",
       "type": "object"
@@ -239,6 +245,9 @@
           "format": "uuid",
           "title": "Chunk Id",
           "type": "string"
+        },
+        "currency": {
+          "$ref": "#/components/schemas/CurrencyView"
         },
         "document_id": {
           "format": "uuid",
@@ -330,7 +339,8 @@
         "source_locator",
         "score",
         "score_type",
-        "source"
+        "source",
+        "currency"
       ],
       "title": "SearchResult",
       "type": "object"

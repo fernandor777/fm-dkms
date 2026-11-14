@@ -135,7 +135,9 @@ counts. `next_cursor` is null on the last page. Each item has the document field
 
 ## GET /v1/documents/{document_id}
 
-One readable document, archived documents included. Response: `DocumentDetailView`.
+One readable document, archived documents included. Response: `DocumentCurrencyDetailView` (S11-015b): the
+`DocumentDetailView` fields plus `currency`, the currency block of the document's current version (see
+"Currency block" under `POST /v1/knowledge/search`). The list endpoints do not carry `currency`.
 `404 DOCUMENT_NOT_FOUND` when the document is missing, belongs to another tenant or is not readable.
 This response carries no `ETag` header; use the body's `row_revision` for `If-Match` (see below).
 
@@ -291,12 +293,20 @@ Request (`application/json`, unknown fields are 422):
 
 Responses:
 
-- `200`: `{query, mode, results, next_cursor: null, index_note}`. An empty match is `results: []`.
+- `200`: `{query, mode, results, next_cursor: null, stale_result_count, index_note}`. An empty match is
+  `results: []` and `stale_result_count: 0`.
   Each result has `document_id`, `version_id`, `version_number`, `extraction_id`, `chunk_id`,
   `title`, `snippet` (plain text, at most 600 Unicode characters taken from the chunk),
   `page_start`, `page_end` (PDF pages, 1-based; `null` for TXT, MD and DOCX), `section_path`,
   `source_locator` (block ordinals, plus bounding boxes/OCR/window details when the parser provides them; character offsets are exposed only by the chunks endpoint as `char_start`/`char_end`), `score`,
-  `score_type` and `source`.
+  `score_type`, `source` and `currency` (S11-015b, below).
+- **Currency block (S11-015b).** Every result carries `currency`: `is_latest_version` (true when the hit's version
+  is the document's current version), `current_version_number`, `newer_version_status` (present only when the
+  hit is not the latest; `QUEUED`, `PROCESSING`, `RETRY_WAIT` or `FAILED`, the processing state of the current
+  revision; `FAILED` means the newer revision may never become searchable; the key is absent otherwise),
+  `valid_from` and `valid_to` (`YYYY-MM-DD` or `null`). `stale_result_count` is the number of results whose
+  `is_latest_version` is false. `legally_superseded` and `validity_status` are not in this version of the
+  block (S11-015d and S11-015e). Results are not re-ranked or hidden because of these fields.
 - `score_type` is `keyword_rank` (keyword), `cosine_similarity` (semantic) or `rrf` (hybrid). Scores are
   not probabilities and are only comparable within one response.
 - Keyword and hybrid results rank exact identifier matches (for example `GP 2026/0142`, `gp-2026-0142` and

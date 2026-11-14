@@ -403,6 +403,199 @@
         "title": "CollectionVisibility",
         "type": "string"
       },
+      "CurrencyView": {
+        "additionalProperties": false,
+        "properties": {
+          "current_version_number": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Version Number"
+          },
+          "is_latest_version": {
+            "title": "Is Latest Version",
+            "type": "boolean"
+          },
+          "newer_version_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewerVersionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          }
+        },
+        "required": [
+          "is_latest_version",
+          "current_version_number",
+          "valid_from",
+          "valid_to"
+        ],
+        "title": "CurrencyView",
+        "type": "object"
+      },
+      "DocumentCurrencyDetailView": {
+        "additionalProperties": false,
+        "description": "``GET /v1/documents/{id}`` (S11-015b): the detail view plus the current version's currency.\n\nThe list items stay a ``DocumentDetailView`` without ``currency``.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CurrencyView"
+          },
+          "current_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Version Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "doc_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Type"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "lifecycle_status": {
+            "$ref": "#/components/schemas/DocumentLifecycleStatus"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Metadata",
+            "type": "object"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "processing": {
+            "$ref": "#/components/schemas/ProcessingSummaryView"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalReferenceView"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "row_revision": {
+            "minimum": 1.0,
+            "title": "Row Revision",
+            "type": "integer"
+          },
+          "search_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Version Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/DocumentVisibility"
+          }
+        },
+        "required": [
+          "id",
+          "owner_user_id",
+          "title",
+          "description",
+          "doc_type",
+          "language",
+          "metadata",
+          "visibility",
+          "lifecycle_status",
+          "current_version_id",
+          "search_version_id",
+          "row_revision",
+          "created_at",
+          "updated_at",
+          "processing",
+          "references",
+          "currency"
+        ],
+        "title": "DocumentCurrencyDetailView",
+        "type": "object"
+      },
       "DocumentDetailView": {
         "additionalProperties": false,
         "description": "Read model for ``GET /v1/documents`` items and ``GET /v1/documents/{id}`` (plan 7.1).",
@@ -970,6 +1163,17 @@
         ],
         "title": "MembershipView",
         "type": "object"
+      },
+      "NewerVersionStatus": {
+        "description": "Processing state of the newer revision. Only these four values ever reach a client.",
+        "enum": [
+          "QUEUED",
+          "PROCESSING",
+          "RETRY_WAIT",
+          "FAILED"
+        ],
+        "title": "NewerVersionStatus",
+        "type": "string"
       },
       "Page_ChunkView_": {
         "additionalProperties": false,
@@ -1557,12 +1761,18 @@
             },
             "title": "Results",
             "type": "array"
+          },
+          "stale_result_count": {
+            "minimum": 0.0,
+            "title": "Stale Result Count",
+            "type": "integer"
           }
         },
         "required": [
           "query",
           "mode",
-          "results"
+          "results",
+          "stale_result_count"
         ],
         "title": "SearchResponse",
         "type": "object"
@@ -1574,6 +1784,9 @@
             "format": "uuid",
             "title": "Chunk Id",
             "type": "string"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CurrencyView"
           },
           "document_id": {
             "format": "uuid",
@@ -1665,7 +1878,8 @@
           "source_locator",
           "score",
           "score_type",
-          "source"
+          "source",
+          "currency"
         ],
         "title": "SearchResult",
         "type": "object"
@@ -3237,7 +3451,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DocumentDetailView"
+                  "$ref": "#/components/schemas/DocumentCurrencyDetailView"
                 }
               }
             },

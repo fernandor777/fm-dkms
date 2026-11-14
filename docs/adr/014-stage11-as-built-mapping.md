@@ -436,3 +436,51 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   The 0009 test module pins its own revision where it asserts the 0009 state.
 - **Not in this addendum.** No ORM mapping for the new columns or table, no API, schema, OpenAPI, search or read
   predicate change, no relation or validity endpoint. Those belong to S11-015b to S11-015d.
+
+## Addendum (S11-015b): currency block on search and document reads (additive API, ORM mapping)
+
+- **Scope.** The currency block of design 6.5: `is_latest_version`, `current_version_number`,
+  `newer_version_status` (only when not latest), `valid_from`, `valid_to`. The search response adds
+  `stale_result_count`. `legally_superseded` and `validity_status` are NOT implemented here (S11-015d
+  and S11-015e); they are absent from the schema. Stage 1 clients ignore every added field. No migration. No endpoint.
+- **ORM mapping (no DDL).** `DocumentRow` maps `valid_from` and `valid_to` (`Date`, nullable).
+  `DocumentRelationRow` maps `document_relations` (four-column primary key, `effective_date`,
+  `created_by`, `created_at`). `tests/integration/test_migration_0010.py` checks both against the
+  database columns and the primary key.
+- **Derivation (pure).** `dkms.domain.currency`: `newer_version_status(index_status)` maps
+  STORED and QUEUED to QUEUED, PROCESSING to PROCESSING, RETRY_WAIT to RETRY_WAIT and FAILED to FAILED. Every other status (SUPERSEDED,
+  or an unknown value) maps to nothing, so the field is omitted, and nothing is logged.
+  `is_latest_version` is `version_id == documents.current_version_id` (false when there is no current
+  pointer). `newer_version_status` is taken from the CURRENT version's index status, and only when the
+  hit is not latest. `GET /v1/documents/{id}` describes its current version, so its block is latest by
+  definition when a current version exists.
+- **One statement.** The search hydration (`search_service._search_cited`) and the document reads
+  (`ReadRepository.document_page`, `document_detail`) join `documents.current_version_id` to a second alias
+  of `document_versions` (`dkms.adapters.db.currency`). The join is LEFT OUTER on the composite key
+  `(tenant_id, document_id, id)`, which the deferred FK `fk_documents_current_version` makes exact. It
+  is a primary-key lookup per row already fetched. It cannot remove or duplicate a row. No per-result
+  query is added (an integration test counts statements for one and for three results).
+- **Authorization unchanged.** `scope.py` stays the only read-predicate authority. The new join adds
+  no predicate to the WHERE clause (a unit test compares the compiled WHERE text). The tenant term of
+  the join is part of the ON clause only.
+- **Document GET and lists.** `GET /v1/documents/{id}` returns `DocumentCurrencyDetailView` (the
+  detail view plus `currency`). The list endpoints, the collection document list and the visibility
+  PATCH response keep `DocumentDetailView` and expose no `currency`. The record that feeds them
+  carries the block, so exposing it later is a DTO change only.
+- **READY decision.** Publication sets `index_status = READY` together with the search pointer, so a
+  READY current revision is already published and a hit on an older revision is a historical one. READY
+  therefore maps to nothing: the field is omitted. `test_historical_hit_after_publish_omits_newer_status` pins it.
+- **OpenAPI (additive).** `docs/openapi.json` gains `CurrencyView`, `NewerVersionStatus` and
+  `DocumentCurrencyDetailView`, and the `SearchResult.currency` property. `SearchResponse` gains
+  `stale_result_count` (required, integer, minimum 0). `GET /v1/documents/{id}` refers to
+  `DocumentCurrencyDetailView`. No property is removed or renamed. The new `required` entries are the
+  only changes to existing schemas, and they are additive for response models.
+- **Tests.** `tests/unit/test_currency.py` (every `VersionIndexStatus` member has an expectation; omission
+  and no logging; latest and non-latest derivation; DTO shape; compiled-SQL invariants),
+  `tests/integration/test_currency_s11_015b.py` (real PostgreSQL: the four v2 states through the real
+  queue, the published state, the historical scope, stale counts with hidden and other-tenant
+  documents, document GET and list, ISO validity dates, statement count per request, absent current
+  pointer). Existing pins edited, each forced by a required field or a regenerated snapshot, are listed in
+  the S11-015b report.
+- **Not in this addendum.** `legally_superseded` (S11-015d), `validity_status` and `filters.valid_on`
+  (S11-015e), the relation and PATCH endpoints (S11-015c), the p95 overhead measurement (S11-015f).

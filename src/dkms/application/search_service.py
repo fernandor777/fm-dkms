@@ -30,6 +30,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from dkms.adapters.db.currency import add_currency, currency_from_mapping
 from dkms.adapters.db.models import ChunkRow, DocumentRow, DocumentVersionRow
 from dkms.adapters.db.postgres_search import (
     IDENTIFIER_CANDIDATE_LIMIT,
@@ -57,6 +58,7 @@ from dkms.adapters.embeddings.bge_m3 import EMBEDDING_DIMENSIONS, NORM_TOLERANCE
 from dkms.application.audit_recorder import AuditRecorder
 from dkms.domain import JsonValue, ValidationError, audit
 from dkms.domain.audit import query_hash
+from dkms.domain.currency import CurrencyBlock
 from dkms.domain.fusion import (
     DEFAULT_IDENTIFIER_WEIGHT,
     DEFAULT_KEYWORD_WEIGHT,
@@ -160,6 +162,8 @@ class CitedChunk:
     page_end: int | None
     section_path: tuple[str, ...]
     source_locator: dict[str, JsonValue]
+    # S11-015b: the currency block of this hit, fetched in the same hydration statement.
+    currency: CurrencyBlock
 
 
 def validate_query_vector(
@@ -613,8 +617,10 @@ class SearchService:
             if not hits:
                 return []
             rows = session.execute(
-                hydrate_chunks_stmt(candidates.scope, [h.chunk_id for h in hits]).add_columns(
-                    DocumentRow.title, DocumentVersionRow.version_number
+                add_currency(
+                    hydrate_chunks_stmt(candidates.scope, [h.chunk_id for h in hits]).add_columns(
+                        DocumentRow.title, DocumentVersionRow.version_number
+                    )
                 )
             ).all()
             by_id = {row[0].id: row for row in rows}
@@ -640,6 +646,7 @@ class SearchService:
                         page_end=chunk.page_end,
                         section_path=tuple(chunk.section_path),
                         source_locator=cast("dict[str, JsonValue]", dict(chunk.source_locator)),
+                        currency=currency_from_mapping(chunk.document_version_id, row._mapping),
                     )
                 )
             return cited

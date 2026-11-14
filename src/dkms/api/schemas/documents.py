@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from dkms.api.schemas.common import ListQuery, StrictModel, UtcDateTime, domain_validation
+from dkms.api.schemas.currency import CurrencyView
 from dkms.domain import (
     MAX_OPAQUE_ID_CHARS,
     JsonValue,
@@ -40,6 +41,7 @@ from dkms.domain.jobs import JobStatus
 
 __all__ = [
     "CreateDocumentMetadata",
+    "DocumentCurrencyDetailView",
     "DocumentDetailView",
     "DocumentListQuery",
     "DocumentView",
@@ -195,6 +197,15 @@ class DocumentDetailView(DocumentView):
     """Read model for ``GET /v1/documents`` items and ``GET /v1/documents/{id}`` (plan 7.1)."""
 
     references: list[ExternalReferenceView]
+
+
+class DocumentCurrencyDetailView(DocumentDetailView):
+    """``GET /v1/documents/{id}`` (S11-015b): the detail view plus the current version's currency.
+
+    The list items stay a ``DocumentDetailView`` without ``currency``.
+    """
+
+    currency: CurrencyView
 
 
 class VersionHistoryView(VersionView):

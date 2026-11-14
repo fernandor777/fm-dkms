@@ -5,6 +5,7 @@ from dkms.adapters.db.models.base import Base
 from dkms.adapters.db.models.collections import CollectionDocumentRow, CollectionRow
 from dkms.adapters.db.models.documents import (
     DocumentReferenceRow,
+    DocumentRelationRow,
     DocumentRow,
     DocumentVersionRow,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "CollectionDocumentRow",
     "CollectionRow",
     "DocumentReferenceRow",
+    "DocumentRelationRow",
     "DocumentRow",
     "DocumentVersionRow",
     "EmbeddingProfileRow",

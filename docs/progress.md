@@ -594,3 +594,11 @@ Behaviour: documents.valid_from/valid_to + ck_documents_valid_range; dkms_runtim
 Open for S11-015b/c: ORM models for the new columns/table (plus ORM-vs-DB column test); no no-update trigger on relations (grants only).
 Validation: make check 0; make test-unit 2614 passed; make test-integration 0 (1037 passed); make repo-checks 8/8; checksums --check 0. Not run: make test-e2e, mutation probes.
 Next: S11-015b (currency block and stale_result_count).
+
+Issue: S11-015b — Status: ACCEPTED (driver reviewed the join and the unchanged predicates; one driver decision applied)
+Files: domain/currency.py, adapters/db/currency.py (LEFT OUTER join on current_version_id, composite tenant key), api/schemas/currency.py, search_service/read_service/reads.py, api/v1/{search,reads}.py, ORM DocumentRow validity columns + DocumentRelationRow, docs (ADR-014, contracts, api, openapi additive), tests (unit 33, integration 14 + ORM mapping test). scope.py untouched.
+Behaviour: every search hit and GET /v1/documents/{id} carry the currency block (is_latest_version, current_version_number, newer_version_status when not latest, valid_from/valid_to); SearchResponse.stale_result_count counts returned non-latest hits. legally_superseded and validity_status are NOT present yet (S11-015d/e).
+Driver decision: READY current revision omits newer_version_status (publication sets READY with the pointer, so it is a historical hit, not pending). Worker had mapped READY to PROCESSING; changed, tests and docs updated.
+Edited existing pins: test_api_search_wiring, test_api_reads_wiring, contract schema tests and two snapshots (additive), docs/openapi.json (required arrays + GET document response model).
+Validation: make check 0; make test-unit 2648 passed; make test-integration 0 (1052 passed on the worker's tree; after the READY change the currency tests were re-run, exit 0); make repo-checks 8/8 (before the READY change, no schema effect); worker make test-e2e 3 of 3. Not run: mutation probes, EXPLAIN/p95 (S11-015f).
+Next: S11-015c (PATCH validity, relations endpoints, audit).

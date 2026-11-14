@@ -44,6 +44,8 @@ from psycopg.errors import (
     UniqueViolation,
 )
 
+from dkms.adapters.db.models import DocumentRelationRow, DocumentRow
+
 if TYPE_CHECKING:
     from tests.integration.conftest import DatabaseTarget
 
@@ -684,3 +686,51 @@ def test_offline_sql_emission_contains_the_columns_the_table_and_the_grants(
     assert "ADD COLUMN valid_from date NULL" in emitted.stdout
     assert "CREATE TABLE document_relations" in emitted.stdout
     assert "GRANT UPDATE (valid_from, valid_to) ON documents TO dkms_runtime" in emitted.stdout
+
+
+# ---------------------------------------------------------------------------
+# (i) ORM mappings match the database (S11-015b)
+# ---------------------------------------------------------------------------
+
+
+def test_orm_mappings_match_the_database_columns(migrated_db: DatabaseTarget) -> None:
+    with connect(migrated_db.migrator_dsn) as conn:
+        db_document_columns = {
+            row[0]
+            for row in conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'documents'"
+            )
+        }
+        db_relation_columns = {
+            row[0]
+            for row in conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'document_relations'"
+            )
+        }
+        db_relation_pk = {
+            row[0]
+            for row in conn.execute(
+                "SELECT kcu.column_name FROM information_schema.table_constraints tc "
+                "JOIN information_schema.key_column_usage kcu "
+                "ON kcu.constraint_name = tc.constraint_name "
+                "AND kcu.table_schema = tc.table_schema "
+                "WHERE tc.table_name = 'document_relations' AND tc.constraint_type = 'PRIMARY KEY'"
+            )
+        }
+    assert {column.name for column in DocumentRow.__table__.columns} == db_document_columns
+    assert {column.name for column in DocumentRelationRow.__table__.columns} == db_relation_columns
+    assert DocumentRow.__table__.c.valid_from.nullable is True
+    assert DocumentRow.__table__.c.valid_to.nullable is True
+    assert {column.name for column in DocumentRelationRow.__table__.primary_key.columns} == {
+        "tenant_id",
+        "source_document_id",
+        "target_document_id",
+        "relation_type",
+    }
+    assert db_relation_pk == {
+        "tenant_id",
+        "source_document_id",
+        "target_document_id",
+        "relation_type",
+    }

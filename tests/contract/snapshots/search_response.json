@@ -1,5 +1,69 @@
 {
   "$defs": {
+    "CurrencyView": {
+      "additionalProperties": false,
+      "properties": {
+        "current_version_number": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Current Version Number"
+        },
+        "is_latest_version": {
+          "title": "Is Latest Version",
+          "type": "boolean"
+        },
+        "newer_version_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewerVersionStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "valid_from": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Valid From"
+        },
+        "valid_to": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Valid To"
+        }
+      },
+      "required": [
+        "is_latest_version",
+        "current_version_number",
+        "valid_from",
+        "valid_to"
+      ],
+      "title": "CurrencyView",
+      "type": "object"
+    },
     "JsonValue": {
       "anyOf": [
         {
@@ -31,6 +95,17 @@
         }
       ]
     },
+    "NewerVersionStatus": {
+      "description": "Processing state of the newer revision. Only these four values ever reach a client.",
+      "enum": [
+        "QUEUED",
+        "PROCESSING",
+        "RETRY_WAIT",
+        "FAILED"
+      ],
+      "title": "NewerVersionStatus",
+      "type": "string"
+    },
     "ScoreType": {
       "enum": [
         "keyword_rank",
@@ -56,6 +131,9 @@
           "format": "uuid",
           "title": "Chunk Id",
           "type": "string"
+        },
+        "currency": {
+          "$ref": "#/$defs/CurrencyView"
         },
         "document_id": {
           "format": "uuid",
@@ -149,7 +227,8 @@
         "source_locator",
         "score",
         "score_type",
-        "source"
+        "source",
+        "currency"
       ],
       "title": "SearchResult",
       "type": "object"
@@ -207,12 +286,18 @@
       },
       "title": "Results",
       "type": "array"
+    },
+    "stale_result_count": {
+      "minimum": 0,
+      "title": "Stale Result Count",
+      "type": "integer"
     }
   },
   "required": [
     "query",
     "mode",
-    "results"
+    "results",
+    "stale_result_count"
   ],
   "title": "SearchResponse",
   "type": "object"

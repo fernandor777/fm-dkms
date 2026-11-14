@@ -41,7 +41,9 @@ from dkms.api.schemas.common import (
     encode_created_cursor,
     encode_version_cursor,
 )
+from dkms.api.schemas.currency import CurrencyView
 from dkms.api.schemas.documents import (
+    DocumentCurrencyDetailView,
     DocumentDetailView,
     DocumentListQuery,
     ExternalReferenceView,
@@ -191,6 +193,13 @@ def _document_view(record: DocumentRecord) -> DocumentDetailView:
             for ref in record.references
         ],
     )
+
+
+def _document_currency_view(record: DocumentRecord) -> DocumentCurrencyDetailView:
+    """``GET /v1/documents/{id}``: the detail view with the currency block (S11-015b)."""
+    base = _document_view(record)
+    values: dict[str, Any] = {name: getattr(base, name) for name in DocumentDetailView.model_fields}
+    return DocumentCurrencyDetailView(**values, currency=CurrencyView.from_domain(record.currency))
 
 
 def _version_view(record: VersionRecord) -> VersionHistoryView:
@@ -419,7 +428,7 @@ async def list_documents(
 
 @router.get(
     "/documents/{document_id}",
-    response_model=DocumentDetailView,
+    response_model=DocumentCurrencyDetailView,
     responses={401: _UNAUTH_RESPONSE, 404: _NOT_FOUND_RESPONSE},
     summary="Read one document (archived documents are readable by ID)",
 )
@@ -427,11 +436,11 @@ async def get_document(
     document_id: UUID,
     identity: Annotated[IdentityContext, Depends(get_identity)],
     services: Annotated[ServiceContainer, Depends(get_services)],
-) -> DocumentDetailView:
+) -> DocumentCurrencyDetailView:
     reads = await _reads(services)
     record = await _call(reads.get_document, identity, document_id)
     found = require_found(record, ErrorCode.DOCUMENT_NOT_FOUND)
-    return _document_view(found)
+    return _document_currency_view(found)
 
 
 @router.get(

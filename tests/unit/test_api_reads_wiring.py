@@ -36,6 +36,7 @@ from dkms.application.read_service import (
     VersionRecord,
 )
 from dkms.config import Settings
+from dkms.domain.currency import CurrencyBlock
 from dkms.domain.documents import (
     DocumentLifecycleStatus,
     DocumentView,
@@ -81,7 +82,17 @@ def _document(created_at: datetime = STAMP, doc_id: UUID | None = None) -> Docum
             current_version_index_status=VersionIndexStatus.QUEUED, active_job_status=None
         ),
     )
-    return DocumentRecord(view=view, references=())
+    return DocumentRecord(
+        view=view,
+        references=(),
+        currency=CurrencyBlock(
+            is_latest_version=False,
+            current_version_number=None,
+            newer_version_status=None,
+            valid_from=None,
+            valid_to=None,
+        ),
+    )
 
 
 def _version(document_id: UUID) -> VersionRecord:

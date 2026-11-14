@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from dkms.api.schemas.common import StrictModel, domain_validation
+from dkms.api.schemas.currency import CurrencyView
 from dkms.domain import JsonValue
 from dkms.domain.search import (
     DEFAULT_SEARCH_LIMIT,
@@ -102,6 +103,8 @@ class SearchResult(StrictModel):
     score: float
     score_type: ScoreType
     source: SearchSource
+    # S11-015b: currency of this hit's version (design 6.5). legally_superseded: S11-015d.
+    currency: CurrencyView
 
     @model_validator(mode="after")
     def _check_page_order(self) -> Self:
@@ -116,6 +119,8 @@ class SearchResponse(StrictModel):
     mode: SearchMode
     results: list[SearchResult]
     next_cursor: Literal[None] = None
+    # S11-015b: results whose version is not the document's latest (is_latest_version false).
+    stale_result_count: int = Field(ge=0)
     index_note: str | None = None
 
 

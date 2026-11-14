@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import Row, and_, exists, or_, select
 from sqlalchemy.orm import Session
 
+from dkms.adapters.db.currency import CurrentVersion, join_current_version
 from dkms.adapters.db.models import (
     CollectionRow,
     DocumentReferenceRow,
@@ -49,11 +50,15 @@ _ACTIVE_JOB_STATUSES = (
 
 @dataclass(frozen=True)
 class DocumentPageRow:
-    """A document plus the processing summary of its CURRENT version (both NULL if none)."""
+    """A document plus the processing summary of its CURRENT version (both NULL if none).
+
+    ``current_version_number`` (S11-015b) is the number of the current version, NULL if none.
+    """
 
     document: DocumentRow
     current_index_status: str | None
     active_job_status: str | None
+    current_version_number: int | None
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,7 @@ def _document_page_row(row: Row[Any]) -> DocumentPageRow:
         document=row[0],
         current_index_status=row[1],
         active_job_status=row[2],
+        current_version_number=row[3],
     )
 
 
@@ -118,9 +124,10 @@ class ReadRepository:
 
         The caller passes ``limit + 1`` to learn whether another page exists.
         """
-        stmt = readable_documents_stmt(identity).add_columns(
+        stmt = join_current_version(readable_documents_stmt(identity)).add_columns(
             _current_index_status().label("current_index_status"),
             _active_job_status().label("active_job_status"),
+            CurrentVersion.version_number.label("current_version_number"),
         )
         if doc_type is not None:
             stmt = stmt.where(DocumentRow.doc_type == doc_type)
@@ -156,9 +163,10 @@ class ReadRepository:
         self, identity: IdentityContext, document_id: uuid.UUID
     ) -> DocumentPageRow | None:
         """One readable document by ID, archived included (plan 7.1 decision in MVP-009)."""
-        stmt = get_readable_document_stmt(identity, document_id).add_columns(
+        stmt = join_current_version(get_readable_document_stmt(identity, document_id)).add_columns(
             _current_index_status().label("current_index_status"),
             _active_job_status().label("active_job_status"),
+            CurrentVersion.version_number.label("current_version_number"),
         )
         row = self._session.execute(stmt).first()
         return None if row is None else _document_page_row(row)

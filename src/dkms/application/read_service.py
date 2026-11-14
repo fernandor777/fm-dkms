@@ -54,6 +54,7 @@ from dkms.application.audit_recorder import AuditRecorder
 from dkms.config import Settings
 from dkms.domain import audit
 from dkms.domain.collections import CollectionStatus
+from dkms.domain.currency import CurrencyBlock, document_currency
 from dkms.domain.documents import (
     DocumentLifecycleStatus,
     DocumentView,
@@ -148,6 +149,8 @@ class DocumentFilters:
 class DocumentRecord:
     view: DocumentView
     references: tuple[ExternalReference, ...]
+    # S11-015b: the currency block of the document's current version (design 6.5).
+    currency: CurrencyBlock
 
 
 @dataclass(frozen=True)
@@ -350,7 +353,13 @@ class ReadService:
                 active_job_status=JobStatus(active) if active is not None else None,
             ),
         )
-        return DocumentRecord(view=view, references=references)
+        currency = document_currency(
+            current_version_id=doc.current_version_id,
+            current_version_number=row.current_version_number,
+            valid_from=doc.valid_from,
+            valid_to=doc.valid_to,
+        )
+        return DocumentRecord(view=view, references=references, currency=currency)
 
     # ------------------------------------------------------------------- reads
 

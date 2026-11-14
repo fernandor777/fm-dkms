@@ -1,12 +1,16 @@
-"""ORM mapping for documents, document_versions and document_references (plan 5.1)."""
+"""ORM mapping for documents, document_versions, document_references and document_relations.
+
+Plan 5.1 for the first three. ``document_relations`` (S11-015a, migration 0010) is mapped here too.
+Mirrors columns only: the DDL, CHECKs and grants live in the migrations.
+"""
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import CHAR, BigInteger, DateTime, Integer, Text, text
+from sqlalchemy import CHAR, BigInteger, Date, DateTime, Integer, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,6 +43,10 @@ class DocumentRow(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+    # S11-015a (migration 0010): legal validity of the instrument, not of the file revision.
+    # NULL means "validity not recorded". Writes are S11-015c (row_revision and audit).
+    valid_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    valid_to: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class DocumentVersionRow(Base):
@@ -74,3 +82,23 @@ class DocumentReferenceRow(Base):
     ref_type: Mapped[str] = mapped_column(Text, primary_key=True)
     ref_id: Mapped[str] = mapped_column(Text, primary_key=True)
     relation_kind: Mapped[str] = mapped_column(Text, primary_key=True, server_default="RELATED")
+
+
+class DocumentRelationRow(Base):
+    """A directed, typed link between two documents of one tenant (S11-015a, DKMS-015).
+
+    Rows are created and removed, never updated (no UPDATE grant). The primary key allows one row
+    per (source, target, type); the same pair may carry several types.
+    """
+
+    __tablename__ = "document_relations"
+
+    tenant_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    source_document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    target_document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    relation_type: Mapped[str] = mapped_column(Text, primary_key=True)
+    effective_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
