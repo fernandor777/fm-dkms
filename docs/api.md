@@ -31,6 +31,14 @@ Request: `multipart/form-data` with exactly two parts.
 Required header: `Idempotency-Key` (1 to 128 printable ASCII characters, no spaces). Use one key per
 logical upload. A retry with the same key and the same request returns the original result.
 
+Optional header: `Content-Digest` (RFC 9530, `sha-256` member only; other algorithms are ignored) is the
+digest of the whole request body. A fresh request whose body does not match it gets `422 VALIDATION_ERROR`
+and nothing is stored. A replay whose digest differs from the stored body digest gets
+`409 IDEMPOTENCY_KEY_REUSED`. A malformed `sha-256` value is `422 VALIDATION_ERROR`. A rebuilt multipart
+body (another boundary) has another digest: resend the same bytes or omit the header (`docs/contracts.md`,
+S11-013c). The replay window is `DKMS_IDEMPOTENCY_TTL_HOURS` (default 48). After it, the same key starts a
+new upload and does not replay the first result.
+
 Responses:
 
 - `202 Accepted`: body `{document_id, version_id, version_number: 1, job_id, index_status: "QUEUED",
@@ -45,6 +53,8 @@ Responses:
 - `409 UPLOAD_KEY_ABANDONED`: the key belongs to an upload that was abandoned by reconciliation.
   No `Retry-After`: retrying with the same key never succeeds. Use a new `Idempotency-Key`. Nothing is
   written for the abandoned key, and no document or version IDs from it are reused.
+- `403 HTTP_ERROR`: `metadata.visibility` is `TENANT` and the sharing gate refuses it
+  (`DKMS_TENANT_VISIBILITY_REQUIRES_ROLE`). Refused before anything is reserved: nothing is written.
 - `409 COLLECTION_ARCHIVED`: a listed collection is archived.
 - `413 UPLOAD_LIMIT_EXCEEDED`: file, metadata or body is over its limit.
 - `415 UNSUPPORTED_FILE_TYPE`: body is not multipart, or the file type is not supported.
@@ -215,7 +225,7 @@ unquoted, a list, zero): `412 PRECONDITION_FAILED`. Stale: `412 PRECONDITION_FAI
 | `POST /v1/collections` | Body `{name, description?, visibility?, context_type?, context_id?, context_system?}`. `visibility` is `PRIVATE` (default) or `TENANT` (S11-011c). 201 with `Location`, `ETag: "1"`, and the collection. 403 `HTTP_ERROR` when `TENANT` is refused by the sharing gate (`DKMS_TENANT_VISIBILITY_REQUIRES_ROLE`). |
 | `GET /v1/collections` | Cursor list of ACTIVE collections you can read, newest first. `scope`: `all` (default: yours plus TENANT collections of the tenant), `mine` (yours), or `shared` (TENANT collections owned by others; never their PRIVATE ones). Optional `context_type` and `context_id` (paired), plus `context_system` (needs the pair). `limit` 1..100, default 20. No counts. Archived collections are not listed; fetch them by ID. |
 | `GET /v1/collections/{id}` | 200 with the collection (any status) and its `ETag`. |
-| `PATCH /v1/collections/{id}` | Body fields `name`, `description`, `visibility`, `context_type`, `context_id`, `context_system`. Omitted means unchanged; `null` clears a nullable field; `name: null` and `visibility: null` are 422. The owner or an admin may change `visibility` (`PRIVATE` or `TENANT`); other users get 404 `COLLECTION_NOT_FOUND`. The merged context pair is validated. 200 with the new `ETag`. A body with no effective change (empty, or values equal to the stored ones) is a no-op: 200, same `ETag`, no revision bump. 409 `COLLECTION_ARCHIVED` if archived. |
+| `PATCH /v1/collections/{id}` | Body fields `name`, `description`, `visibility`, `context_type`, `context_id`, `context_system`. Omitted means unchanged; `null` clears a nullable field; `name: null` and `visibility: null` are 422. The owner or an admin may change `visibility` (`PRIVATE` or `TENANT`); other users get 404 `COLLECTION_NOT_FOUND`. The merged context pair is validated. 200 with the new `ETag`. A body with no effective change (empty, or values equal to the stored ones) is a no-op: 200, same `ETag`, no revision bump. 403 `HTTP_ERROR` when setting `visibility` to `TENANT` is refused by the sharing gate. 409 `COLLECTION_ARCHIVED` if archived. |
 | `DELETE /v1/collections/{id}` | Archive. 204 with the new `ETag`. Already archived at the current revision is 204 with no change. Memberships and documents are kept. A stale `If-Match` is 412 even when archived. |
 | `POST /v1/collections/{id}/documents` | Body `{document_id}`. 201 with `{collection_id, document_id, added_at, created: true}` when new, 200 with `created: false` on replay. The collection must be manageable and ACTIVE (409 if archived). The document must be writable by you (owner or admin) and ACTIVE, otherwise 404 `DOCUMENT_NOT_FOUND`. TENANT visibility does not allow association. |
 | `DELETE /v1/collections/{id}/documents/{document_id}` | Idempotent 204. The collection must be manageable (even if archived). An existing membership is always removed, even if the document is no longer readable by you. Only when no membership exists is the document required to be readable (else 404 `DOCUMENT_NOT_FOUND`). |
@@ -235,7 +245,7 @@ Processing status. Response: `ProcessingView`:
 - `versions`: a cursor page of `{version_id, version_number, index_status, active_index_generation_id}`,
   newest version first. Same `limit` (1..100, default 20) and cursor rules as the version history.
 - `jobs`: the document's 20 newest jobs, newest first, with `id`, `document_version_id`, `kind`
-  (`INDEX_VERSION`, `REINDEX_VERSION`, or `REFRESH_LEXICAL` once S11-014e queues those jobs),
+  (`INDEX_VERSION`, `REINDEX_VERSION`, or `REFRESH_LEXICAL`, queued only by the operator CLI (see `docs/runbooks/refresh-lexical-backfill.md`)),
   `status`, `step`, `attempts`, `max_attempts`,
   `last_error_code`, `last_error_detail` (always `null`), `next_attempt_at` and `updated_at`.
 
@@ -345,6 +355,14 @@ Responses:
   `GP20260142` for the same permit number) first (S11-014d). In `keyword` mode the score stays the lexical
   `keyword_rank`, which is 0.0 for a chunk matched only by its identifier, so the scores of such a response
   are not in descending order. Use the order, not the score, to rank results in that mode.
+- Accent folding (S11-014c, S11-014d): in keyword and hybrid mode an unaccented query term matches accented
+  text in chunks indexed by Stage 1.1 (for example `edificacion` finds `edificación`, and `camion` finds `camión`
+  in an `und` chunk). Chunks indexed before S11-014c keep the Stage 1 matching until their version is refreshed
+  (`REFRESH_LEXICAL`, see `docs/runbooks/refresh-lexical-backfill.md`).
+- Partial identifiers (S11-014d): in keyword and hybrid mode, when a query identifier has no exact match in the
+  caller's scope, a stored identifier that starts with it also matches, provided the normalized query identifier
+  has at least 5 characters. At most 4 such identifiers are used per query. An exact match is never repeated
+  as a partial match.
 - `source.document_url` is `/v1/documents/{document_id}`. `source.version_content_url` is
   `/v1/documents/{document_id}/versions/{version_id}/content`. That URL streams the exact original
   bytes (authorized, attachment). It is never a storage URL.

@@ -1,11 +1,14 @@
-# DKMS: Document Knowledge Management System (Stage 1 MVP)
+# DKMS: Document Knowledge Management System (Stage 1 MVP and Stage 1.1)
 
 A multi-tenant document service. Stage 1 accepts original files (`.txt`, `.md`, `.pdf`, `.docx`),
 stores them immutably in S3-compatible storage, tracks versions and collections in PostgreSQL, and
 queues indexing jobs. Authorization is enforced in SQL by tenant, owner and visibility.
 
-**Status:** work is paused after MVP-015 (collection APIs). The worker queue, parsing, embeddings
-and search (MVP-016 onward) are not implemented yet. See `docs/progress.md` for the per-issue ledger.
+**Status:** Stage 1 (MVP-001 to MVP-032) and Stage 1.1 (S11-011 to S11-017) are implemented.
+MVP-033 (the demo workflow) and the live S3 provider smoke are still open, and Stage 1.1 does not
+make the system ready for real operational data: TLS, a real auth provider, upload scanning and a
+production S3 provider check remain open. See `docs/progress.md` for the per-issue ledger and
+`docs/evidence/` for the acceptance evidence.
 
 ## Stack
 
@@ -47,7 +50,11 @@ Run `make help` to list every target.
 | `seed-profiles` | Insert the initial embedding profile (idempotent). |
 | `build` | Build the frozen Docker images (base, api, test, s3dev) and the wheel/sdist. |
 | `build-ml`, `test-ml-smoke` | Opt-in worker and ML images, and their smoke test. |
-| `test-e2e`, `test-ml`, `models-fetch`, `demo`, `verify` | Stubs that fail until their issues land (MVP-020, 030, 031, 033). |
+| `repo-checks`, `ci-local` | Migration head, OpenAPI snapshot, lock and checksum checks; a quick pre-push gate. |
+| `test-e2e`, `verify` | Process E2E (API and worker as OS processes, 3 repeats); `verify` = check + unit + integration + E2E x3, fail-closed. |
+| `test-gateway`, `test-s3-provider` | Trusted ingress proof (real nginx); S3 adapter contract against a pinned SeaweedFS test server. |
+| `models-fetch`, `models-verify`, `test-ml`, `test-ml-integration` | Pinned model artifacts; the real Docling/Tesseract and BGE-M3 gate and retrieval evaluation. |
+| `demo` | Still a stub until MVP-033. |
 
 ## Running tests
 
@@ -90,10 +97,42 @@ The `dkms` role is the migrator and schema owner: its DSN (`DKMS_MIGRATION_DATAB
 ## API
 
 Base path `/v1`. Identity comes from trusted gateway headers: `X-User-Id` and `X-Tenant-Id`
-(required), `X-User-Roles` (optional). Uploads need an `Idempotency-Key` header. Errors are
-`application/problem+json`. Implemented so far: document upload, version append, document and
-version reads, streamed download, and collection lifecycle and membership. See `docs/api.md` and
-`docs/contracts.md`.
+(required) and `X-User-Roles` (optional). Errors are `application/problem+json`. Fields, status codes
+and examples are in `docs/api.md`; the wire and storage contracts are in `docs/contracts.md`. The flows
+below name the endpoints and the runbooks; they do not repeat the reference.
+
+- **Upload and index.** `POST /v1/documents` takes the original file and its metadata (title, language,
+  optional visibility and validity dates) in one multipart request, with an `Idempotency-Key`, and returns
+  `202` with the document, version and job IDs. Nothing is parsed in the request: a worker indexes the
+  version. Follow it on `GET /v1/documents/{document_id}/processing`. A new revision is added with
+  `POST /v1/documents/{document_id}/versions`. A replay with the same key returns the original result
+  within the replay window (`DKMS_IDEMPOTENCY_TTL_HOURS`, 48 by default). Originals are immutable.
+- **Visibility.** Each document and each collection is `PRIVATE` (default) or `TENANT`. The owner or a
+  same-tenant admin changes it with `PATCH` and an `If-Match` revision; the change is visible on the next
+  request. `TENANT` grants read only. A deployment can require a role to set `TENANT`
+  (`DKMS_TENANT_VISIBILITY_REQUIRES_ROLE`). Runbook: `docs/runbooks/visibility-changes.md`.
+- **Validity and relations.** A document can carry `valid_from` and `valid_to`. Directed, typed relations
+  (`SUPERSEDES`, `AMENDS`, `REPEALS`, `RELATED`) are managed on `/v1/documents/{document_id}/relations`.
+  Relations never grant access. Reads report a `validity_status` judged on a date (`as_of`, default today
+  in the tenant time zone), and `GET /v1/documents` and search accept `valid_on` as a filter.
+- **Currency and stale results.** `GET /v1/documents/{document_id}` returns a `currency` block: whether the
+  version is the latest, the processing state of a newer revision, the validity status, and whether a
+  readable document legally supersedes it. Each search result carries the same block, and the search
+  response reports `stale_result_count`. Currency and validity never hide a result on their own; only the
+  `valid_on` filter removes results, on top of the access and scope rules.
+- **Search.** `POST /v1/knowledge/search` runs `keyword`, `semantic` or `hybrid` search over the published
+  index, scoped by collections, document types and reference. Exact identifiers (a permit number written
+  with or without spaces and dashes) rank first, and unaccented terms match accented text in new chunks.
+  `semantic` and `hybrid` need the embedding model: without it they return `503`, and `keyword` still works.
+- **Lexical backfill (operator).** Versions indexed before the lexical upgrade keep the Stage 1 matching
+  until they are refreshed. `python -m dkms.cli refresh-lexical enqueue` is a dry run unless `--apply` is
+  given; `refresh-lexical status` reports the backlog. Runbook: `docs/runbooks/refresh-lexical-backfill.md`.
+- **Purge plan (operator).** Before an erasure request for one document, `python -m dkms.cli purge-plan
+  --tenant-id <tenant> --document-id <uuid>` lists every row and object the document holds. It is read only
+  and deletes nothing. Runbook: `docs/runbooks/purge-plan.md`.
+- **Dead jobs (operator).** A worker job that cannot finish goes to `DEAD`, and its version to `FAILED` when
+  no READY generation is active. A published version keeps serving search. Runbook:
+  `docs/runbooks/dead-jobs.md`.
 
 ## Repository layout
 

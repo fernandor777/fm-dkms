@@ -83,7 +83,7 @@ keys on the current states is in migrations 0003 and 0004.
 - Reason: design §8.2 requires the per-page and per-document parser timeouts to be strictly shorter
   than the worker lease. At 300 s the two were equal, so a parse could outlive its lease.
 - Enforcement: `Settings` rejects `parser_timeout_seconds >= worker_lease_seconds`.
-- Consequence: very large OCR runs longer than 240 s are now counted as parser timeouts (`PARSER_TIMEOUT`).
+- Consequence: very large OCR runs longer than 240 s are now counted as parser timeouts (`PARSE_TIMEOUT`).
   Operators may raise `DKMS_PARSER_TIMEOUT_SECONDS` only together with `DKMS_WORKER_LEASE_SECONDS`,
   keeping the parser timeout strictly below the lease.
 
