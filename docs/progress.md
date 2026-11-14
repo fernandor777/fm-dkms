@@ -525,3 +525,11 @@ For S11-014c: verify to_tsvector with dkms_* configs works as dkms_runtime (not 
 For S11-014e: uq_processing_jobs_one_active_per_version covers all kinds, so a pending REFRESH_LEXICAL job blocks INDEX/REINDEX for the version; decide dedup and ordering with the advisor.
 Validation: make check exit 0; make test-unit 1925 passed; make test-integration 889 passed; migration_checksums --check exit 0 (16); make repo-checks 8/8. Not run: make test-e2e.
 Next: S11-014b (identifier patterns, pure code; Haiku high).
+
+Issue: S11-014b — Status: ACCEPTED (driver spot-checked the three acceptance variants and a mixed text; 321 tests)
+Files: src/dkms/domain/identifiers.py (stdlib only), tests/unit/test_identifiers_s11_014b.py, config.py (identifier_patterns), docs/environment.md, .env.example.
+Decisions: norm = NFKD, upper, keep A-Z0-9; precedence BOE > PERMIT > CADASTRAL > ARTICLE > GENERIC; PERMIT_CASE allows one 2-3 letter infix (LIC-ES-2023-0098); text capped at 64 KiB by truncation; fingerprint hashes version, normalization rule and pattern sources; linear regexes (a quadratic GENERIC regex was found and fixed by the worker).
+Accepted false positives: 'art. 12.3' and 'art. 123' share a norm; 'Fecha:12-05-2026' is a GENERIC_CODE; 'Plan 2026/2027' is a PERMIT_CASE; compact 14/18/20 alphanumeric runs are CADASTRAL_REF. Cadastral shapes are synthetic (no real samples in the corpus).
+For S11-014c: include the enabled identifier kinds and pattern_set_fingerprint() in pipeline_fingerprint.
+Validation: make check exit 0; make test-unit 2246 passed; make repo-checks 8/8.
+Next: S11-014c (indexing write path and fingerprint).

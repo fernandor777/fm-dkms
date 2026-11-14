@@ -15,6 +15,7 @@ from typing import Any, Literal, Self
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dkms.domain.identifiers import parse_identifier_kinds
 from dkms.domain.visibility import TenantSharingPolicy, parse_sharing_roles
 
 MiB = 1024 * 1024
@@ -73,6 +74,11 @@ class Settings(BaseSettings):
     # tenant_sharing_roles (comma list of Role values; DKMS_ADMIN is the only role today).
     tenant_visibility_requires_role: bool = False
     tenant_sharing_roles: str = "DKMS_ADMIN"
+
+    # Identifier extraction (S11-014b, design 7.6): comma list of the kinds extracted from text
+    # and from queries. Default: all five extraction kinds. TITLE and DOCUMENT_REF are not
+    # extracted from text, so naming them fails startup. Wiring into indexing is S11-014c.
+    identifier_patterns: str = "PERMIT_CASE,ARTICLE_REF,BOE_ID,CADASTRAL_REF,GENERIC_CODE"
 
     # Search limits -------------------------------------------------------
     search_max_query_chars: int = Field(default=2000, gt=0)
@@ -171,6 +177,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DKMS_PARSER_TIMEOUT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"
             )
+        parse_identifier_kinds(self.identifier_patterns)
         roles = parse_sharing_roles(self.tenant_sharing_roles)
         if self.tenant_visibility_requires_role and not roles:
             raise ValueError(

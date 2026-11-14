@@ -230,6 +230,16 @@ Ordering and credentials (MVP-006 review round 2):
 The gate changes who may set `TENANT`. It never grants read or write: `TENANT` readers still need the
 read predicates, and owner or admin still governs writes. Changes take effect on the next request.
 
+## Identifier patterns (S11-014b)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DKMS_IDENTIFIER_PATTERNS` | `PERMIT_CASE,ARTICLE_REF,BOE_ID,CADASTRAL_REF,GENERIC_CODE` | Comma list of the identifier kinds extracted from text and queries (`domain/identifiers.py`). Each name must be one of those five; `TITLE` and `DOCUMENT_REF` are not extracted from text, and an unknown name fails startup. Blanks around names are ignored. Must name at least one kind. |
+
+The pattern-set version (`identifiers-v1`) and a fingerprint of the patterns are part of
+`pipeline_fingerprint` from S11-014c. Changing this list or a pattern means running `REFRESH_LEXICAL`
+jobs for the affected generations.
+
 ## Audit key, readiness and keyword-only mode (MVP-028c)
 
 | Variable | Default | Meaning |
