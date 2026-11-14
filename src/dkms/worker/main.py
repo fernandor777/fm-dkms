@@ -31,6 +31,8 @@ from pydantic import ValidationError
 
 from dkms.adapters.db.session import DatabaseNotConfiguredError, build_engine, build_sessionmaker
 from dkms.adapters.embeddings.bge_m3 import BgeM3EmbeddingProvider
+from dkms.adapters.temp_dirs import sweep_stale_temp_dirs
+from dkms.application.indexing_service import STAGE_DIR_PREFIX
 from dkms.application.job_gauges import MetricsSampler
 from dkms.application.job_queue import JobQueue
 from dkms.application.unit_of_work import UnitOfWork
@@ -38,7 +40,7 @@ from dkms.config import Settings
 from dkms.telemetry.logging import configure_logging
 from dkms.worker.handlers import BlockingTestHandler, JobHandler
 from dkms.worker.scheduler import SHUTDOWN_DEADLINE_SECONDS, Scheduler
-from dkms.worker.subprocess_parser import sweep_stale_parse_dirs
+from dkms.worker.subprocess_parser import PARSE_DIR_PREFIX
 from dkms.worker.wiring import WiringError, build_pipeline
 
 EXIT_OK: Final = 0
@@ -174,15 +176,19 @@ def _install_signal_handlers(stop: threading.Event) -> None:
     signal.signal(signal.SIGINT, _request_stop)
 
 
-def _sweep_stale_parse_dirs_at_startup() -> None:
-    """Remove temp directories left by a worker that died mid-parse. Never stops startup."""
+# The worker's own prefixes: parse child directories and the staged original (S11-016c, F-07).
+WORKER_TEMP_PREFIXES: Final = (PARSE_DIR_PREFIX, STAGE_DIR_PREFIX)
+
+
+def _sweep_stale_temp_dirs_at_startup() -> None:
+    """Remove temp directories left by a worker that died mid-job. Never stops startup."""
     try:
-        removed = sweep_stale_parse_dirs()
+        removed = sweep_stale_temp_dirs(WORKER_TEMP_PREFIXES)
     except Exception:
-        logger.warning("stale parse directory sweep failed; continuing", exc_info=True)
+        logger.warning("stale temporary directory sweep failed; continuing", exc_info=True)
         return
     if removed:
-        logger.info("removed %d stale parse temporary directories", removed)
+        logger.info("removed %d stale worker temporary directories", removed)
 
 
 def _describe_validation_error(exc: ValidationError) -> str:
@@ -242,7 +248,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         mode = "once" if args.once else "continuous"
         logger.info("worker started worker_id=%s mode=%s", worker_id, mode)
-        _sweep_stale_parse_dirs_at_startup()
+        _sweep_stale_temp_dirs_at_startup()
         if args.once:
             scheduler.run_once()
         else:

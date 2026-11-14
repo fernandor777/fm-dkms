@@ -62,6 +62,7 @@ from dkms.adapters.parsing.text import (
     ParseError,
     ParseErrorCode,
 )
+from dkms.adapters.temp_dirs import sweep_stale_temp_dirs
 from dkms.config import Settings
 from dkms.domain.indexing import ParsedDocument
 from dkms.worker.parse_child import ARTIFACT_FILE, ERROR_FILE, EXIT_TYPED_FAILURE
@@ -213,28 +214,12 @@ def sweep_stale_parse_dirs(
     Only real directories are removed: symlinks (never followed, never their targets), files and
     names without the prefix are left alone, and nothing outside ``base`` is touched. Errors on
     individual entries are ignored. Returns the number of directories removed. ``base`` defaults to
-    the system temporary directory.
+    the system temporary directory. The rule is shared with the other worker and API prefixes
+    (:func:`dkms.adapters.temp_dirs.sweep_stale_temp_dirs`, S11-016c).
     """
-    root = Path(base) if base is not None else Path(tempfile.gettempdir())
-    cutoff = now() - older_than_seconds
-    try:
-        entries = list(os.scandir(root))
-    except OSError:
-        return 0
-    removed = 0
-    for entry in entries:
-        if not entry.name.startswith(PARSE_DIR_PREFIX):
-            continue
-        try:
-            if not entry.is_dir(follow_symlinks=False):
-                continue
-            if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
-                continue
-            shutil.rmtree(entry.path)
-        except OSError:
-            continue
-        removed += 1
-    return removed
+    return sweep_stale_temp_dirs(
+        (PARSE_DIR_PREFIX,), base, older_than_seconds=older_than_seconds, now=now
+    )
 
 
 class _BoundedCapture:
@@ -256,13 +241,13 @@ class _BoundedCapture:
         except (OSError, ValueError):
             return
 
-    def finish(self) -> str:
+    def finish(self) -> bytes:
         self._thread.join(timeout=1.0)
         try:
             self._stream.close()
         except OSError:
             pass
-        return bytes(self._buffer).decode("utf-8", errors="replace")
+        return bytes(self._buffer)
 
 
 @dataclass
@@ -287,10 +272,11 @@ class _Running:
 
     def close(self) -> int:
         returncode = self.proc.wait()
-        log_tail = self.stderr.finish()
+        # S11-016c (F-16): the child's stderr is never logged, not even at DEBUG. Only its size.
+        captured = self.stderr.finish()
         self.stdout.finish()
-        if log_tail:
-            logger.debug("parse child stderr (bounded, private): %s", log_tail)
+        if captured:
+            logger.debug("parse child stderr captured bytes=%d", len(captured))
         return returncode
 
 

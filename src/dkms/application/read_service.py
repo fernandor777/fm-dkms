@@ -546,7 +546,7 @@ class ReadService:
         """
         evidence = self._active_evidence(identity, document_id, version_id, action="extraction")
         self._check_cursor_generation(after, evidence.generation_id)
-        artifact = self._load_artifact(identity.tenant_id, evidence)
+        artifact = self._load_artifact(identity.tenant_id, document_id, evidence)
         start = 0 if after is None else after[1] + 1
         selected = artifact.document.blocks[start : start + limit + 1]
         blocks = tuple(
@@ -663,15 +663,30 @@ class ReadService:
         if after is not None and after[0] != generation_id:
             raise ReadError("VALIDATION_ERROR", 422, _CURSOR_INVALID_DETAIL)
 
-    def _load_artifact(self, tenant_id: str, evidence: ActiveEvidence) -> CanonicalArtifact:
-        """Read and validate the canonical artifact. Keys and parser text never reach a message."""
+    def _load_artifact(
+        self, tenant_id: str, document_id: UUID, evidence: ActiveEvidence
+    ) -> CanonicalArtifact:
+        """Read and validate the canonical artifact. Keys and parser text never reach a message.
+
+        The cache key carries ``document_id`` (S11-016c, F-12), so :meth:`_ArtifactCache.invalidate`
+        can drop every entry of one document.
+        """
         key = (
             tenant_id,
+            document_id,
             evidence.version_id,
             evidence.generation_id,
             evidence.extraction_id,
         )
         return self._artifact_cache.get_or_load(key, lambda: self._load_artifact_uncached(evidence))
+
+    def invalidate_artifacts(self, document_id: UUID) -> int:
+        """Drop every cached artifact of ``document_id`` in this process. Returns the count.
+
+        Hook for the purge (S11-016c, F-12). Other API replicas keep their entries until eviction;
+        the purge design relies on a short time to live for those.
+        """
+        return self._artifact_cache.invalidate(document_id)
 
     def _load_artifact_uncached(self, evidence: ActiveEvidence) -> CanonicalArtifact:
         """Read and validate the canonical artifact without consulting the process cache."""
@@ -907,11 +922,19 @@ def _chunk_record(row: ChunkRow) -> ChunkRecord:
     )
 
 
+# Key layout: (tenant_id, document_id, version_id, generation_id, extraction_id) (S11-016c, F-12).
+_DOCUMENT_KEY_INDEX: Final = 1
+
+
 class _ArtifactCache:
     """Small process-local LRU of validated immutable-generation artifacts.
 
     A per-key event coalesces concurrent cold reads without serializing unrelated keys. Entries
     are limited by a recursive ``sys.getsizeof`` estimate, not serialized object bytes.
+
+    :meth:`invalidate` drops the entries of one document. A load that was in flight during any
+    invalidation returns its result to its caller but does not retain it (the epoch check), which
+    is conservative: it may cost one extra read of another document, never a retained stale one.
     """
 
     def __init__(self) -> None:
@@ -921,6 +944,17 @@ class _ArtifactCache:
         )
         self._inflight: dict[tuple[object, ...], _ArtifactLoad] = {}
         self._size = 0
+        self._epoch = 0
+
+    def invalidate(self, document_id: UUID) -> int:
+        """Remove every entry of ``document_id``; return how many were removed."""
+        with self._lock:
+            self._epoch += 1
+            doomed = [key for key in self._entries if key[_DOCUMENT_KEY_INDEX] == document_id]
+            for key in doomed:
+                _, size = self._entries.pop(key)
+                self._size -= size
+            return len(doomed)
 
     def get_or_load(
         self, key: tuple[object, ...], loader: Callable[[], CanonicalArtifact]
@@ -933,7 +967,7 @@ class _ArtifactCache:
                     return cached[0]
                 flight = self._inflight.get(key)
                 if flight is None:
-                    flight = _ArtifactLoad()
+                    flight = _ArtifactLoad(epoch=self._epoch)
                     self._inflight[key] = flight
                     owner = True
                 else:
@@ -953,14 +987,15 @@ class _ArtifactCache:
             size = _deep_size((key, artifact)) + ARTIFACT_CACHE_ENTRY_OVERHEAD_BYTES
             if size <= ARTIFACT_CACHE_MAX_BYTES:
                 with self._lock:
-                    while self._entries and (
-                        len(self._entries) >= ARTIFACT_CACHE_MAX_ENTRIES
-                        or self._size + size > ARTIFACT_CACHE_MAX_BYTES
-                    ):
-                        _, (_, evicted_size) = self._entries.popitem(last=False)
-                        self._size -= evicted_size
-                    self._entries[key] = (artifact, size)
-                    self._size += size
+                    if flight.epoch == self._epoch:
+                        while self._entries and (
+                            len(self._entries) >= ARTIFACT_CACHE_MAX_ENTRIES
+                            or self._size + size > ARTIFACT_CACHE_MAX_BYTES
+                        ):
+                            _, (_, evicted_size) = self._entries.popitem(last=False)
+                            self._size -= evicted_size
+                        self._entries[key] = (artifact, size)
+                        self._size += size
             return artifact
         except BaseException as exc:
             flight.error = exc
@@ -975,6 +1010,8 @@ class _ArtifactLoad:
     event: threading.Event = dataclass_field(default_factory=threading.Event)
     result: CanonicalArtifact | None = None
     error: BaseException | None = None
+    # The cache epoch when the load started; a later invalidate() changes it (S11-016c, F-12).
+    epoch: int = 0
 
 
 def _deep_size(value: Any, seen: set[int] | None = None) -> int:

@@ -19,6 +19,18 @@ def test_engine_creation_is_lazy_for_unreachable_dsn() -> None:
     engine.dispose()
 
 
+def test_engine_hides_bind_parameters_from_error_text() -> None:
+    # S11-016c (F-01). The behaviour (no bind value in a driver error) is pinned by the PostgreSQL
+    # integration test in tests/integration/test_leak_fixes_s11_016c.py.
+    settings = Settings(
+        _env_file=None,
+        database_url=SecretStr("postgresql+psycopg://dkms:pw@127.0.0.1:1/dkms"),
+    )
+    engine = build_engine(settings)
+    assert engine.hide_parameters is True
+    engine.dispose()
+
+
 def test_engine_requires_configured_database_url() -> None:
     with pytest.raises(DatabaseNotConfiguredError):
         build_engine(Settings(_env_file=None))

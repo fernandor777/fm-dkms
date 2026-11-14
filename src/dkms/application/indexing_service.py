@@ -111,6 +111,9 @@ EMBED_BATCH_SIZE: Final = 4
 STAGE_BATCH_SIZE: Final = 100
 _READ_BYTES: Final = 64 * 1024
 _ARTIFACT_CONTENT_TYPE: Final = "application/json"
+# Private per-job directory holding the staged original (removed in finally; swept after a crash by
+# the worker startup, S11-016c F-07). Public so the sweep and this module share one spelling.
+STAGE_DIR_PREFIX: Final = "dkms-stage-"
 
 
 class ParsingRunner(Protocol):
@@ -205,7 +208,7 @@ class IndexingService:
         """Stage one private generation for ``lease``. Returns the receipt; publishes nothing."""
         self._queue.set_step(lease, JobStep.DOWNLOAD)
         source, profile = self._load_inputs(lease)
-        with tempfile.TemporaryDirectory(prefix="dkms-stage-", dir=self._temp_root) as tmp:
+        with tempfile.TemporaryDirectory(prefix=STAGE_DIR_PREFIX, dir=self._temp_root) as tmp:
             local = Path(tmp) / "source.bin"
             self._download(source, local, should_stop)
             return self._parse_chunk_and_stage(lease, source, profile, local, should_stop)

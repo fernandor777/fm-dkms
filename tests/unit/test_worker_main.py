@@ -195,7 +195,7 @@ def _install_main_fakes(
     monkeypatch.setattr(worker_main, "UnitOfWork", lambda sessionmaker: None)
     monkeypatch.setattr(worker_main, "JobQueue", lambda uow, **kwargs: None)
     monkeypatch.setattr(worker_main, "select_handler", select)
-    monkeypatch.setattr(worker_main, "sweep_stale_parse_dirs", lambda *a, **k: 0)
+    monkeypatch.setattr(worker_main, "sweep_stale_temp_dirs", lambda *a, **k: 0)
     monkeypatch.setattr(worker_main, "Scheduler", _RecordingScheduler)
     return engine
 
@@ -363,7 +363,8 @@ def test_wrong_driver_exits_with_configuration_code_without_echoing_the_dsn(
     assert "hunter2" not in err
 
 
-def test_startup_survives_a_stale_parse_directory_sweep_failure(
+# S11-016c (F-07): the startup sweep covers the worker prefixes, and a failure never stops startup.
+def test_startup_survives_a_stale_temp_directory_sweep_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The sweep is best effort: a failure is logged and the worker still runs its claim cycle."""
@@ -384,7 +385,7 @@ def test_startup_survives_a_stale_parse_directory_sweep_failure(
             calls.append("run_once")
 
     monkeypatch.setenv("DKMS_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/dkms")
-    monkeypatch.setattr(worker_main, "sweep_stale_parse_dirs", failing_sweep)
+    monkeypatch.setattr(worker_main, "sweep_stale_temp_dirs", failing_sweep)
     monkeypatch.setattr(worker_main, "_install_signal_handlers", lambda stop: None)
     monkeypatch.setattr(worker_main, "build_engine", lambda settings: FakeEngine())
     monkeypatch.setattr(worker_main, "build_sessionmaker", lambda engine: None)
@@ -400,4 +401,4 @@ def test_startup_survives_a_stale_parse_directory_sweep_failure(
     with caplog.at_level(logging.WARNING, logger="dkms.worker"):
         assert main(["--once"]) == EXIT_OK
     assert calls == ["run_once", "dispose"]
-    assert "stale parse directory sweep failed" in caplog.text
+    assert "stale temporary directory sweep failed; continuing" in caplog.text

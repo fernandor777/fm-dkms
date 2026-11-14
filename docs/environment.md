@@ -404,6 +404,33 @@ non-integer with exit 2 before running a step, passes the validated value to the
 (`down -v`) without touching the persistent `dkms-dev` stack. The E2E suite uses the `text_only` parser and the fake
 embedding provider; real OCR and BGE-M3 quality are MVP-031 evidence, not part of this gate.
 
+## Logs, temporary files and HTTP caching (S11-016c)
+
+Operator-visible changes from the data-inventory leak fixes (`docs/data-inventory.md` section 9, ADR-014
+addendum). No setting was added.
+
+- **API and worker logs.** Every log line is JSON on stderr, uvicorn's included. The uvicorn access lines
+  used to go to stdout; they now go to stderr. A log collector must read stderr. Each access line has the
+  client address, method, path, HTTP version and status. **The query string is never logged.** Driver error
+  text (bind values, PostgreSQL `DETAIL`) and traceback text are never written. The server runs with
+  `--log-config /app/src/dkms/telemetry/uvicorn_log_config.json` (image CMD).
+- **Gateway logs (nginx).** The access line is `remote address, time, method and path (no query), status,
+  bytes, rid (request ID, the same value the API receives), auth (upstream status)`. The `user=` and
+  `tenant=` fields are gone. The error log is at `crit`: connection and upstream error lines, which used to
+  carry the query string, are not written. Use the access log `status` and `auth=` fields to see failures.
+  Retention of both logs is not configured (see ADR-015, S11-016e).
+- **PostgreSQL server log.** `log_error_verbosity=terse` in `compose.yaml` and `compose.test.yaml`. The
+  server log omits `DETAIL` (key values) for errors. The client still receives `DETAIL`. `STATEMENT` lines are
+  still written; they show literal values only for statements sent without bind parameters.
+  The repository has no production compose file; a production PostgreSQL must get the same setting.
+- **Temporary directories after a crash.** The worker removes `dkms-parse-*` and `dkms-stage-*` directories
+  at start, and the API removes `dkms-upload-*` at start. Only directories older than one hour are removed.
+  A normal run removes its own directory as before. The sweep runs once, at start, and keeps every
+  directory younger than one hour. An older directory of a live process would also go, as the parse sweep
+  already allowed before this change; run one worker or API process per temporary filesystem.
+- **HTTP cache.** Every JSON response under `/v1` (success, problem and 500) carries
+  `Cache-Control: private, no-store`. The original download keeps its header. Nothing else changed.
+
 ## Trusted ingress gateway (MVP-032b)
 
 `make test-gateway` (`scripts/ci-gateway.sh`) starts a disposable project `dkms-gw-<ts>-<pid>` from

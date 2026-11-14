@@ -27,7 +27,9 @@ def build_engine(settings: Settings) -> Engine:
     url = make_url(settings.database_url.get_secret_value())
     if url.get_backend_name() + "+" + url.get_driver_name() != REQUIRED_DRIVER:
         raise ValueError("DKMS_DATABASE_URL must use the postgresql+psycopg driver")
-    return create_engine(url, pool_pre_ping=True)
+    # hide_parameters (S11-016c, F-01): SQLAlchemy error text must not carry bind values (titles,
+    # metadata, idempotency keys). The statement text stays; the "[parameters: ...]" suffix goes.
+    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
 def build_sessionmaker(engine: Engine) -> sessionmaker[Session]:

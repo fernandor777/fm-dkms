@@ -814,3 +814,72 @@ reads). The `chunk_page` gate and the `_READ_REFRESH_SOURCE_SQL` gate were not p
 the `idempotency_keys` decision and the owner and creator pseudonymisation (ADR-015, S11-016e), the
 `legal_hold` refusal (409 `LEGAL_HOLD`), the retention window, the `dkms purge-plan` command (S11-016d), the
 INSERT-privilege observation above (ADR-015), and the cache retention of F-12 (S11-016c).
+
+## Addendum (S11-016c): leak fixes from the data inventory (no migration, no route or DTO change)
+
+- **Scope.** Findings F-01, F-05, F-06, F-07, F-11, F-12, F-16, F-18 and F-20 of `docs/data-inventory.md`
+  section 9. Each finding has a status line there with its test. No migration, route, parameter, DTO, error
+  code or OpenAPI change. The OpenAPI snapshot is unchanged because the new header is not documented per
+  route. Out of scope and unchanged: F-02, F-03, F-04, F-08, F-09, F-10, F-13, F-14, F-15, F-17, F-19 and
+  F-21 (016d, 016e, 016f and the Stage 2 purge).
+- **Engine (F-01).** `create_engine(..., hide_parameters=True)`. SQLAlchemy then writes a fixed notice in place
+  of the bind values in every error, so a title or metadata value cannot reach a log through the driver text.
+  The statement text stays. Both the API and the worker use `build_engine`.
+- **Server log routing (F-01, F-05).** `src/dkms/telemetry/uvicorn_log_config.json` is the `--log-config` of the
+  image CMD, of the gateway API service and of the e2e API process. It sends `uvicorn`, `uvicorn.error` and
+  `uvicorn.access` through the DKMS JSON handler with `RedactingFilter`. The JSON formatter writes the exception
+  class only, never traceback text, so driver text in a traceback cannot reach stderr.
+  **Operator-visible change.** uvicorn lines are JSON now. The access lines go to stderr, where they used to go
+  to stdout. A collector that reads only stdout must read stderr from this release on.
+- **Access log without the query (F-05).** `AccessLogPathFilter` replaces the path-with-query argument with the
+  path. The access log is kept (one line per request, status and client address), so operations still see
+  requests. It is not turned off: `--no-access-log` would also remove the evidence of denied requests in
+  `scripts/ci-gateway.sh`.
+- **Redaction of mixed-case path runs (found by the gateway proof).** The access-line filter chain redacts a run
+  of 40 or more characters that contains upper case, lower case and a digit. A path such as
+  `/v1/collections/GWMARK-...` was redacted, which would have blinded the denied-request check. The gateway
+  markers are lower case for this reason, and a unit test pins the rule. Document identifiers are lower-case
+  UUIDs and are not affected. A mixed-case request path, such as an unknown `/V1/...` route, is still redacted in
+  the access line.
+- **Gateway logs (F-06, F-18).** The gateway access log drops `user=` and `tenant=`. `error_log` moves from
+  `warn` to `crit`. Reproduced before the change: the `error` lines carried the request line with its query
+  arguments. `crit` is the lowest level that writes none of them. **Trade-off, operator-visible:** connection and
+  upstream error lines are no longer written. Failures stay visible through the access log (status 503 and
+  `auth=`). Retention of both logs is ADR-015 (S11-016e).
+- **Temporary directories (F-07).** `adapters/temp_dirs.py` is the one sweep rule. The worker sweeps `dkms-parse-*`
+  and `dkms-stage-*` at start; the API sweeps `dkms-upload-*` at start (lifespan). Each process sweeps only the
+  prefixes it creates. The rule is unchanged: real directories only, no symlinks followed or removed, mtime older
+  than one hour, nothing outside the default temporary directory. Residual risk, the same as the original parse
+  sweep: a directory of a live process whose mtime is older than an hour would be removed. The sweep runs once at
+  start and only one worker or API process per temporary filesystem is the supported topology.
+- **PostgreSQL server log (F-11).** `log_error_verbosity=terse` on `postgres` in `compose.yaml` and
+  `compose.test.yaml`. Measured: the unique violation's `DETAIL: Key (...)` line is gone from the server log; the
+  client still receives `DETAIL` (the existing tests read it there). **Residual, not fixed here:** `terse` does not
+  suppress `STATEMENT` lines. A statement sent without bind parameters (for example `psql -c` with literal values)
+  still logs its literal values on error. The application's statements use bind parameters and log as `$n`. A
+  server-side `log_min_error_statement` setting would close this and is a decision for ADR-015 (S11-016e).
+- **Artifact cache (F-12).** The key is `(tenant_id, document_id, version_id, generation_id, extraction_id)`.
+  `_ArtifactCache.invalidate(document_id)` removes that document's entries and returns the count; a load in flight
+  during any invalidation is returned to its caller but not retained (the epoch check, conservative by design).
+  `ReadService.invalidate_artifacts` is the hook. Nothing calls it yet: the purge is Stage 2. The cache has no
+  time to live; the F-12 suggestion of a short time to live for other API replicas is not implemented. Stage 2
+  must decide it with the purge (ADR-015).
+- **Debug logging (F-16).** The parse child's stderr is never logged. The DEBUG line logs its byte count.
+- **HTTP cache header (F-20).** `api/response_headers.py` adds `Cache-Control: private, no-store` to every JSON
+  response under `/v1`, through one ASGI middleware. `_problem_response` sets the same value, because a 500 is
+  written by the outermost error middleware. The original download keeps its own header. Non-`/v1` routes are
+  not changed.
+- **Gateway proof changes.** Denial probes carry a lower-case `gwmark-denied-` marker in the path, not a query
+  parameter. The upload-route probes cannot carry one (their path regex has no room) and keep the upload path. An
+  allowed request whose path carries `gwmark-allowed-` proves the capture. A query marker sent to the dead-auth
+  gateway is checked against its error log. `scripts/ci-gateway.sh` adds exit 6 (query in the API access log, or no
+  access line), exit 7 (identity field in the gateway access log, or no gateway line) and exit 8 (query marker in
+  the dead-auth error log).
+- **Probes before and after the fix.** Evidence files are in `.ci-logs/s11-016c/` (gitignored). F-05: the access
+  line carried `?reference_id=MARKER-REF-PERSON-123` (`f05-before-uvicorn.log`). F-11: the server log carried
+  `DETAIL: Key (k)=(MARKER-KEY-...)` (`f11-before-postgres.log`) and zero such lines after (`f11-after-postgres.log`).
+  F-18: the `[error]` line carried `request: "GET /v1/collections?reference_id=MARKER-F18-QUERY HTTP/1.1"`
+  (`f18-before-gateway.log`).
+- **Not in this addendum.** Log and backup retention windows, the `log_min_error_statement` decision, the purge's
+  cache invalidation call and time to live, and the owner and creator pseudonymisation (ADR-015, S11-016e); the
+  per-document purge plan (S11-016d); the derived-object key builder (F-08, S11-016d).

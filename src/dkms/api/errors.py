@@ -22,6 +22,8 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from dkms.api.response_headers import NO_STORE
+
 logger = logging.getLogger("dkms.api")
 
 PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
@@ -162,6 +164,9 @@ def _problem_response(
     )
     out_headers = dict(headers or {})
     out_headers[REQUEST_ID_HEADER] = request_id
+    # S11-016c (F-20): every problem body is JSON. A 500 is written by the outermost error
+    # middleware, so the header is set here, not only by the /v1 middleware.
+    out_headers.setdefault("Cache-Control", NO_STORE)
     return ProblemJSONResponse(
         content=body.model_dump(mode="json", exclude_none=True),
         status_code=status,

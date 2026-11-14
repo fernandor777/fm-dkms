@@ -56,7 +56,10 @@ USER dkms
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \
   CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2).status == 200 else 1)"]
-CMD ["uvicorn", "--factory", "dkms.main:create_app", "--host", "0.0.0.0", "--port", "8000"]
+# S11-016c: uvicorn logs go through the DKMS JSON handler with redaction, and the access log has no
+# query string (src/dkms/telemetry/uvicorn_log_config.json). The file ships in src/, so it is at the
+# same path in the api, worker and test images.
+CMD ["uvicorn", "--factory", "dkms.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--log-config", "/app/src/dkms/telemetry/uvicorn_log_config.json"]
 
 # Local HTTP S3 emulator (test/local only, NOT durable storage). Moto from the lock.
 FROM base AS s3dev

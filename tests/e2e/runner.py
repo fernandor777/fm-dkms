@@ -38,6 +38,8 @@ from typing import Final
 import httpx
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
+# The API log config of the image CMD (S11-016c): the e2e API logs exactly as the deployed one.
+UVICORN_LOG_CONFIG: Final = REPO_ROOT / "src" / "dkms" / "telemetry" / "uvicorn_log_config.json"
 POLL_SECONDS: Final = 0.05
 READY_TIMEOUT_SECONDS: Final = 60.0
 STOP_TIMEOUT_SECONDS: Final = 30.0
@@ -327,6 +329,8 @@ class ApiProcess(ManagedProcess):
                 "127.0.0.1",
                 "--port",
                 str(self.port),
+                "--log-config",
+                str(UVICORN_LOG_CONFIG),
             ],
             env=env,
             log_dir=log_dir,

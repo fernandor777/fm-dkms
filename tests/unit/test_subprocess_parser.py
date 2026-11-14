@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -17,6 +18,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from io import BufferedReader, BytesIO
 from pathlib import Path
 
 import pytest
@@ -29,12 +31,14 @@ from dkms.adapters.parsing.text import (
     TextDocumentParser,
 )
 from dkms.config import Settings
-from dkms.worker import parse_child
+from dkms.worker import parse_child, subprocess_parser
 from dkms.worker.parse_child import EXIT_CRASH
 from dkms.worker.subprocess_parser import (
     ParseCaps,
     ParseInterrupted,
     SubprocessDocumentParser,
+    _BoundedCapture,
+    _Running,
     child_environment,
     compute_limits,
     sweep_stale_parse_dirs,
@@ -655,6 +659,27 @@ def test_sweep_defaults_to_the_system_temp_directory(
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
     _aged_dir(tmp_path / "dkms-parse-default", 2 * HOUR)
     assert sweep_stale_parse_dirs(now=lambda: NOW) == 1
+
+
+class _ExitedProc:
+    pid = 0
+
+    def wait(self) -> int:
+        return 0
+
+
+def test_child_stderr_is_never_logged_only_its_byte_count(caplog: pytest.LogCaptureFixture) -> None:
+    # S11-016c (F-16): parse child output can carry document text. Only its size is logged.
+    secret = b"CHILD-STDERR-DOCUMENT-TEXT-SECRET"
+    running = _Running(
+        proc=_ExitedProc(),  # type: ignore[arg-type]
+        stdout=_BoundedCapture(BufferedReader(BytesIO(b"")), 1024),
+        stderr=_BoundedCapture(BufferedReader(BytesIO(secret)), 1024),
+    )
+    with caplog.at_level(logging.DEBUG, logger=subprocess_parser.logger.name):
+        assert running.close() == 0
+    assert "CHILD-STDERR" not in caplog.text
+    assert f"parse child stderr captured bytes={len(secret)}" in caplog.text
 
 
 # --- worker death (PR_SET_PDEATHSIG) ------------------------------------------------------------

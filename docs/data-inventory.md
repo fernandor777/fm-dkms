@@ -8,6 +8,10 @@ Baseline: `main` at commit 690f9d0 (S11-015f accepted). Migration head `0010_val
 Update S11-016b: migration head `0011_purge_readiness` adds `documents.purge_state` and
 `documents.legal_hold` (columns and read exclusion only). Sections 1, 2.1, 2.6, 9 (status notes)
 and 11 were updated for it. No audit verdict or finding was changed.
+Update S11-016c: findings F-01, F-05, F-06, F-07, F-11, F-12, F-16, F-18 and F-20 are FIXED or
+NOT FIXED with a reason. Each has a `S11-016c status` line in section 9 with the test or check that
+pins it. No schema, migration, object-key builder or API DTO changed, so sections 2, 3 and 11 are
+unchanged. Sections 4 and 5 keep the audited verdicts; section 9 is the current state.
 Design baseline: `docs/design/DKMS_Technical_Design_v0.3.0.md` section 5.4 (invariant 18) and
 section 5.5 (purge design), DKMS-016.
 
@@ -610,6 +614,11 @@ logger, which has `propagate=False`. Probe `uvicorn_exc_probe`: the traceback co
 (section 10). Fix: `create_engine(..., hide_parameters=True)`; route `uvicorn.error` and
 `uvicorn.access` through the DKMS handler with `RedactingFilter` (`log_config`); add a log-scan test
 that raises a driver error with a marker title. Owner: S11-016c.
+S11-016c status: FIXED. `hide_parameters=True` on the engine (`adapters/db/session.py`). The uvicorn
+loggers go through the DKMS JSON handler with `RedactingFilter` (`telemetry/uvicorn_log_config.json`,
+used by the image CMD, the gateway API and the e2e runner). The JSON formatter never writes traceback
+text. Tests: `tests/integration/test_leak_fixes_s11_016c.py::test_engine_error_text_has_no_bind_values`
+and `::test_uvicorn_error_log_does_not_carry_driver_error_text` (with a default-logging control).
 
 **F-02 High (purge obstacle).** READY generations, and the chunks, extractions, chunk identifiers,
 chunk embeddings and COMPLETE status rows that belong to them, cannot be deleted. READY and FAILED
@@ -654,11 +663,20 @@ writes the raw query string to stdout, outside the redaction filter (`uvicorn/pr
 `?reference_id=MARKER-REF-PERSON-123` and the client address (section 10). Fix: `--no-access-log`, or
 an access formatter that logs the path only, and move the reference filters to a POST body or hash
 them. Owner: S11-016c.
+S11-016c status: FIXED. The access log writes the path only (`AccessLogPathFilter`,
+`telemetry/logging.py`). No route or parameter changed, so the reference filters stay in the query;
+moving them to a body is a route change outside this ticket. Tests:
+`tests/integration/test_leak_fixes_s11_016c.py::test_access_log_line_has_no_query_string`,
+`tests/unit/test_uvicorn_logging_s11_016c.py::test_access_filter_keeps_the_path_and_drops_the_query`;
+host check `scripts/ci-gateway.sh` exit 6.
 
 **F-06 Medium (leak, infrastructure).** The gateway access log records the authenticated user ID,
 the tenant ID and the client IP for every request, with no retention
 (`infra/gateway/nginx.conf:56-59`). Fix: drop `user=` and `tenant=` from the format or hash them;
 set the retention in ADR-015. Owner: S11-016c and S11-016e.
+S11-016c status: FIXED. `user=` and `tenant=` are removed from the gateway `log_format`
+(`infra/gateway/nginx.conf`); the client address, `rid`, status, bytes and `auth=` remain. The
+retention window is still open (ADR-015, S11-016e). Host check: `scripts/ci-gateway.sh` exit 7.
 
 **F-07 Medium (temporary residue).** The worker's stage copy (`dkms-stage-*/source.bin`, the full
 original, `indexing_service.py:208-209`) and the API's upload file (`dkms-upload-*`,
@@ -667,6 +685,11 @@ sweep handles only `dkms-parse-*` (`worker/subprocess_parser.py:80, 205-236`;
 `worker/main.py:177-186`). The residue sits in tmpfs (`compose.yaml:99, 165-166`) until the container
 restarts. Fix: extend the startup sweep to both prefixes with the same age rule, and sweep the API
 prefix in the API process. Owner: S11-016c.
+S11-016c status: FIXED. `adapters/temp_dirs.py` holds the shared rule (real directories only, no
+symlinks, mtime older than one hour, startup only). The worker sweeps `dkms-parse-*` and
+`dkms-stage-*`; the API lifespan sweeps `dkms-upload-*`. Tests: `tests/unit/test_temp_dirs_s11_016c.py`
+(each prefix, the symlink and file cases, the worker and API startup, a sweep failure that does not
+stop startup).
 
 **F-08 Medium (object-key gap).** `keys.py` has no document-level builder for the derived root:
 `object_key_prefix_for_cleanup` covers only `originals/` (`keys.py:41-50`), and
@@ -696,12 +719,25 @@ key. The saved CI logs show the pattern: for example 183 lines `Key (tenant_id)=
  and `uq_upload_operations_idempotency` errors. Example: `.ci-logs/dkms-test-1793926188-2943057/compose.log:1341` prints `Key (tenant_id, actor_user_id, endpoint_scope, idempotency_key)=(..., alice, POST /v1/documents, idem-1)` (section 4, L6). Fix: set
 `log_error_verbosity = terse` in the PostgreSQL service configuration and record the server log
 retention. Owner: S11-016c and S11-016e.
+S11-016c status: FIXED for the two compose files that define `postgres` (`compose.yaml`,
+`compose.test.yaml`; the repository has no production compose file). `log_error_verbosity=terse`.
+Measured with the pinned image: the same unique violation logged one `DETAIL: Key (k)=(...)` line before
+and none after. Residual: `STATEMENT` lines still carry literal values for simple-protocol
+statements (psql `-c`); the application uses bind parameters, which log as `$n`. Server log retention
+is still unset (ADR-015). Tests (`tests/integration/test_leak_fixes_s11_016c.py`):
+`test_postgres_server_logs_terse_error_verbosity` and `test_client_still_receives_detail_for_unique_violations`.
 
 **F-12 Medium (cache keying).** `_ArtifactCache` keeps up to 4 canonical artifacts (32 MiB) keyed by
 tenant and IDs, not by `document_id`, with no invalidation (`read_service.py:123-125, 666-674,
 910-965`). Access is gated before the lookup, so this is retention, not an access leak. Fix: add
 `document_id` to the key; the purge calls `invalidate(document_id)` in its own process; a short TTL
 covers other API replicas. Owner: S11-016c.
+S11-016c status: FIXED. `_ArtifactCache` keys carry `document_id`; `invalidate(document_id)` drops
+that document's entries (`ReadService.invalidate_artifacts` is the hook). A load in flight during an
+invalidation is returned but not retained. Nothing calls the hook yet (the purge is Stage 2), and no
+TTL exists for other replicas (ADR-014 addendum). Tests (`tests/unit/test_artifact_cache.py`):
+`test_cache_key_includes_document_id`, `test_invalidate_drops_only_the_named_document`,
+`test_load_in_flight_during_invalidation_is_returned_but_not_retained`.
 
 **F-13 Medium (retention and locatability).** The audit and search telemetry is kept indefinitely
 (`audit_events` is append-only; `0001` triggers). `actor_user_id` is personal data. The
@@ -730,6 +766,9 @@ generation; this is blocked by F-02. Fix: list them explicitly in the purge plan
 content filter (`worker/subprocess_parser.py:293`). The worker runs at INFO (`worker/main.py:198`),
 so the line is dormant, but a level change would expose parser output. Fix: remove the line or log
 the byte count only. Owner: S11-016c.
+S11-016c status: FIXED. The parse child's stderr is not logged at any level. The DEBUG line logs its
+byte count only (`worker/subprocess_parser.py`). Test:
+`tests/unit/test_subprocess_parser.py::test_child_stderr_is_never_logged_only_its_byte_count`.
 
 **F-17 Medium (external category).** Backups, WAL archives, replicas and object replicas have no
 repository configuration and no retention window; `docs/environment.md:375` says no retention policy
@@ -739,6 +778,12 @@ crypto-shredding decision point. Owner: S11-016e.
 **F-18 Low (unverified).** nginx's `error_log` at `warn` may write the request line with its query
 arguments (`infra/gateway/nginx.conf:24`). Not reproduced here (no gateway run in this audit). Fix:
 verify with the gateway image (`make test-gateway`) and redact if confirmed. Owner: S11-016c.
+S11-016c status: FIXED by severity. Reproduced with the pinned gateway image before the change: the
+`[error]` lines carried `request: "GET /v1/collections?reference_id=... HTTP/1.1"`. `error_log` is now
+`crit`, the lowest level that writes none of them (`infra/gateway/nginx.conf`). Connection and upstream
+error lines are no longer written; the access log keeps status and `auth=`. Tests:
+`tests/gateway/test_gateway.py::test_gateway_error_log_does_not_carry_query_arguments`; host check
+`scripts/ci-gateway.sh` exit 8.
 
 **F-19 Low (locatability by join only).** `generation_embedding_status`, `chunk_embeddings` and
 `chunk_identifiers` have no `document_id`; they reach it through `index_generation_id` or `chunk_id`.
@@ -751,6 +796,10 @@ purge joins through the chunk and generation keys, as the design allows.
 `Cache-Control` set by DKMS; only the original download sets `private, no-store`
 (`api/v1/reads.py:528`). Fix: set `Cache-Control: private, no-store` on JSON document, search and
 processing responses. Owner: S11-016c.
+S11-016c status: FIXED. Every JSON response under `/v1` carries `Cache-Control: private, no-store`
+(`api/response_headers.py`, one ASGI middleware), and so does every problem response, including the
+500 (`api/errors.py`). The original download keeps its own header. The OpenAPI snapshot is unchanged
+(the header is not documented per route). Tests: `tests/unit/test_cache_control_s11_016c.py`.
 
 **F-21 Low (log hygiene).** The redaction filter drops denylisted field names but does not inspect
 free text for titles or content (`telemetry/logging.py:45-80, 195-240`). No call site does this today.

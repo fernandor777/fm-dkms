@@ -14,9 +14,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from dkms.adapters.temp_dirs import sweep_stale_temp_dirs
 from dkms.api.errors import install_problem_handlers, install_request_id_middleware
+from dkms.api.response_headers import install_cache_control_middleware
 from dkms.api.services import ServiceContainer
 from dkms.api.upload.limits import BodyLimitMiddleware, upload_max_body_bytes
+from dkms.api.upload.receiver import TEMP_DIR_PREFIX
 from dkms.api.v1 import health as health_api
 from dkms.api.v1 import router as v1_router
 from dkms.config import Settings
@@ -25,9 +28,25 @@ from dkms.telemetry.logging import configure_logging, is_configured
 logger = logging.getLogger("dkms.main")
 
 
+def _sweep_stale_upload_dirs_at_startup() -> None:
+    """Remove upload temp directories left by an API process that died mid-upload (S11-016c).
+
+    Only ``dkms-upload-*`` under the system temporary directory, with the same age rule as the
+    worker sweep. Never stops startup.
+    """
+    try:
+        removed = sweep_stale_temp_dirs((TEMP_DIR_PREFIX,))
+    except Exception:
+        logger.warning("stale upload directory sweep failed; continuing", exc_info=True)
+        return
+    if removed:
+        logger.info("removed %d stale upload temporary directories", removed)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Dispose the shared database engine when the application shuts down."""
+    """Sweep stale upload directories at startup; dispose the engine at shutdown."""
+    _sweep_stale_upload_dirs_at_startup()
     yield
     services = getattr(app.state, "services", None)
     if isinstance(services, ServiceContainer):
@@ -75,6 +94,8 @@ def create_app(
         max_body_bytes=upload_max_body_bytes(resolved),
     )
     install_request_id_middleware(app)
+    # Outermost of the app middleware: it sees every JSON response under /v1 (S11-016c, F-20).
+    install_cache_control_middleware(app)
     install_problem_handlers(app)
 
     app.include_router(health_api.router)

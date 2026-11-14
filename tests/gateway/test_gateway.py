@@ -1,10 +1,14 @@
 """Trusted ingress gateway tests (MVP-032b) against a real nginx (infra/gateway/nginx.conf).
 
 Runs in the ``test-gateway`` container, attached to the ``edge`` network only: it can reach the
-gateways and nothing else. Every denial test sends a unique ``gwmark=GWMARK-DENIED-...`` query
-parameter; scripts/ci-gateway.sh afterwards greps the api-gw log and fails if any such marker
-reached the API. Allowed requests carry ``GWMARK-ALLOWED-...`` so the script can also prove that the
-log capture works (a grep that can never match proves nothing).
+gateways and nothing else. Every denial test puts a unique ``gwmark-denied-...`` marker in the
+PATH (S11-016c, F-05: the API access log records paths only, never the query string). Denial probes
+on the upload route cannot carry a marker: the upload path regex has no room for one, so those tests
+keep the real upload path and are answered by the gateway before any proxying. scripts/ci-gateway.sh
+greps the api-gw log afterwards and fails if any DENIED marker reached the API. ``test_allowed_...``
+sends a ``gwmark-allowed-...`` path that the API does serve (422), so the script can prove the log
+capture works (a grep that can never match proves nothing). ``test_gateway_error_log_...`` sends a
+``gwmark-query-...`` query to the dead-auth gateway, which must not appear in its error log (F-18).
 
 All status codes are exact. Nothing here is skipped: missing configuration fails.
 """
@@ -76,7 +80,15 @@ SPOOF_SETS: Final[dict[str, list[tuple[str, str]]]] = {
 
 
 def _marker(kind: str) -> str:
-    return f"GWMARK-{kind}-{RUN}-{uuid.uuid4().hex[:8]}"
+    # Lower case on purpose: the access log redacts mixed-case, digit-bearing runs of 40 or more
+    # characters (telemetry/logging.py), and a path marker must reach the host-side check intact.
+    return f"gwmark-{kind.lower()}-{RUN}-{uuid.uuid4().hex[:8]}"
+
+
+def _tagged(path: str, kind: str) -> str:
+    """The path with a unique marker as its last segment, before any query string."""
+    route, sep, query = path.partition("?")
+    return f"{route.rstrip('/')}/{_marker(kind)}{sep}{query}"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -103,16 +115,15 @@ def call(
     base: str = GATEWAY,
     **kwargs: Any,
 ) -> httpx.Response:
-    """Send one request. ``denied`` tags the URL so the host-side log check can find it."""
+    """Send one request. ``denied`` puts a DENIED marker in the path for the host-side check."""
     headers: list[tuple[str, str]] = list(spoof or [])
     if token is not None:
         headers.append(("Authorization", f"Bearer {token}"))
     extra = kwargs.pop("headers", None)
     if extra:
         headers.extend(extra)
-    sep = "&" if "?" in path else "?"
-    url = f"{base}{path}{sep}gwmark={_marker('DENIED' if denied else 'ALLOWED')}"
-    return http.request(method, url, headers=headers, **kwargs)
+    target = _tagged(path, "DENIED") if denied else path
+    return http.request(method, f"{base}{target}", headers=headers, **kwargs)
 
 
 def raw(data: bytes, base: str = GATEWAY, *, read: int = 65536) -> bytes:
@@ -178,7 +189,6 @@ def test_unauthenticated_upload_with_spoofed_headers_is_denied_401(http: httpx.C
         "POST",
         "/v1/documents",
         spoof=SPOOF_SETS["plain"],
-        denied=True,
         content=b"--b\r\nContent-Disposition: form-data; name=metadata\r\n\r\n{}\r\n--b--\r\n",
         headers=[("Content-Type", "multipart/form-data; boundary=b")],
     )
@@ -347,12 +357,12 @@ def test_health_endpoints_are_public_and_ignore_identity_headers(http: httpx.Cli
 def test_path_tricks_cannot_reach_health_or_api_without_auth(http: httpx.Client) -> None:
     marker = _marker("DENIED")
     for target in (
-        f"/health/ready/../../v1/collections?gwmark={marker}",
-        f"/health/ready/..%2f..%2fv1/collections?gwmark={marker}",
-        f"//v1/collections?gwmark={marker}",
-        f"/v1/%2e%2e/v1/collections?gwmark={marker}",
-        f"/v1/collections%00?gwmark={marker}",
-        f"/health/live;/../v1/collections?gwmark={marker}",
+        f"/health/ready/../../v1/collections/{marker}",
+        f"/health/ready/..%2f..%2fv1/collections/{marker}",
+        f"//v1/collections/{marker}",
+        f"/v1/%2e%2e/v1/collections/{marker}",
+        f"/v1/collections%00/{marker}",
+        f"/health/live;/../v1/collections/{marker}",
     ):
         reply = raw(f"GET {target} HTTP/1.1\r\nHost: gateway\r\nConnection: close\r\n\r\n".encode())
         status = raw_status(reply)
@@ -378,9 +388,7 @@ def test_gateway_fails_closed_when_auth_upstream_is_down(http: httpx.Client) -> 
             http, "GET", "/v1/collections", token=token, spoof=spoof, denied=True, base=GATEWAY_DEAD
         )
         assert_gateway_denial(response, 503, "gateway_unavailable")
-    upload = call(
-        http, "POST", "/v1/documents", token=ALICE, denied=True, base=GATEWAY_DEAD, content=b"x"
-    )
+    upload = call(http, "POST", "/v1/documents", token=ALICE, base=GATEWAY_DEAD, content=b"x")
     assert_gateway_denial(upload, 503, "gateway_unavailable")
     # Health stays public and proves the dead-auth gateway otherwise works (it reaches the API).
     assert call(http, "GET", "/health/live", base=GATEWAY_DEAD).status_code == 200
@@ -390,27 +398,27 @@ def test_gateway_fails_closed_when_auth_upstream_is_down(http: httpx.Client) -> 
 
 
 def test_duplicate_identity_headers_without_credentials_are_401(http: httpx.Client) -> None:
-    marker = _marker("DENIED")
+    target = _tagged("/v1/collections", "DENIED")
     request = (
-        f"GET /v1/collections?gwmark={marker} HTTP/1.1\r\nHost: gateway\r\n"
+        f"GET {target} HTTP/1.1\r\nHost: gateway\r\n"
         "X-User-Id: alice\r\nX-User-Id: bob\r\nX-Tenant-Id: tenant-a\r\nConnection: close\r\n\r\n"
     )
     assert raw_status(raw(request.encode())) == 401
 
 
 def test_header_name_with_space_before_colon_is_rejected(http: httpx.Client) -> None:
-    marker = _marker("DENIED")
+    target = _tagged("/v1/collections", "DENIED")
     request = (
-        f"GET /v1/collections?gwmark={marker} HTTP/1.1\r\nHost: gateway\r\n"
+        f"GET {target} HTTP/1.1\r\nHost: gateway\r\n"
         "X-User-Id : alice\r\nX-Tenant-Id: tenant-a\r\nConnection: close\r\n\r\n"
     )
     assert raw_status(raw(request.encode())) == 400
 
 
 def test_conflicting_content_length_and_transfer_encoding_is_rejected() -> None:
-    marker = _marker("DENIED")
+    target = _tagged("/v1/collections", "DENIED")
     request = (
-        f"POST /v1/collections?gwmark={marker} HTTP/1.1\r\nHost: gateway\r\n"
+        f"POST {target} HTTP/1.1\r\nHost: gateway\r\n"
         "Content-Length: 4\r\nTransfer-Encoding: chunked\r\nX-User-Id: alice\r\n"
         "X-Tenant-Id: tenant-a\r\nConnection: close\r\n\r\n0\r\n\r\n"
     )
@@ -418,34 +426,34 @@ def test_conflicting_content_length_and_transfer_encoding_is_rejected() -> None:
 
 
 def test_oversized_header_block_is_rejected_before_the_api() -> None:
-    marker = _marker("DENIED")
+    target = _tagged("/v1/collections", "DENIED")
     big = "A" * 20000
     request = (
-        f"GET /v1/collections?gwmark={marker} HTTP/1.1\r\nHost: gateway\r\n"
+        f"GET {target} HTTP/1.1\r\nHost: gateway\r\n"
         f"X-User-Id: alice\r\nX-Tenant-Id: tenant-a\r\nX-Junk: {big}\r\nConnection: close\r\n\r\n"
     )
     assert raw_status(raw(request.encode())) == 400
     # Many headers instead of one big one.
     many = "".join(f"X-H{i}: {'b' * 200}\r\n" for i in range(200))
     request = (
-        f"GET /v1/collections?gwmark={marker} HTTP/1.1\r\nHost: gateway\r\n{many}"
+        f"GET {target} HTTP/1.1\r\nHost: gateway\r\n{many}"
         "X-User-Id: alice\r\nX-Tenant-Id: tenant-a\r\nConnection: close\r\n\r\n"
     )
     assert raw_status(raw(request.encode())) == 400
 
 
 def test_oversized_body_is_rejected_at_the_gateway() -> None:
-    marker = _marker("DENIED")
+    # The upload route cannot carry a marker (see the module docstring); the gateway answers 413.
     declared = 26296320 + 1
     request = (
-        f"POST /v1/documents?gwmark={marker} HTTP/1.1\r\nHost: gateway\r\n"
+        "POST /v1/documents HTTP/1.1\r\nHost: gateway\r\n"
         f"Content-Length: {declared}\r\nContent-Type: multipart/form-data; boundary=b\r\n"
         "Authorization: Bearer alice-token\r\nConnection: close\r\n\r\n"
     )
     assert raw_status(raw(request.encode())) == 413
     # A JSON route has the small default limit.
     request = (
-        f"POST /v1/collections?gwmark={marker} HTTP/1.1\r\nHost: gateway\r\n"
+        f"POST {_tagged('/v1/collections', 'DENIED')} HTTP/1.1\r\nHost: gateway\r\n"
         "Content-Length: 2000000\r\nContent-Type: application/json\r\n"
         "Authorization: Bearer alice-token\r\nConnection: close\r\n\r\n"
     )
@@ -505,17 +513,17 @@ WHITESPACE_SPOOFS: Final = [
 
 def test_whitespace_padded_spoofed_headers_unauthenticated_are_401() -> None:
     status, reply = _raw_request(
-        f"/v1/collections?gwmark={_marker('DENIED')}", WHITESPACE_SPOOFS, b'{"name":"x"}'
+        _tagged("/v1/collections", "DENIED"), WHITESPACE_SPOOFS, b'{"name":"x"}'
     )
     assert status == 401, reply[:200]
     status, reply = _raw_request(
-        f"/v1/collections?gwmark={_marker('DENIED')}",
+        _tagged("/v1/collections", "DENIED"),
         [*WHITESPACE_SPOOFS, "Authorization: Bearer"],
         b'{"name":"x"}',
     )
     assert status == 401, reply[:200]
     status, reply = _raw_request(
-        f"/v1/collections?gwmark={_marker('DENIED')}",
+        _tagged("/v1/collections", "DENIED"),
         [*WHITESPACE_SPOOFS, "Authorization: Bearer "],
         b'{"name":"x"}',
     )
@@ -524,7 +532,7 @@ def test_whitespace_padded_spoofed_headers_unauthenticated_are_401() -> None:
 
 def test_whitespace_padded_spoofed_headers_with_valid_token_use_server_identity() -> None:
     status, reply = _raw_request(
-        f"/v1/collections?gwmark={_marker('ALLOWED')}",
+        "/v1/collections",
         [*WHITESPACE_SPOOFS, "Authorization: Bearer alice-token"],
         b'{"name":"alice-ws-%s"}' % RUN.encode(),
     )
@@ -549,3 +557,26 @@ def test_valid_upload_larger_than_default_body_limit_is_accepted(http: httpx.Cli
         headers=[("Idempotency-Key", f"gw-large-{uuid.uuid4()}")],
     )
     assert response.status_code == 202, response.text
+
+
+# ---------------------------------------------------------------- host-side log evidence (S11-016c)
+
+
+def test_allowed_request_reaches_the_api_and_is_logged_by_path(http: httpx.Client) -> None:
+    """An allowed request whose path carries ALLOWED. scripts/ci-gateway.sh needs one such line."""
+    response = call(http, "GET", f"/v1/collections/{_marker('ALLOWED')}", token=ALICE)
+    # The API serves this path and rejects the non-UUID collection id; the gateway never answers.
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_gateway_error_log_does_not_carry_query_arguments(http: httpx.Client) -> None:
+    """F-18: the dead-auth gateway writes an error line for each failed auth subrequest.
+
+    That line used to carry the request line with its query arguments. The marker is in the query
+    here, and scripts/ci-gateway.sh fails if it appears in the gateway-deadauth log.
+    """
+    response = call(
+        http, "GET", f"/v1/collections?gwquery={_marker('QUERY')}", token=ALICE, base=GATEWAY_DEAD
+    )
+    assert_gateway_denial(response, 503, "gateway_unavailable")

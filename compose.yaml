@@ -14,6 +14,8 @@ services:
   # postgres is excluded from cap_drop/no-new-privileges: it needs its own capabilities (MVP-032c).
   postgres:
     image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+    # S11-016c (F-11): the server log omits DETAIL lines, which carry key values on unique violations.
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_DB: dkms
       POSTGRES_USER: dkms

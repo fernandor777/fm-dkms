@@ -19,6 +19,10 @@ logged with a fixed fallback instead.
 
 Tracebacks are not serialised: only the exception class name is emitted (``exc_type``), so that
 exception text such as SQL bind values never reaches the log, in JSON or text mode.
+
+The API server routes uvicorn's own loggers through this handler with
+``telemetry/uvicorn_log_config.json`` (S11-016c). :class:`AccessLogPathFilter` removes the query
+string from the access log lines.
 """
 
 from __future__ import annotations
@@ -244,6 +248,23 @@ class RedactingFilter(logging.Filter):
         except Exception:
             # Redaction failure must not drop the record or raise into the caller.
             return True
+        return True
+
+
+class AccessLogPathFilter(logging.Filter):
+    """Keeps the query string out of the uvicorn access log (S11-016c, F-05).
+
+    uvicorn logs ``'%s - "%s %s HTTP/%s" %d'`` with the client address, method, path with query
+    string, HTTP version and status. This filter replaces the path-with-query argument by the path
+    alone, so query values (for example ``reference_id``) never reach any handler. It is attached
+    to the ``uvicorn.access`` logger by ``uvicorn_log_config.json``. ``filter`` always returns True.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            # uvicorn percent-quotes the path, so a literal "?" can only be the query separator.
+            record.args = (args[0], args[1], args[2].split("?", 1)[0], args[3], args[4])
         return True
 
 

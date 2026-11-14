@@ -12,6 +12,8 @@ This page describes endpoints as they are implemented. The full matrix and rules
 - Errors are `application/problem+json` with `type, title, status, detail, code, request_id`. The
   `X-Request-ID` response header carries the same `request_id`. Details never include tracebacks,
   SQL, object keys or submitted values.
+- Every JSON response under `/v1` (success or error) carries `Cache-Control: private, no-store`
+  (S11-016c). Clients should not cache these bodies. The original download has the same header.
 
 ## POST /v1/documents
 
