@@ -38,8 +38,8 @@ from dkms.application.version_service import VersionService
 from dkms.main import create_app
 from dkms.ports.object_store import ObjectStore
 from fixtures.uploads.builders import CONTENT_TYPE, upload_body
+from integration.helpers_currency import ALICE, Harness, _body, _seed_profile, _tenant
 from integration.helpers_indexing import Env, db_engine  # noqa: F401
-from integration.test_currency_s11_015b import ALICE, Harness, _body, _seed_profile, _tenant
 
 pytestmark = pytest.mark.integration
 

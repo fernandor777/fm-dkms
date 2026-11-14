@@ -137,10 +137,14 @@ def _wait_for(predicate: Callable[[], bool]) -> None:
 
 
 def _alive(pid: int) -> bool:
-    """True for a live, non-zombie process (zombies reparented to a non-reaping PID 1 are dead)."""
+    """True for a live, non-zombie process (zombies reparented to a non-reaping PID 1 are dead).
+
+    A process that exits while its stat file is being read fails with ESRCH, which Python raises
+    as ProcessLookupError, not FileNotFoundError. Both mean the process is gone.
+    """
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 

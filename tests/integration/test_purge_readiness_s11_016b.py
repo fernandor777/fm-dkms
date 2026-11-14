@@ -68,8 +68,7 @@ from dkms.domain.search import SearchCommand, SearchFilters
 from dkms.main import create_app
 from dkms.worker.handlers import TerminalJobError
 from integration.conftest import with_database, with_driver
-from integration.helpers_indexing import Env, FakeEmbedder, Staged, db_engine  # noqa: F401
-from integration.test_currency_s11_015b import (  # noqa: F401
+from integration.helpers_currency import (  # noqa: F401
     ALICE,
     BOB,
     MARKER,
@@ -77,6 +76,7 @@ from integration.test_currency_s11_015b import (  # noqa: F401
     _seed_profile,
     _tenant,
 )
+from integration.helpers_indexing import Env, FakeEmbedder, Staged, db_engine  # noqa: F401
 
 pytestmark = pytest.mark.integration
 

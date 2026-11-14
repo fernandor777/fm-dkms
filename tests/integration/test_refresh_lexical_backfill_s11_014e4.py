@@ -46,7 +46,7 @@ from integration.helpers_indexing import (
     Staged,
     db_engine,  # noqa: F401 (fixture re-export)
 )
-from integration.test_refresh_lexical_s11_014e3 import (
+from integration.helpers_refresh_lexical import (
     BODY_A,
     BODY_B,
     _active,
@@ -117,9 +117,8 @@ def _status(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 
 
 def _legacy(env: Env, doc: Any, version: UUID) -> None:
-    """Stage and publish a Stage 1 shape generation (e3 helper). Its own MonkeyPatch: the helper
-    calls undo() on the patches it made, and the shared monkeypatch carries DKMS_DATABASE_URL."""
-    _stage_legacy(env, pytest.MonkeyPatch(), doc, version)
+    """Stage and publish a Stage 1 shape generation (e3 helper, its own MonkeyPatch context)."""
+    _stage_legacy(env, doc, version)
 
 
 def _stage_current(env: Env, doc: Any, version: UUID) -> None:

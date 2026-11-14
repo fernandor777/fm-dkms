@@ -41,8 +41,7 @@ from dkms.application.upload_protocol import AcceptedUpload
 from dkms.domain.identity import IdentityContext
 from dkms.main import create_app
 from dkms.ports.object_store import ObjectStore
-from integration.helpers_indexing import Env, db_engine  # noqa: F401
-from integration.test_currency_s11_015b import (
+from integration.helpers_currency import (
     ALICE,
     BOB,
     MARKER,
@@ -53,6 +52,7 @@ from integration.test_currency_s11_015b import (
     _statements,
     _tenant,
 )
+from integration.helpers_indexing import Env, db_engine  # noqa: F401
 
 pytestmark = pytest.mark.integration
 

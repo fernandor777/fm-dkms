@@ -18,13 +18,10 @@ import dataclasses
 import hashlib
 import io
 import logging
-import math
-import random
 import threading
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Any, BinaryIO
+from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 import psycopg
@@ -32,14 +29,11 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.engine import Engine, make_url
 
-from dkms.adapters.db.repositories import indexing as indexing_repository
-from dkms.adapters.db.repositories.indexing import IndexingRepository, language_config_for
+from dkms.adapters.db.repositories.indexing import IndexingRepository
 from dkms.adapters.db.session import build_sessionmaker
-from dkms.adapters.indexing.chunker import TokenAwareChunker
 from dkms.adapters.indexing.fake_tokenizer import FakeWordTokenizer
 from dkms.adapters.storage.keys import derived_artifact_key, derived_generation_prefix
-from dkms.application.indexing_service import IndexingService
-from dkms.application.job_queue import JobQueue, LeaseLost
+from dkms.application.job_queue import LeaseLost
 from dkms.application.pipeline import compute_lexical_fingerprint
 from dkms.application.publication_service import (
     GENERATION_MISMATCH,
@@ -56,41 +50,38 @@ from dkms.application.refresh_lexical_service import (
 from dkms.application.search_service import SearchService
 from dkms.domain.identifiers import normalize_identifier
 from dkms.domain.identity import IdentityContext
-from dkms.domain.jobs import JobKind, JobLease
+from dkms.domain.jobs import JobLease
 from dkms.domain.search import SearchCommand, SearchFilters
 from dkms.ports.object_store import ObjectStore, StorageNotFound, StorageUnavailable
-from dkms.worker.dispatch import KindDispatchHandler
 from dkms.worker.handlers import RetryableJobError, TerminalJobError
-from dkms.worker.pause_seam import NoPause
-from dkms.worker.refresh_lexical import RefreshLexicalHandler
 from dkms.worker.scheduler import Scheduler
 from dkms.worker.wiring import build_pipeline
-from fixtures.tokenizers import WordTokenizer
 from integration.helpers_indexing import (
     Doc,
     Env,
-    FakeEmbedder,
     RealTextParsingStep,
-    Staged,
     db_engine,  # noqa: F401
+)
+from integration.helpers_refresh_lexical import (
+    ALICE,
+    BODY_A,
+    BODY_B,
+    REFRESH,
+    VaryingEmbedder,
+    _active,
+    _add_document,
+    _CountingStore,
+    _FaultyStore,
+    _handler,
+    _queue,
+    _run_once,
+    _stage_legacy,
+    _version_of,
 )
 
 pytestmark = pytest.mark.integration
 
-REFRESH = "REFRESH_LEXICAL"
-ALICE = "alice"
 
-BODY_A = (
-    "# Obra\n\n"
-    "La edificación principal requiere licencia previa.\n\n"
-    "El expediente GP-2026-0142 queda en trámite municipal.\n\n"
-    "Las obras de retiro lateral respetan la ordenanza local."
-)
-BODY_B = (
-    "# Ordenanza\n\n"
-    "La ordenanza ZON-2024-001 regula los retiros laterales de la edificación.\n\n"
-    "Ningun expediente de este documento figura en tramite."
-)
 LONG_BODY = "# Expediente largo GP-2026-0142\n\n" + "\n\n".join(
     f"## Sección {i}\n\n" + " ".join(f"tramite{i}palabra{j}" for j in range(40)) for i in range(80)
 )
@@ -112,49 +103,7 @@ NEWLY_HIT_IDENTIFIER_QUERIES = ("GP 2026/0142", "GP20260142")
 # Stage 1 INSERT text (before S11-014c): no search_vector_simple column, FTS in the chunk's own
 # language config (search_config = language_config_for, patched by _stage_legacy). The same text
 # as the S11-014d legacy test, so both suites build one legacy shape.
-LEGACY_INSERT_CHUNK_SQL = """
-INSERT INTO chunks (
-    id, tenant_id, document_id, document_version_id, index_generation_id, extraction_id,
-    ordinal, content, content_hash, page_start, page_end, section_path,
-    char_start, char_end, token_count, source_locator, language_config,
-    search_vector, identifier_vector
-) VALUES (
-    :id, :tenant_id, :document_id, :version_id, :generation_id, :extraction_id,
-    :ordinal, :content, :content_hash, :page_start, :page_end,
-    CAST(:section_path AS jsonb),
-    :char_start, :char_end, :token_count, CAST(:source_locator AS jsonb), :language_config,
-    to_tsvector(CAST(:search_config AS regconfig), :content),
-    to_tsvector('simple', :content)
-)
-"""
 # Stage 1 generation INSERT: no lexical_fingerprint column, so the value is NULL (S11-014e1).
-LEGACY_INSERT_GENERATION_SQL = """
-INSERT INTO index_generations (
-    id, tenant_id, document_id, document_version_id, job_id, claim_generation,
-    pipeline_fingerprint, embedding_profile_id, status
-) VALUES (
-    :id, :tenant_id, :document_id, :version_id, :job_id, :claim_generation,
-    :pipeline_fingerprint, :embedding_profile_id, 'BUILDING'
-)
-"""
-
-
-def _unit_vector(text: str) -> list[float]:
-    seed = int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
-    rng = random.Random(seed)
-    raw = [rng.uniform(-1.0, 1.0) for _ in range(1024)]
-    norm = math.sqrt(sum(x * x for x in raw))
-    return [x / norm for x in raw]
-
-
-class VaryingEmbedder(FakeEmbedder):
-    """Per-text unit vectors, same profile as the fake. Ordering checks only, not quality."""
-
-    def embed_documents(self, texts: Any) -> list[list[float]]:
-        return [_unit_vector(text) for text in texts]
-
-    def embed_query(self, query: str) -> list[float]:
-        return _unit_vector(query)
 
 
 class _Forbidden:
@@ -169,62 +118,6 @@ class _Forbidden:
             raise AssertionError(f"{name} must not be called by the refresh path")
 
         return _record
-
-
-class _CountingStore:
-    """Delegates to the real store and records every object call, to assert them exactly."""
-
-    def __init__(self, inner: ObjectStore) -> None:
-        self._inner = inner
-        self.calls: list[tuple[str, str]] = []
-
-    @contextmanager
-    def open_stream(self, key: str) -> Iterator[BinaryIO]:
-        self.calls.append(("open_stream", key))
-        with self._inner.open_stream(key) as stream:
-            yield stream
-
-    def put_stream(self, key: str, stream: Any, **kwargs: Any) -> Any:
-        self.calls.append(("put_stream", key))
-        return self._inner.put_stream(key, stream, **kwargs)
-
-    def __getattr__(self, name: str) -> Callable[..., Any]:
-        target = getattr(self._inner, name)
-
-        def _record(*args: Any, **kwargs: Any) -> Any:
-            self.calls.append((name, str(args[0]) if args else ""))
-            return target(*args, **kwargs)
-
-        return _record
-
-
-class _FaultyStore(_CountingStore):
-    """Like the counting store, but the read or the write fails with the given error."""
-
-    def __init__(
-        self,
-        inner: ObjectStore,
-        *,
-        read_error: Exception | None = None,
-        write_error: Exception | None = None,
-    ) -> None:
-        super().__init__(inner)
-        self._read_error = read_error
-        self._write_error = write_error
-
-    @contextmanager
-    def open_stream(self, key: str) -> Iterator[BinaryIO]:
-        self.calls.append(("open_stream", key))
-        if self._read_error is not None:
-            raise self._read_error
-        with self._inner.open_stream(key) as stream:
-            yield stream
-
-    def put_stream(self, key: str, stream: Any, **kwargs: Any) -> Any:
-        self.calls.append(("put_stream", key))
-        if self._write_error is not None:
-            raise self._write_error
-        return self._inner.put_stream(key, stream, **kwargs)
 
 
 @pytest.fixture
@@ -263,60 +156,6 @@ def _command(query: str, *, mode: str = "keyword") -> SearchCommand:
         version_scope="published",
         limit=50,
     )
-
-
-def _indexing(env: Env, embedder: object) -> IndexingService:
-    return IndexingService(
-        env.uow,
-        env.store,
-        RealTextParsingStep(),
-        TokenAwareChunker(WordTokenizer(), max_chunks=env.settings.max_chunks),
-        embedder,  # type: ignore[arg-type]
-        env.queue,
-        env.settings,
-        tokenizer_identity="fake-word-tokenizer-v1",
-    )
-
-
-def _stage_legacy(
-    env: Env,
-    monkeypatch: pytest.MonkeyPatch,
-    doc: Doc,
-    version: UUID,
-    *,
-    embedder: object | None = None,
-) -> Staged:
-    """Stage and publish one generation with the Stage 1 write shape, then restore the SQL."""
-    monkeypatch.setattr(indexing_repository, "_INSERT_GENERATION_SQL", LEGACY_INSERT_GENERATION_SQL)
-    monkeypatch.setattr(indexing_repository, "_INSERT_CHUNK_SQL", LEGACY_INSERT_CHUNK_SQL)
-    monkeypatch.setattr(indexing_repository, "lexical_config_for", language_config_for)
-    monkeypatch.setattr(indexing_repository, "identifier_rows_for_batch", lambda **_: [])
-    job = env.add_job(doc, version)
-    try:
-        lease = env.queue.claim("w-legacy", lease_seconds=300)
-        assert lease is not None and lease.job_id == job
-        receipt = _indexing(env, embedder or VaryingEmbedder()).stage(lease, lambda: False)
-    finally:
-        monkeypatch.undo()
-    staged = Staged(job, lease, receipt)
-    env.publish(staged)
-    return staged
-
-
-def _add_document(env: Env, tenant: str, body: str, *, title: str = "Expediente") -> Doc:
-    doc = env.new_document(tenant=tenant, owner=ALICE, title=title)
-    env.add_version(doc, data=body.encode("utf-8"))
-    return doc
-
-
-def _version_of(doc: Doc) -> UUID:
-    return doc.versions[-1]
-
-
-def _active(env: Env, version: UUID) -> UUID:
-    active = env.version(version)[1]
-    assert active is not None
-    return active
 
 
 def _chunk_rows(env: Env, generation_id: UUID) -> list[tuple[Any, ...]]:
@@ -399,57 +238,6 @@ def _position(env: Env, chunk_id: UUID) -> tuple[UUID, int]:
     return (version_id, int(ordinal))
 
 
-def _queue(env: Env, *, retry_now: bool = False) -> JobQueue:
-    """The environment queue, or one whose retries are due at once (uniform delay of zero)."""
-    if not retry_now:
-        return env.queue
-    return JobQueue(env.uow, uniform=lambda low, _high: low)
-
-
-def _handler(
-    env: Env,
-    *,
-    queue: JobQueue | None = None,
-    repository_factory: Callable[..., IndexingRepository] = IndexingRepository,
-    batch_size: int = 100,
-    pause: Any = None,
-    service_wrapper: Callable[[RefreshLexicalService], Any] | None = None,
-    store: Any = None,
-) -> RefreshLexicalHandler:
-    q = queue if queue is not None else env.queue
-    service: Any = RefreshLexicalService(
-        env.uow,
-        q,
-        env.settings,
-        store if store is not None else env.store,
-        repository_factory=repository_factory,
-        batch_size=batch_size,
-    )
-    if service_wrapper is not None:
-        service = service_wrapper(service)
-    return RefreshLexicalHandler(
-        service,
-        q,
-        publication=PublicationService(env.uow),
-        pause=pause if pause is not None else NoPause(),
-    )
-
-
-def _run_once(queue: JobQueue, handler: RefreshLexicalHandler) -> bool:
-    """One real scheduler cycle: claim, run the handler in its thread, record the outcome."""
-    scheduler = Scheduler(
-        queue,
-        KindDispatchHandler({JobKind.REFRESH_LEXICAL: handler}),
-        worker_id="w-refresh",
-        lease_seconds=300,
-        heartbeat_seconds=60.0,
-        stop=threading.Event(),
-        poll_seconds=0.01,
-        supervise_tick_seconds=0.01,
-    )
-    return scheduler.run_once()
-
-
 def _key_of(env: Env, generation_id: UUID) -> str:
     """The structured artifact key of a generation's extraction."""
     return str(
@@ -497,12 +285,10 @@ def _failed_generations(env: Env, version: UUID) -> list[UUID]:
     ]
 
 
-def _two_documents_one_legacy(
-    env: Env, monkeypatch: pytest.MonkeyPatch, tenant: str
-) -> tuple[Doc, Doc]:
+def _two_documents_one_legacy(env: Env, tenant: str) -> tuple[Doc, Doc]:
     """Document A is legacy and is refreshed below. Document B is current and must not change."""
     doc_a = _add_document(env, tenant, BODY_A, title="Obra")
-    _stage_legacy(env, monkeypatch, doc_a, _version_of(doc_a))
+    _stage_legacy(env, doc_a, _version_of(doc_a))
     doc_b = _add_document(env, tenant, BODY_B, title="Ordenanza")
     env.publish(env.stage_version(doc_b, _version_of(doc_b)))
     return doc_a, doc_b
@@ -511,13 +297,11 @@ def _two_documents_one_legacy(
 # -- the copy: content, vectors, lexical rows, publication -----------------------------------
 
 
-def test_refresh_copies_chunks_and_vectors_and_publishes_a_new_active_generation(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_refresh_copies_chunks_and_vectors_and_publishes_a_new_active_generation(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     chunk_count = staged.receipt.expected_chunk_count
 
@@ -582,13 +366,13 @@ def test_refresh_copies_chunks_and_vectors_and_publishes_a_new_active_generation
 
 
 def test_refresh_logs_job_ids_and_counts_but_no_content_titles_or_identifiers(
-    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    env: Env, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO)
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    _stage_legacy(env, monkeypatch, doc, version)
+    _stage_legacy(env, doc, version)
     env.add_job(doc, version, kind=REFRESH)
     caplog.clear()
 
@@ -600,12 +384,12 @@ def test_refresh_logs_job_ids_and_counts_but_no_content_titles_or_identifiers(
 
 
 def test_refresh_reads_the_source_artifact_once_writes_the_new_one_once_and_never_embeds(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+    env: Env,
 ) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     source_key = _key_of(env, source)
     job = env.add_job(doc, version, kind=REFRESH)
@@ -644,10 +428,10 @@ def test_refresh_reads_the_source_artifact_once_writes_the_new_one_once_and_neve
 
 
 def test_keyword_hits_after_refresh_are_a_superset_and_accent_and_identifier_queries_hit(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+    env: Env,
 ) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
-    doc_a, doc_b = _two_documents_one_legacy(env, monkeypatch, tenant)
+    doc_a, doc_b = _two_documents_one_legacy(env, tenant)
     version_a = _version_of(doc_a)
     version_b = _version_of(doc_b)
     identity = _identity(tenant)
@@ -675,10 +459,10 @@ def test_keyword_hits_after_refresh_are_a_superset_and_accent_and_identifier_que
 
 
 def test_semantic_ordering_after_refresh_matches_before_by_version_ordinal_and_score(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+    env: Env,
 ) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
-    doc_a, _doc_b = _two_documents_one_legacy(env, monkeypatch, tenant)
+    doc_a, _doc_b = _two_documents_one_legacy(env, tenant)
     version_a = _version_of(doc_a)
     identity = _identity(tenant)
     service = SearchService(
@@ -705,13 +489,11 @@ def test_semantic_ordering_after_refresh_matches_before_by_version_ordinal_and_s
 # -- batches and identifier placement -----------------------------------------------------
 
 
-def test_multi_batch_refresh_copies_every_chunk_in_ordinal_order(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_multi_batch_refresh_copies_every_chunk_in_ordinal_order(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, LONG_BODY, title="Expediente largo")
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     chunk_count = staged.receipt.expected_chunk_count
     batch = 2
@@ -757,13 +539,11 @@ def _crashing_repository(after_copies: int) -> Callable[..., IndexingRepository]
     return lambda session: _CrashingRepository(session)
 
 
-def test_worker_crash_mid_copy_keeps_the_active_generation_then_retry_publishes(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_worker_crash_mid_copy_keeps_the_active_generation_then_retry_publishes(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, LONG_BODY, title="Expediente largo")
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     chunk_count = staged.receipt.expected_chunk_count
     identity = _identity(tenant)
@@ -808,13 +588,11 @@ def test_worker_crash_mid_copy_keeps_the_active_generation_then_retry_publishes(
     assert _chunk_rows(env, new) == source_chunks_before
 
 
-def test_shutdown_between_batches_stops_the_copy_and_keeps_the_active_generation(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_shutdown_between_batches_stops_the_copy_and_keeps_the_active_generation(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, LONG_BODY, title="Expediente largo")
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     job = env.add_job(doc, version, kind=REFRESH)
     lease = env.queue.claim("w-1", lease_seconds=300)
@@ -838,12 +616,12 @@ def test_shutdown_between_batches_stops_the_copy_and_keeps_the_active_generation
 
 
 def test_lease_stolen_before_publish_is_denied_and_the_active_generation_is_untouched(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+    env: Env,
 ) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     job = env.add_job(doc, version, kind=REFRESH)
     version_before = env.version(version)
@@ -889,13 +667,11 @@ def test_lease_stolen_before_publish_is_denied_and_the_active_generation_is_unto
     )
 
 
-def test_publication_guard_denies_a_changed_active_generation_and_writes_nothing(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_publication_guard_denies_a_changed_active_generation_and_writes_nothing(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     env.add_job(doc, version, kind=REFRESH)
     lease = env.queue.claim("w-guard", lease_seconds=300)
@@ -925,12 +701,12 @@ def test_publication_guard_denies_a_changed_active_generation_and_writes_nothing
 
 
 def test_handler_maps_a_changed_source_to_refresh_source_changed_and_keeps_the_active_generation(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+    env: Env,
 ) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    staged = _stage_legacy(env, monkeypatch, doc, version)
+    staged = _stage_legacy(env, doc, version)
     source = staged.receipt.generation_id
     job = env.add_job(doc, version, kind=REFRESH)
     version_before = env.version(version)
@@ -1007,13 +783,13 @@ def test_lease_lost_at_the_first_fenced_step_writes_nothing(env: Env) -> None:
     assert _generations_of(env, version) == generations
 
 
-def test_source_of_another_tenant_is_never_read(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_source_of_another_tenant_is_never_read(env: Env) -> None:
     tenant_a = f"tenant-a-{uuid4().hex[:8]}"
     tenant_b = f"tenant-b-{uuid4().hex[:8]}"
     doc_a = _add_document(env, tenant_a, BODY_A)
-    _stage_legacy(env, monkeypatch, doc_a, _version_of(doc_a))
+    _stage_legacy(env, doc_a, _version_of(doc_a))
     doc_b = _add_document(env, tenant_b, BODY_B)
-    staged_b = _stage_legacy(env, monkeypatch, doc_b, _version_of(doc_b))
+    staged_b = _stage_legacy(env, doc_b, _version_of(doc_b))
     b_before = env.snapshot(tenant_b)
 
     captured: list[Any] = []
@@ -1042,14 +818,14 @@ def test_source_of_another_tenant_is_never_read(env: Env, monkeypatch: pytest.Mo
 
 
 def test_forged_lease_naming_another_tenants_version_is_refused_without_reading_it(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+    env: Env,
 ) -> None:
     tenant_a = f"tenant-a-{uuid4().hex[:8]}"
     tenant_b = f"tenant-b-{uuid4().hex[:8]}"
     doc_a = _add_document(env, tenant_a, BODY_A)
-    _stage_legacy(env, monkeypatch, doc_a, _version_of(doc_a))
+    _stage_legacy(env, doc_a, _version_of(doc_a))
     doc_b = _add_document(env, tenant_b, BODY_B)
-    staged_b = _stage_legacy(env, monkeypatch, doc_b, _version_of(doc_b))
+    staged_b = _stage_legacy(env, doc_b, _version_of(doc_b))
     source_b = staged_b.receipt.generation_id
 
     env.add_job(doc_a, _version_of(doc_a), kind=REFRESH)
@@ -1086,13 +862,11 @@ def test_extraction_read_of_a_freshly_indexed_version_returns_its_blocks(env: En
     assert record.blocks.items
 
 
-def test_extraction_read_of_a_refreshed_version_returns_the_same_blocks(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_extraction_read_of_a_refreshed_version_returns_the_same_blocks(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    source = _stage_legacy(env, monkeypatch, doc, version).receipt.generation_id
+    source = _stage_legacy(env, doc, version).receipt.generation_id
     before = _extraction_read(env, doc, version, tenant)
     env.add_job(doc, version, kind=REFRESH)
     assert _run_once(env.queue, _handler(env)) is True
@@ -1107,13 +881,11 @@ def test_extraction_read_of_a_refreshed_version_returns_the_same_blocks(
     ]
 
 
-def test_refreshed_extraction_has_its_own_key_under_the_new_generation(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_refreshed_extraction_has_its_own_key_under_the_new_generation(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    source = _stage_legacy(env, monkeypatch, doc, version).receipt.generation_id
+    source = _stage_legacy(env, doc, version).receipt.generation_id
     env.add_job(doc, version, kind=REFRESH)
     assert _run_once(env.queue, _handler(env)) is True
     new = _active(env, version)
@@ -1128,13 +900,11 @@ def test_refreshed_extraction_has_its_own_key_under_the_new_generation(
     assert env.store.stat(new_key).key == new_key
 
 
-def test_a_missing_source_artifact_refuses_the_refresh_and_creates_no_generation(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_missing_source_artifact_refuses_the_refresh_and_creates_no_generation(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    source = _stage_legacy(env, monkeypatch, doc, version).receipt.generation_id
+    source = _stage_legacy(env, doc, version).receipt.generation_id
     env.store.delete(_key_of(env, source))
     job = env.add_job(doc, version, kind=REFRESH)
     generations = _generations_of(env, version)
@@ -1146,13 +916,11 @@ def test_a_missing_source_artifact_refuses_the_refresh_and_creates_no_generation
     assert _active(env, version) == source
 
 
-def test_a_corrupt_source_artifact_refuses_the_refresh(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_corrupt_source_artifact_refuses_the_refresh(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    source = _stage_legacy(env, monkeypatch, doc, version).receipt.generation_id
+    source = _stage_legacy(env, doc, version).receipt.generation_id
     key = _key_of(env, source)
     env.store.delete(key)
     data = b"{not an artifact"
@@ -1173,13 +941,11 @@ def test_a_corrupt_source_artifact_refuses_the_refresh(
     assert _active(env, version) == source
 
 
-def test_a_store_outage_reading_the_source_is_retryable_and_creates_nothing(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_store_outage_reading_the_source_is_retryable_and_creates_nothing(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    source = _stage_legacy(env, monkeypatch, doc, version).receipt.generation_id
+    source = _stage_legacy(env, doc, version).receipt.generation_id
     job = env.add_job(doc, version, kind=REFRESH)
     generations = _generations_of(env, version)
     store = _FaultyStore(env.store, read_error=StorageUnavailable("store is down"))
@@ -1191,13 +957,11 @@ def test_a_store_outage_reading_the_source_is_retryable_and_creates_nothing(
     assert _active(env, version) == source
 
 
-def test_a_store_outage_writing_the_new_artifact_marks_the_generation_failed(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_store_outage_writing_the_new_artifact_marks_the_generation_failed(env: Env) -> None:
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, BODY_A)
     version = _version_of(doc)
-    source = _stage_legacy(env, monkeypatch, doc, version).receipt.generation_id
+    source = _stage_legacy(env, doc, version).receipt.generation_id
     job = env.add_job(doc, version, kind=REFRESH)
     store = _FaultyStore(env.store, write_error=StorageUnavailable("write refused"))
 
@@ -1211,13 +975,13 @@ def test_a_store_outage_writing_the_new_artifact_marks_the_generation_failed(
 
 
 def test_a_failed_claim_that_wrote_its_artifact_is_cleaned_by_the_reconciler(
-    env: Env, monkeypatch: pytest.MonkeyPatch, owner_dsn: str
+    env: Env, owner_dsn: str
 ) -> None:
     """The orphan rule: an object under a FAILED generation's prefix is removed by the sweep."""
     tenant = f"tenant-{uuid4().hex[:10]}"
     doc = _add_document(env, tenant, LONG_BODY, title="Expediente largo")
     version = _version_of(doc)
-    source = _stage_legacy(env, monkeypatch, doc, version).receipt.generation_id
+    source = _stage_legacy(env, doc, version).receipt.generation_id
     source_key = _key_of(env, source)
     queue = _queue(env, retry_now=True)
     job = env.add_job(doc, version, kind=REFRESH)

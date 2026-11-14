@@ -32,9 +32,7 @@ from dkms.domain.jobs import JobLease
 from dkms.main import create_app
 from dkms.ports.embeddings import EmbeddingUnavailable
 from dkms.telemetry.metrics import AUDIT_WRITE_FAILURES_TOTAL, JOBS_GAUGE, SEARCH_FAILURES_TOTAL
-from integration.helpers_indexing import Doc, db_engine  # noqa: F401
-from integration.helpers_indexing import Env as IndexEnv
-from integration.test_audit_028b1 import (  # noqa: F401
+from integration.helpers_audit import (  # noqa: F401
     ALICE,
     BOB,
     SECRET_TITLE,
@@ -42,9 +40,11 @@ from integration.test_audit_028b1 import (  # noqa: F401
     env,
     owner,
 )
-from integration.test_audit_028b1 import (
+from integration.helpers_audit import (
     Env as HttpEnv,
 )
+from integration.helpers_indexing import Doc, db_engine  # noqa: F401
+from integration.helpers_indexing import Env as IndexEnv
 
 pytestmark = pytest.mark.integration
 

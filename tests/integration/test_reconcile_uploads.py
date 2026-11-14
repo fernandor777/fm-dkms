@@ -656,14 +656,21 @@ def test_malformed_and_foreign_keys_are_never_deleted(env: Env) -> None:
 
 
 def test_uploader_that_finalizes_before_the_sweep_locks_is_left_intact(env: Env) -> None:
-    """(a) The upload commits first; the sweep then finds COMMITTED and skips."""
+    """(a) The upload commits first; the sweep then finds COMMITTED and skips.
+
+    Order: the row expires, the sweep scans it as a candidate, and only then does the uploader
+    commit. The uploader waits for the scan (``scanned``), because a commit before the scan would
+    leave the sweep with no candidate at all. The sweep then reaches its lock step after the
+    commit, as the test name says. The asserted outcome is unchanged.
+    """
     tenant = _tenant()
     key = "race-commit-0001"
-    expired, uploader_done = threading.Event(), threading.Event()
+    expired, scanned, uploader_done = threading.Event(), threading.Event(), threading.Event()
 
     def expire_after_put() -> None:
         env.set_lease(tenant, key, "-2 hours")
         expired.set()
+        scanned.wait(timeout=60)
 
     def uploader() -> AcceptedUpload:
         try:
@@ -675,6 +682,7 @@ def test_uploader_that_finalizes_before_the_sweep_locks_is_left_intact(env: Env)
     assert expired.wait(timeout=60)
 
     def wait_for_uploader(_operation_id: UUID) -> None:
+        scanned.set()
         uploader_done.wait(timeout=60)
 
     report = env.sweep(apply=True, hooks=ReconcileHooks(before_lock=wait_for_uploader))

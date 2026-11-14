@@ -34,8 +34,8 @@ from dkms.telemetry.metrics import DEAD_JOBS_TOTAL
 from dkms.worker.dispatch import KindDispatchHandler
 from dkms.worker.refresh_lexical import RefreshLexicalHandler
 from dkms.worker.scheduler import Scheduler
-from integration import test_job_queue as queue_harness
-from integration.test_job_queue import Harness, Seed, _run_threads
+from integration import helpers_queue as queue_harness
+from integration.helpers_queue import Harness, Seed, _run_threads
 
 # The ``h`` fixture (a fresh migrated database per test) is shared with test_job_queue.
 h = queue_harness.h

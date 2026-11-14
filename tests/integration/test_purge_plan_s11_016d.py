@@ -55,7 +55,7 @@ from dkms.domain import audit
 from dkms.domain.documents import ValidatedUpload
 from dkms.ports.object_store import ObjectStore
 from integration.helpers_indexing import Doc, Env, Staged, db_engine  # noqa: F401
-from integration.test_refresh_lexical_s11_014e3 import (  # noqa: F401
+from integration.helpers_refresh_lexical import (  # noqa: F401
     REFRESH,
     _handler,
     _run_once,
@@ -292,10 +292,9 @@ def _build_world(
 
     # Version 2: staged in the Stage 1 shape, then copied by the REFRESH_LEXICAL path.
     v2 = env.add_version(doc, data=BODY_2)
-    # _stage_legacy calls monkeypatch.undo(), which would also undo the DKMS_* environment that
-    # cli_env set. It gets its own context, so the CLI environment of the test is untouched.
-    with pytest.MonkeyPatch.context() as legacy:
-        staged_v2 = _stage_legacy(env, legacy, doc, v2)
+    # _stage_legacy patches the Stage 1 SQL in its own MonkeyPatch context, so the DKMS_*
+    # environment that cli_env set is untouched.
+    staged_v2 = _stage_legacy(env, doc, v2)
     legacy_generation = staged_v2.receipt.generation_id
     env.add_job(doc, v2, kind=REFRESH)
     assert _run_once(env.queue, _handler(env)) is True

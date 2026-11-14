@@ -17,7 +17,7 @@ from sqlalchemy.engine import Engine, make_url
 from dkms.adapters.db.session import build_sessionmaker
 from dkms.application.reindex_service import ReindexService
 from dkms.config import Settings
-from integration.test_worker_pipeline_e2e import WorkerRun  # noqa: F401
+from integration.helpers_worker_pipeline import WorkerRun  # noqa: F401
 
 pytestmark = pytest.mark.ml
 

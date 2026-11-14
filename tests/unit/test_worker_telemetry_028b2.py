@@ -20,7 +20,7 @@ from dkms.application.job_queue import LeaseLost
 from dkms.domain.jobs import JobLease
 from dkms.telemetry.metrics import LEASE_LOST_TOTAL, flat_snapshot
 from dkms.worker.handlers import RetryableJobError, TerminalJobError
-from unit.test_worker_scheduler import (  # noqa: F401
+from unit.helpers_scheduler import (  # noqa: F401
     BOUND,
     FakeClock,
     FakeQueue,

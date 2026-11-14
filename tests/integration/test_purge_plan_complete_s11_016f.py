@@ -66,7 +66,7 @@ from dkms.main import create_app
 from dkms.ports.object_store import ObjectStore, StorageUnavailable
 from integration.conftest import drop_database, with_driver
 from integration.helpers_indexing import Env, Staged
-from integration.test_refresh_lexical_s11_014e3 import (
+from integration.helpers_refresh_lexical import (
     LEGACY_INSERT_CHUNK_SQL,
     LEGACY_INSERT_GENERATION_SQL,
     VaryingEmbedder,
