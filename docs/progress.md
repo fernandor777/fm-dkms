@@ -587,3 +587,10 @@ OPEN (not claimed passed): the real-model Recall@10-vs-Stage-1 gate and per-quer
 Known: eval mypy has 16 pre-existing errors (make check covers src only); API caps version_ids at 20, history queries list the 10 Stage 1 versions; GP-form tie group rule in exact-ID gate.
 Validation: make check 0; make test-unit 2614 passed; make test-integration 0 (1012 passed); make repo-checks 8/8. Not run: make test-e2e, make verify.
 Next: S11-015a (migration 0010; backlog doc renumbering 0010/0011).
+
+Issue: S11-015a — Status: ACCEPTED (driver reviewed the 0010 SQL, grants and downgrade)
+Files: migrations/{sql,versions}/0010_validity_relations.*, checksums.json (20 entries), tests/integration/test_migration_0010.py (25), ADR-014 addendum, backlog renumbering (0010 validity, 0011 purge). HEAD_REVISION pins in test_migration_0001..0009 and conftest moved to 0010; test_migration_0007 snapshot() now selects the 16 0001 document columns; test_migration_0009 targets its own revision instead of head.
+Behaviour: documents.valid_from/valid_to + ck_documents_valid_range; dkms_runtime gets UPDATE on those two columns only; document_relations with composite tenant FKs, no-self CHECK, PK, target index, runtime SELECT/INSERT/DELETE (no UPDATE). Downgrade never refuses and loses all relations and validity dates (documented).
+Open for S11-015b/c: ORM models for the new columns/table (plus ORM-vs-DB column test); no no-update trigger on relations (grants only).
+Validation: make check 0; make test-unit 2614 passed; make test-integration 0 (1037 passed); make repo-checks 8/8; checksums --check 0. Not run: make test-e2e, mutation probes.
+Next: S11-015b (currency block and stale_result_count).

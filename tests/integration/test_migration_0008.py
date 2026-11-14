@@ -60,9 +60,10 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-# Head moved to 0009 (S11-014e1). The 0008 assertions below hold at any head at or above 0008,
-# because 0009 only adds a nullable column and its own trigger.
-HEAD_REVISION = "0009_generation_lexical_fp"
+# Head moved to 0010 (S11-015a). The 0008 assertions below hold at any head at or above 0008,
+# because 0009 adds a nullable column and its trigger, and 0010 adds two nullable columns and a
+# table.
+HEAD_REVISION = "0010_validity_relations"
 PREVIOUS_REVISION = "0007_collection_visibility"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]
 Conn = psycopg.Connection[Any]

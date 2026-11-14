@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0009_generation_lexical_fp"
+HEAD_REVISION = "0010_validity_relations"
 PREVIOUS_REVISION = "0006_upload_idempotency"
 INDEX_NAME = "ix_collections_tenant_visibility_listing"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]
@@ -117,7 +117,13 @@ def snapshot(dsn: str) -> dict[str, list[tuple[Any, ...]]]:
             "collection_documents": conn.execute(
                 "SELECT * FROM collection_documents ORDER BY tenant_id, collection_id, document_id"
             ).fetchall(),
-            "documents": conn.execute("SELECT * FROM documents ORDER BY id").fetchall(),
+            # The 0001 column set. 0010 adds valid_from and valid_to; they are not part of the
+            # rows this migration must leave alone, so they are not selected (S11-015a).
+            "documents": conn.execute(
+                "SELECT id, tenant_id, owner_user_id, title, description, doc_type, language, "
+                "metadata, visibility, lifecycle_status, current_version_id, search_version_id, "
+                "row_revision, created_by, created_at, updated_at FROM documents ORDER BY id"
+            ).fetchall(),
             "versions": conn.execute("SELECT * FROM document_versions ORDER BY id").fetchall(),
         }
 

@@ -32,7 +32,7 @@ from dkms.config import Settings
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = REPO_ROOT / "alembic.ini"
 REQUIRED_ENV = ("DKMS_TEST_DATABASE_URL", "DKMS_TEST_RUNTIME_DATABASE_URL")
-HEAD_REVISION = "0009_generation_lexical_fp"
+HEAD_REVISION = "0010_validity_relations"
 
 
 @dataclass(frozen=True)

@@ -51,7 +51,9 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0009_generation_lexical_fp"
+# Head moved to 0010 (S11-015a). The assertions here describe the 0009 state, so every upgrade in
+# this module targets THIS_REVISION explicitly instead of head.
+THIS_REVISION = "0009_generation_lexical_fp"
 PREVIOUS_REVISION = "0008_lexical_search"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]
 Conn = psycopg.Connection[Any]
@@ -417,9 +419,9 @@ def test_populated_0008_upgrade_keeps_every_row_and_leaves_existing_fingerprints
     before = snapshot(empty_db.migrator_dsn)
     assert len(before["generations"]) == 4
 
-    upgrade = run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", "head")
+    upgrade = run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", THIS_REVISION)
     assert upgrade.returncode == 0, upgrade.stderr
-    assert current_versions(empty_db.migrator_dsn) == [HEAD_REVISION]
+    assert current_versions(empty_db.migrator_dsn) == [THIS_REVISION]
 
     assert snapshot(empty_db.migrator_dsn) == before
     values = lexical_values(empty_db.migrator_dsn)
@@ -641,7 +643,7 @@ def test_migrator_cannot_fill_the_column_of_a_legacy_null_ready_generation(
         run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", PREVIOUS_REVISION).returncode == 0
     )
     seeded = seed_populated(empty_db, post_0009=False)
-    assert run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", "head").returncode == 0
+    assert run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", THIS_REVISION).returncode == 0
     legacy = seeded["ready_a"]
     refused(
         empty_db.migrator_dsn,
@@ -765,7 +767,7 @@ def test_orm_mapping_matches_the_database_column(migrated_db: DatabaseTarget) ->
 def test_downgrade_on_a_populated_database_drops_only_the_column_and_its_guard(
     empty_db: DatabaseTarget, run_alembic: RunAlembic
 ) -> None:
-    assert run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", "head").returncode == 0
+    assert run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", THIS_REVISION).returncode == 0
     seed_populated(empty_db, post_0009=True)
     before = snapshot(empty_db.migrator_dsn)
     assert len(before["generations"]) == 4
@@ -805,7 +807,7 @@ def test_upgrade_downgrade_upgrade_round_trip_keeps_every_row(
         run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", PREVIOUS_REVISION).returncode == 0
     )
     seed_populated(empty_db, post_0009=False)
-    assert run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", "head").returncode == 0
+    assert run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", THIS_REVISION).returncode == 0
     seed_populated(empty_db, post_0009=True)
     before = snapshot(empty_db.migrator_dsn)
 
@@ -813,9 +815,9 @@ def test_upgrade_downgrade_upgrade_round_trip_keeps_every_row(
     assert downgrade.returncode == 0, downgrade.stderr
     assert snapshot(empty_db.migrator_dsn) == before
 
-    again = run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", "head")
+    again = run_alembic(empty_db.migrator_sqlalchemy_url, "upgrade", THIS_REVISION)
     assert again.returncode == 0, again.stderr
-    assert current_versions(empty_db.migrator_dsn) == [HEAD_REVISION]
+    assert current_versions(empty_db.migrator_dsn) == [THIS_REVISION]
     assert snapshot(empty_db.migrator_dsn) == before
     # The values were dropped with the column, so every generation is NULL (stale) again.
     values = lexical_values(empty_db.migrator_dsn)
@@ -838,7 +840,7 @@ def test_offline_sql_emission_contains_the_column_and_the_guard(
     emitted = run_alembic(
         empty_db.migrator_sqlalchemy_url,
         "upgrade",
-        f"{PREVIOUS_REVISION}:{HEAD_REVISION}",
+        f"{PREVIOUS_REVISION}:{THIS_REVISION}",
         "--sql",
     )
     assert emitted.returncode == 0, emitted.stderr

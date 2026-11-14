@@ -393,3 +393,46 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   limit and waves; source fingerprint and run key; guarded insert and run-key conflict with the classification
   bypassed; audit per tenant and wave; no identifiers in output; status counts; the end-to-end refresh through the
   real worker handler, then a quiet second enqueue).
+
+## Addendum (S11-015a): legal validity columns and document_relations, migration 0010
+
+- **Revision.** `0010_validity_relations` (`migrations/sql/0010_validity_relations.sql`, executed by
+  `migrations/versions/0010_validity_relations.py`), down_revision `0009_generation_lexical_fp`. Renumbered from the
+  Stage 1.1 draft name "0008" (see the S11-014a and S11-014e1 addenda).
+- **Documents validity (additive, nullable).** `documents.valid_from date NULL` and `documents.valid_to date NULL`,
+  with CHECK `ck_documents_valid_range`: `valid_to IS NULL OR valid_from IS NULL OR valid_to >= valid_from`. They
+  describe the instrument (entry into force and repeal), not the file revision. No default, so no rewrite; existing
+  documents keep NULL, which means "validity not recorded". There is no backfill.
+- **Mutability (grants only, no trigger).** `dkms_runtime` gets `UPDATE (valid_from, valid_to)` on `documents`, the
+  same column-level pattern as `visibility` (0007) and `row_revision` (0001). No other documents grant changes. The
+  range CHECK also applies to runtime writes. The application writes these fields with `row_revision` and audit
+  (S11-015c).
+- **document_relations (DKMS-015).** Columns `tenant_id`, `source_document_id`, `target_document_id`, `relation_type`
+  (CHECK: `SUPERSEDES`, `AMENDS`, `REPEALS`, `RELATED`), `effective_date date NULL`, `created_by text`,
+  `created_at timestamptz`. Primary key `(tenant_id, source_document_id, target_document_id, relation_type)`. Composite
+  foreign keys `(tenant_id, source_document_id)` and `(tenant_id, target_document_id)` reference
+  `documents (tenant_id, id)`, so a relation cannot cross tenants. That unique key already exists (`uq_documents_tenant_id`,
+  0001), so no constraint was added to `documents`. `ck_document_relations_no_self` refuses `source = target`. Index
+  `ix_document_relations_target (tenant_id, target_document_id, relation_type)` serves the incoming-relation lookup.
+- **Privileges.** `dkms_runtime` gets SELECT, INSERT and DELETE on `document_relations`. There is no UPDATE grant, so a
+  relation is created or removed, never edited. Nothing is granted to PUBLIC. Relations never grant access; the read and
+  write rules (S11-015c, S11-015d) are enforced by the application.
+- **No trigger on document_relations.** Unlike `collection_documents` (0002), the table has no no-update trigger. The
+  runtime cannot UPDATE through its grants. The migrator can, as for every table it owns. This is a deliberate
+  difference that the driver may reverse.
+- **Downgrade never refuses, and it LOSES DATA (decision 6: reversible, with data loss, S11-015a).** The downgrade drops the
+  `document_relations` table, so every relation row is deleted, and drops `valid_from` and `valid_to`, so every stored
+  validity date is deleted. Both are user-entered legal metadata, not derived values and not originals. Nothing else
+  depends on them. Originals, document versions, the other document columns, chunks, generations, jobs and
+  extensions are untouched. Unlike 0009, whose dropped values are rebuilt by the backfill, this loss cannot be rebuilt
+  by the system. An operator who needs the data must take a backup before the downgrade. A later upgrade starts with
+  empty relations and NULL validity dates. Rolling back after data entry is therefore roll-forward or restore from
+  backup. This addendum is the only record of that rule; the runbook does not yet mention 0010 (not in S11-015a scope).
+- **Tests.** `tests/integration/test_migration_0010.py` (real PostgreSQL): populated 0009 upgrade keeps every row; the
+  range CHECK and the runtime's write under it; self, cross-tenant, unknown-document, duplicate-key and type
+  refusals; runtime INSERT, SELECT and DELETE without UPDATE; exact documents UPDATE grant set; downgrade with
+  relations present keeps documents and the 0009 objects; upgrade, downgrade, upgrade round trip with the documented
+  loss; offline SQL emission. The HEAD pins in the other migration test modules moved to `0010_validity_relations`.
+  The 0009 test module pins its own revision where it asserts the 0009 state.
+- **Not in this addendum.** No ORM mapping for the new columns or table, no API, schema, OpenAPI, search or read
+  predicate change, no relation or validity endpoint. Those belong to S11-015b to S11-015d.

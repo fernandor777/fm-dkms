@@ -42,7 +42,7 @@ Ticket header (task packet) fields: ID, depends-on, worker, allowed files, contr
 
 ## Order
 S11-000 → S11-001 → 012 → 013 → 011 → 014 → 015 → 016 → 017.
-(Design lets 011 run parallel with 012; with one writer at a time we serialize. Migrations 0005 gen, 0006 visibility, 0007 lexical, 0008 validity/relations, 0009 purge columns.)
+(Design lets 011 run parallel with 012; with one writer at a time we serialize. Migrations 0005 gen, 0006 visibility, 0007 collection visibility, 0008 lexical, 0009 generation lexical fingerprint, 0010 validity/relations, 0011 purge columns.)
 
 ## Tickets
 
@@ -103,7 +103,7 @@ Status: NOT STARTED
 ### S11-015 Currency and legal validity
 
 Status: NOT STARTED
-- a. Migration `0008`: `documents.valid_from/valid_to` + check, `document_relations` (+composite FKs, no self-relation). **Haiku high**.
+- a. Migration `0010`: `documents.valid_from/valid_to` + check, `document_relations` (+composite FKs, no self-relation). **Haiku high**.
 - b. Currency block + `stale_result_count` in search and document GET (join on `current_version_id` status; schema DTOs in `api/schemas`). **Haiku high**; driver reviews join cost.
 - c. Endpoints: PATCH validity (`If-Match`, 422 on bad range), relations create/list/delete (read on both, write on source), audit events. **Haiku high**.
 - d. `legally_superseded` computed only through documents the caller can read (never leaks). **Haiku high**, **[ADV]** on predicate shape if the first attempt fails review.
@@ -114,7 +114,7 @@ Status: NOT STARTED
 
 Status: NOT STARTED
 - a. Data inventory `docs/data-inventory.md`: every table, object prefix (originals and derived use different roots, `originals/…` and `derived/…`), log stream, cache, metric; each with its `document_id` locator. **Haiku high** (driver reviews completeness against a DB and bucket scan).
-- b. Migration `0009`: `purge_state`, `legal_hold`; add `purge_state IS NULL` to `document_read_predicate` and every direct reader. **Haiku high**; driver reviews predicate.
+- b. Migration `0011`: `purge_state`, `legal_hold`; add `purge_state IS NULL` to `document_read_predicate` and every direct reader. **Haiku high**; driver reviews predicate.
 - c. Fix findings from (a): audit/log content leaks, `upload_operations.result_body` titles, cache keying. Scope set after (a). Worker per finding size.
 - d. `dkms purge-plan <document_id>` CLI beside `cli/reconcile.py` (read-only, lists DB rows and objects). **Haiku high**; independent verification scan in tests.
 - e. Backup-retention window doc, ADR-015 (crypto-shredding decision point, proposal) — **[ADV]** Opus drafts, driver finalizes.
