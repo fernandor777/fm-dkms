@@ -104,6 +104,10 @@ services:
       DKMS_TEST_S3_REGION: us-east-1
       DKMS_TEST_S3_ACCESS_KEY_ID: dkms-test-only
       DKMS_TEST_S3_SECRET_ACCESS_KEY: dkms-test-only
+    # S11-016a: the data-inventory test reads docs/data-inventory.md (the test image copies tests/
+    # only). One read-only file; nothing else from docs/ is mounted.
+    volumes:
+      - ./docs/data-inventory.md:/app/docs/data-inventory.md:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

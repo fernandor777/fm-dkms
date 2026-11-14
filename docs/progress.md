@@ -634,3 +634,12 @@ Not run: p95 and EXPLAIN of the legally_superseded EXISTS (the ADR-014 planner n
 Validation: make check 0; make test-unit 2764 passed; make test-integration 0 (1125 passed); make repo-checks 8/8.
 S11-015 (a-f) complete except the backlogged performance gate.
 Next: S11-016a (data inventory).
+
+Issue: S11-016a — Status: ACCEPTED (audit only; no production code changed)
+Files: docs/data-inventory.md (17 tables, 190 columns, object roots, log streams, caches, metrics, backups, 29 ranked findings: High 4, Medium 13, Low 5, Info 7), tests/integration/test_data_inventory_s11_016a.py (3: schema table and column set equals the doc, object-key symbols equal the doc; negative probes by the worker fail as expected), compose.test.yaml (one read-only bind mount of the inventory file into the test service, driver accepted).
+High findings: F-01 unhandled DB error prints SQLAlchemy bind values (title, metadata) on uvicorn.error (reproduced; fix hide_parameters, S11-016c); F-02 READY generations, chunks, extractions cannot be deleted (triggers; runtime has no DELETE on 10 tables); F-03 title and original_filename are NOT NULL, immutable, so no tombstone; F-04 upload_operations keeps unsalted SHA-256 over title and metadata, is never deleted; design 3c names a non-existent idempotency_keys.
+Driver scoping decision: F-02, F-03, F-04 are purge-EXECUTION obstacles (Stage 2). S11-016b stays at purge_state, legal_hold and the read predicates; the obstacles go into ADR-015 (S11-016e) as decisions for Stage 2, not into 0011.
+Routing: 016b F-19 optional only; 016c F-01, F-05, F-06, F-07, F-12, F-16, F-18, F-20; 016d as-built prefixes, derived_document_prefix (F-08), title copies (F-15), upload_operations and processing_jobs in the plan; 016e F-09, F-10, F-13, F-14, F-17 and the errata (design prefix tenants/<t>/documents/<id> is wrong, as-built originals/ and derived/).
+Not run: bucket scan (no populated bucket), nginx error log (needs gateway image), real deployment versioning, backups, WAL, replicas, e2e log scan (S11-016f).
+Validation: make check 0; make test-unit 2764 passed; make test-integration 0 (1128 passed); make repo-checks 8/8.
+Next: S11-016b (migration 0011).
