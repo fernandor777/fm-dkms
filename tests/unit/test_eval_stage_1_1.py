@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -456,7 +457,44 @@ def test_baseline_real_model_provenance_matches_the_mvp_031_report() -> None:
     assert recorded["recall_at_5"] == report["metrics"]["overall"]["recall_at_5"]
     assert recorded["scored_query_count"] == report["metrics"]["overall"]["scored_query_count"]
     assert recorded["recall_at_10"] is None  # not recorded by the MVP-031 run
-    assert stage_1_1.baseline_for_scope(raw, stage_1_1.SCOPE_REAL_MODEL_FULL) is None
+
+
+def test_real_model_full_entry_is_pinned_to_the_committed_corpus_and_scored_queries() -> None:
+    """S11-017e: the measured real-model Stage 1 entry matches today's corpus and queries.
+
+    A changed corpus, query set or query version makes the gate not evaluable by design, so this
+    test fails first and names the stale part. The values themselves are not re-derived here.
+    """
+    corpus, queries = _committed()
+    raw = json.loads(COMMITTED_BASELINE.read_text(encoding="utf-8"))
+    entry = stage_1_1.baseline_for_scope(raw, stage_1_1.SCOPE_REAL_MODEL_FULL)
+    assert entry is not None
+    manifest_sha = json.loads(COMMITTED_MANIFEST.read_text(encoding="utf-8"))["corpus_sha256"]
+    assert entry.corpus_sha256 == manifest_sha == corpus.corpus_sha256
+    scored = frozenset(q.id for q in queries if q.relevant)
+    assert len(scored) == 74
+    assert entry.query_ids == scored
+    assert set(entry.hit_at_10) == scored
+    assert all(isinstance(hit, bool) for hit in entry.hit_at_10.values())
+    # Every scored query has one labelled version, so Recall@10 is the share of hits.
+    assert all(len(q.relevant) == 1 for q in queries if q.relevant)
+    assert entry.recall_at_10 == round(sum(entry.hit_at_10.values()) / len(scored), 6)
+
+    raw_entry = raw["measurements"]["real_model_full"]
+    assert raw_entry["scope"] == stage_1_1.SCOPE_REAL_MODEL_FULL
+    queries_raw = json.loads(COMMITTED_QUERIES.read_text(encoding="utf-8"))
+    assert raw_entry["queries_version"] == queries_raw["queries_version"]
+    assert raw_entry["query_ids"] == sorted(scored)
+    provenance = raw_entry["provenance"]
+    assert provenance["commit"] == "f05e781"
+    assert provenance["scored_query_count"] == 74
+    assert provenance["harness_adaptations"] == []
+    assert provenance["corpus_sha256_source"] == "eval/corpus/manifest.json"
+    models_path = REPO_ROOT / "models" / "manifest.json"
+    manifest_models = json.loads(models_path.read_text(encoding="utf-8"))
+    assert provenance["model_revision"] == manifest_models["model"]["revision"]
+    assert provenance["model_id"] == manifest_models["model"]["id"]
+    assert date.fromisoformat(provenance["measured_on"])
 
 
 def test_overall_aggregate_reports_recall_at_10_next_to_recall_at_5() -> None:

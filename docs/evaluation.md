@@ -73,10 +73,17 @@ Stage 1 reference (`eval/baseline_stage1.json`). The MVP-031 report (`docs/evalu
 records Recall@5 = 1.00 and the per-query hits of 29 scored queries; it does **not** record
 Recall@10. So:
 
-- real-model Stage 1 Recall@10 is not recorded: the runner's `recall_at_10_not_below_stage_1` and
-  `english_regression` gates are **not evaluable** (passed = null) and the run fails closed until a
-  real-model Stage 1 Recall@10 and per-query results are measured and recorded under the
-  `real_model_full` scope;
+- real-model scope `real_model_full` (S11-017e): the Stage 1 code (commit f05e781, extracted with
+  `git archive` outside the repository) was run through the same runner on the same 35-document
+  corpus, the same 74 scored queries and the real BGE-M3 (pinned revision) and parsers. Its measured
+  Recall@10 is **0.783784** (58 of 74 scored queries hit at top 10), with the per-query `hit_at_10`
+  values in the entry, which carries its own provenance block. The runner's
+  `recall_at_10_not_below_stage_1` and `english_regression` gates use it and are evaluated (both pass
+  on the current code, see the real-model run below). The entry is pinned to the corpus sha256 and
+  the scored query ids by a unit test; if either changes the gates become not evaluable again until
+  the Stage 1 measurement is repeated. Method, the adaptations (none to the runner, corpus, queries
+  or thresholds) and the limits are in `docs/evidence/s11-017-real-baseline.md`;
+- the MVP-031 record is kept as `recorded_real_model` (Recall@5 only);
 - the keyword scope `keyword_text_subset` is measured by the integration test on this corpus. It
   reproduces the Stage 1 write shape (legacy INSERT text, no identifier rows, NULL
   `search_vector_simple`) and queries it with the unchanged Stage 1 predicate. This is a reproduction
@@ -123,30 +130,42 @@ Known weak spots of this run (synthetic, small):
 
 ## Real-model run (Stage 1.1)
 
-`make test-ml` was run on this change (corpus sha256 above, 35 documents, 80 queries). Result:
-the ml tests passed (54), and the evaluation exited **1** because two Stage 1.1 gates cannot be
-evaluated (see the blocker). Figures are from `.ci-logs/dkms-eval-1794654186-2793425/eval-reports/report.json`.
+`make test-ml` on the S11-017e state (corpus sha256 above, 35 documents, 80 queries, the
+`real_model_full` baseline in `eval/baseline_stage1.json`). Two invocations, both recorded:
+
+- Attempt 1: exit **2** at the ml pytest step. 53 ml tests passed and one failed,
+  `tests/ml/test_subprocess_parser.py::test_memory_cap_below_the_working_set_is_a_typed_resource_limit`
+  (expected `PARSE_RESOURCE_LIMIT`, got `PARSE_CHILD_FAILED`). `make` stopped, so the evaluation did
+  not run in that invocation. The same test passed when run alone, 2 of 2 times. The cause was not
+  identified (see Limits).
+- Attempt 2 (same tree, no change in between): exit **0**. 54 of 54 ml tests passed, then the
+  evaluation passed (runner exit 0). Figures are from
+  `.ci-logs/dkms-eval-1794687751-3804019/eval-reports/report.json`.
 
 | Check | Result |
 |---|---|
-| MVP-031 acceptance (unchanged thresholds) | passed: Recall@5 1.00 (74 scored), exact-ID 8 of 8, unauthorized 0, isolation 4 of 4, 1024-dim vectors, OCR phrases EN and ES |
-| Recall@10 overall (74 scored queries) | 1.00 (gate not evaluable, see below) |
-| Stage 1 queries (29 that hit at top 5 in the MVP-031 record) | 29 of 29 still hit at top 5, and no rank changed |
-| `accent_recall_at_10` | 1.00 (12 queries), passed |
-| `exact_id_accuracy` | 1.00 (20 queries), passed |
+| MVP-031 acceptance (unchanged thresholds) | passed: Recall@5 1.00 (74 scored), exact-ID 8 of 8, unauthorized 0, isolation zero results 4 of 4, 1024-dim vectors, OCR phrases EN 2 of 2 and ES 1 of 1 |
+| `recall_at_10_not_below_stage_1` | passed: Recall@10 **1.00** (74 of 74 scored) against the Stage 1 value **0.783784** (58 of 74, same corpus and queries) |
+| `english_regression` | passed: 6 of 6 hit at top 10, 0 violations (Stage 1 also 6 of 6) |
+| `exact_id_accuracy` | passed: 1.00 (20 queries) |
+| `accent_recall_at_10` | passed: 1.00 (12 queries) |
 | `identifier_negative_clean` | passed (3 queries, no decoy returned) |
 | `identifier_partial` Recall@10 (information) | 1.00 (4 queries) |
-| `english_regression` | 6 of 6 hit at top 5; **not evaluable** (no real-model Stage 1 per-query baseline) |
-| `recall_at_10_not_below_stage_1` | **not evaluable** (no real-model Stage 1 Recall@10 recorded) |
-| Latency, 80 queries p50 / p95 | 37.8 / 251 ms (semantic and hybrid include query embedding) |
-| BGE-M3 cold load / warm query embedding | 9.2 s / 137 ms |
-| Worker cgroup peak / evaluation process RSS | 2.27 GiB / 2.19 GiB |
+| Stage 1 queries (29 that hit at top 5 in the MVP-031 record) | 29 of 29 hit at top 5 in both the Stage 1 run and this run; no rank changed |
+| Latency, 80 queries p50 / p95 | 36.1 / 213 ms (semantic and hybrid include query embedding) |
+| BGE-M3 cold load / warm query embedding | 8.7 s / 161 ms |
+| Worker cgroup peak / evaluation process RSS | 2.11 GiB / 2.04 GiB |
 
-Blocker for a passing real-model Stage 1.1 run: a Stage 1 real-model Recall@10 and per-query
-top-10 hits on this corpus, under the `real_model_full` scope of `eval/baseline_stage1.json`. They
-need the Stage 1 code (the MVP-031 commit) run on the same 35 documents with the same models. That
-run was not done in this change. Until it is, the runner exits 1 by design. The `keyword_text_subset`
-gates above are not a substitute for it, because they run without the models and on text only.
+The Stage 1 reference is a measurement of the Stage 1 code (commit f05e781) on the same corpus,
+queries and models; method, adaptations and limits are in
+`docs/evidence/s11-017-real-baseline.md`. On this corpus the Stage 1 code hits 58 of 74 scored
+queries at top 10. All 16 of its misses hit with the current code, and none of its 58 hits was lost.
+The Stage 1 code itself does not meet the MVP-031 Recall@5 threshold on these 74 queries (0.784
+against 0.80). That threshold was set for the 29 MVP-031 queries and is not a Stage 1.1 gate; the
+current code passes it.
+
+The `keyword_text_subset` gates above are not a substitute for the real-model run, because they run
+without the models and on text only.
 
 Stage 1 (MVP-031) numbers in the table above are compared with the record in
 `docs/evaluation-report.json`, which was produced with the 10-document corpus. Hybrid and semantic
@@ -215,3 +234,20 @@ Memory budget declared for a pilot host: worker about 4 GiB peak, API with the q
   document each). The Stage 1 MVP-031 numbers above were measured before that change.
 - `DKMS_PARSER_BACKEND=text_only` does not stop PDF/DOCX reaching Docling (parser is chosen by MIME
   type). Open item, unchanged.
+- The `real_model_full` Stage 1 Recall@10 (0.783784) is one run of the Stage 1 code on this host.
+  Chunk ids are random per write, so the order among equal scores can differ between runs; no
+  second Stage 1 run was made, so the variance is unknown. The Recall@10 gate counts the labelled
+  version only, not its equivalent tie group, so `id-exact-gp-02` (Stage 1 returned the tie-group
+  member `id-gp-spaced-es-txt` instead of the labelled canonical document) is a miss in the baseline
+  and in any run that returns the same member.
+- The Stage 1 code does not meet the MVP-031 Recall@5 threshold on the 74 scored queries (0.784
+  against 0.80). The threshold belongs to the 29 MVP-031 queries; the current code passes it on 74.
+- Worker memory is not recorded for the Stage 1 measurement (`worker_memory_reason` in its report);
+  the current run records it. Stage 1 latency is one run and is not a gate.
+- One ml test (`test_memory_cap_below_the_working_set_is_a_typed_resource_limit`) failed in one of
+  two `make test-ml` invocations (S11-017e, attempt 1) and passed in the other and in isolation.
+  The cause is not identified. `src/dkms/worker/subprocess_parser.py` last changed in S11-016c
+  (bccbd64), after the last ml run that the ledger records (S11-014f, 54 passed). Treat this as an
+  open flake until it is explained, not as a passed check.
+- Hardware for the figures in this section: Intel Core i5-1135G7 (8 threads), 15 GiB RAM, Linux,
+  CPU only, Docker Engine 28.3.3 and Compose v2.39.1. Figures from one host are ranges, not SLAs.
