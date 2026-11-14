@@ -163,7 +163,10 @@ async def create_document(
 
 # ----------------------------------------------------------------------- visibility (S11-011c)
 
-_IfMatch = Annotated[str | None, Header(alias="If-Match")]
+# Hidden from the generated parameters (include_in_schema=False): the header is documented as
+# required in openapi_extra below. A required Header would make FastAPI answer a missing header
+# with its own 422; the handler must keep answering 428 PRECONDITION_REQUIRED.
+_IfMatch = Annotated[str | None, Header(alias="If-Match", include_in_schema=False)]
 
 
 async def _visibility_service(services: ServiceContainer) -> DocumentVisibilityService:
@@ -206,6 +209,16 @@ async def _call_visibility[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -
             "is not YYYY-MM-DD, or valid_to is before valid_from (after applying the patch)."
         ),
         428: _problem_response("PRECONDITION_REQUIRED: If-Match is absent."),
+    },
+    openapi_extra={
+        "parameters": [
+            {
+                "in": "header",
+                "name": "If-Match",
+                "required": True,
+                "schema": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "If-Match"},
+            }
+        ]
     },
     summary="Patch document visibility and validity dates (If-Match required; owner or admin)",
 )

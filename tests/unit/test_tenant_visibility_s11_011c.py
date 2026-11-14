@@ -314,7 +314,9 @@ def test_openapi_documents_the_document_patch_and_the_scope_parameter() -> None:
     assert set(operation["responses"]) >= {"200", "403", "404", "412", "422", "428"}
     headers = [p for p in operation["parameters"] if p["in"] == "header"]
     assert [p["name"] for p in headers] == ["If-Match"]
-    assert headers[0]["required"] is False  # absence is a 428 from the handler, not a 422
+    # Documented as required; the runtime still answers an absent header with 428, not 422
+    # (test_document_patch_without_if_match_is_428_before_the_service pins that).
+    assert headers[0]["required"] is True
 
     scope = next(
         p for p in spec["paths"]["/v1/collections"]["get"]["parameters"] if p["name"] == "scope"
