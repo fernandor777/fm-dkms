@@ -21,9 +21,9 @@ import math
 import re
 import uuid
 from collections.abc import Collection, Sequence
-from typing import Final
+from typing import Any, Final, cast
 
-from sqlalchemy import insert, text
+from sqlalchemy import CursorResult, insert, text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 
@@ -331,6 +331,109 @@ WHERE e.tenant_id = :tenant_id
 """
 
 
+# -- REFRESH_LEXICAL (S11-014e3) -------------------------------------------------------------
+# The source of a refresh is the version's active generation. It is read with the tenant, the
+# document and the version predicates, never by generation id alone. The left joins keep a source
+# without an extraction or a status row visible, so the handler can refuse it with one code.
+_READ_REFRESH_SOURCE_SQL: Final = """
+SELECT g.id AS generation_id,
+       g.status AS generation_status,
+       g.pipeline_fingerprint,
+       g.embedding_profile_id,
+       g.lexical_fingerprint,
+       g.chunk_count,
+       e.id AS extraction_id,
+       e.status AS extraction_status,
+       e.parser_id,
+       e.parser_version,
+       e.options_hash,
+       e.structured_json_object_key,
+       e.page_count,
+       e.language_detected,
+       s.state AS embedding_state
+FROM document_versions v
+JOIN index_generations g
+  ON g.tenant_id = v.tenant_id
+ AND g.document_id = v.document_id
+ AND g.document_version_id = v.id
+ AND g.id = v.active_index_generation_id
+LEFT JOIN extractions e
+  ON e.tenant_id = g.tenant_id
+ AND e.index_generation_id = g.id
+LEFT JOIN generation_embedding_status s
+  ON s.tenant_id = g.tenant_id
+ AND s.index_generation_id = g.id
+ AND s.embedding_profile_id = g.embedding_profile_id
+WHERE v.tenant_id = :tenant_id
+  AND v.document_id = :document_id
+  AND v.id = :version_id
+"""
+
+# Chunk count, and how many distinct text search configurations the source holds. A generation is
+# staged with one language, so a refresh copies one language and refuses a mixed source.
+_SUMMARIZE_SOURCE_CHUNKS_SQL: Final = """
+SELECT count(*) AS chunk_count,
+       count(DISTINCT c.language_config) AS config_count,
+       min(c.language_config) AS language_config
+FROM chunks c
+WHERE c.tenant_id = :tenant_id
+  AND c.index_generation_id = :generation_id
+"""
+
+# One page of the source chunks in ordinal order (keyset on ordinal, served by
+# ix_chunks_generation_ordinal). Only the fields that a copy needs are read.
+_READ_SOURCE_CHUNKS_SQL: Final = """
+SELECT c.ordinal,
+       c.content,
+       c.content_hash,
+       c.page_start,
+       c.page_end,
+       c.section_path,
+       c.char_start,
+       c.char_end,
+       c.token_count,
+       c.source_locator
+FROM chunks c
+WHERE c.tenant_id = :tenant_id
+  AND c.index_generation_id = :generation_id
+  AND c.ordinal > :after_ordinal
+ORDER BY c.ordinal
+LIMIT :limit
+"""
+
+# Embeddings of the copied chunks, from the source generation, in one INSERT ... SELECT. The new
+# chunk is joined to its source chunk by ordinal, and the source embedding must belong to the same
+# profile and carry the same content hash as the source chunk. The new generation must be this
+# claim's BUILDING generation (the join), so the trigger on chunk_embeddings sees BUILDING. No model
+# call and no object IO. This is a separate statement from the chunk insert, not a CTE.
+_COPY_EMBEDDINGS_SQL: Final = """
+INSERT INTO chunk_embeddings (tenant_id, chunk_id, embedding_profile_id, embedding, content_hash)
+SELECT n.tenant_id,
+       n.id,
+       :embedding_profile_id,
+       se.embedding,
+       se.content_hash
+FROM chunks n
+JOIN index_generations g
+  ON g.tenant_id = n.tenant_id
+ AND g.id = n.index_generation_id
+JOIN chunks s
+  ON s.tenant_id = n.tenant_id
+ AND s.index_generation_id = :source_generation_id
+ AND s.ordinal = n.ordinal
+JOIN chunk_embeddings se
+  ON se.tenant_id = s.tenant_id
+ AND se.chunk_id = s.id
+ AND se.embedding_profile_id = :embedding_profile_id
+ AND se.content_hash = s.content_hash
+WHERE n.tenant_id = :tenant_id
+  AND n.id = ANY(:chunk_ids)
+  AND g.job_id = :job_id
+  AND g.claim_generation = :claim_generation
+  AND g.status = 'BUILDING'
+"""
+
+
 class IndexingRepository:
     """Fenced staging writes for one job attempt. Never commits."""
 
@@ -571,6 +674,107 @@ class IndexingRepository:
             ],
         )
         return len(rows)
+
+    def copy_embeddings_batch(
+        self,
+        lease: JobLease,
+        *,
+        embedding_profile_id: uuid.UUID,
+        source_generation_id: uuid.UUID,
+        chunk_ids: Sequence[uuid.UUID],
+    ) -> int:
+        """Copy the source embeddings of this batch's chunks (S11-014e3). Returns rows inserted.
+
+        ``chunk_ids`` are chunks staged by this claim's BUILDING generation in the same transaction
+        (``insert_chunks_batch`` runs first). Each copied row takes the source vector and the source
+        content hash. The caller compares the returned count with ``len(chunk_ids)``: a shortfall
+        means the source lacks an embedding or a matching hash for one chunk, and nothing is kept.
+        """
+        _check_batch_size(len(chunk_ids))
+        if len(set(chunk_ids)) != len(chunk_ids):
+            raise ValueError("a chunk may have only one embedding per batch")
+        self._lock_fence(lease)
+        if not chunk_ids:
+            return 0
+        result = self._session.execute(
+            text(_COPY_EMBEDDINGS_SQL),
+            {
+                "tenant_id": lease.tenant_id,
+                "embedding_profile_id": embedding_profile_id,
+                "source_generation_id": source_generation_id,
+                "chunk_ids": list(chunk_ids),
+                "job_id": lease.job_id,
+                "claim_generation": lease.claim_generation,
+            },
+        )
+        return int(cast(CursorResult[Any], result).rowcount)
+
+    def lock_refresh_job(self, lease: JobLease) -> None:
+        """Lock the job row and verify the fence (S11-014e3). ``LeaseLost`` writes nothing."""
+        self._lock_fence(lease)
+
+    def read_refresh_source(self, lease: JobLease) -> RowMapping | None:
+        """The version's active generation with its extraction and embedding status (read only).
+
+        None when the version has no active generation. The caller decides whether the source is
+        usable (READY, extraction READY, embedding COMPLETE, the same pipeline fingerprint).
+        """
+        return (
+            self._session.execute(
+                text(_READ_REFRESH_SOURCE_SQL),
+                {
+                    "tenant_id": lease.tenant_id,
+                    "document_id": lease.document_id,
+                    "version_id": lease.version_id,
+                },
+            )
+            .mappings()
+            .first()
+        )
+
+    def summarize_source_chunks(self, lease: JobLease, *, generation_id: uuid.UUID) -> RowMapping:
+        """Chunk count, distinct language configs and one config name of a source generation."""
+        return (
+            self._session.execute(
+                text(_SUMMARIZE_SOURCE_CHUNKS_SQL),
+                {"tenant_id": lease.tenant_id, "generation_id": generation_id},
+            )
+            .mappings()
+            .one()
+        )
+
+    def read_source_chunks(
+        self,
+        lease: JobLease,
+        *,
+        generation_id: uuid.UUID,
+        after_ordinal: int,
+        limit: int,
+    ) -> list[RowMapping]:
+        """One page of source chunks with ordinal greater than ``after_ordinal`` (read only)."""
+        if not 1 <= limit <= MAX_BATCH_ROWS:
+            raise ValueError(f"limit must be between 1 and {MAX_BATCH_ROWS}")
+        return list(
+            self._session.execute(
+                text(_READ_SOURCE_CHUNKS_SQL),
+                {
+                    "tenant_id": lease.tenant_id,
+                    "generation_id": generation_id,
+                    "after_ordinal": after_ordinal,
+                    "limit": limit,
+                },
+            )
+            .mappings()
+            .all()
+        )
+
+    def complete_without_publication(self, lease: JobLease) -> None:
+        """Fenced LEASED -> SUCCEEDED for a refresh whose version already has the current lexical
+        fingerprint (S11-014e3). No generation is created and no pointer moves.
+        """
+        self._lock_fence(lease)
+        if JobRepository(self._session).succeed_fenced(lease) != 1:
+            raise LeaseLost(lease.job_id)
 
     def mark_generation_failed(self, lease: JobLease, generation_id: uuid.UUID) -> bool:
         """Mark this claim's BUILDING generation and its extraction FAILED. Returns True if changed.

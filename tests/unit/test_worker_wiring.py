@@ -16,9 +16,10 @@ from dkms.config import EMBEDDING_MODEL_ID, EMBEDDING_MODEL_REVISION, Settings
 from dkms.domain.embedding_spec import preprocessing_hash
 from dkms.domain.jobs import JobKind
 from dkms.worker import wiring
-from dkms.worker.dispatch import KindDispatchHandler, RefreshLexicalPlaceholderHandler
+from dkms.worker.dispatch import KindDispatchHandler
 from dkms.worker.parsing_step import ParsingStep
 from dkms.worker.pipeline import IndexingPipelineHandler
+from dkms.worker.refresh_lexical import RefreshLexicalHandler
 from dkms.worker.wiring import WiringError, build_embedder, build_object_store, build_pipeline
 from fixtures.tokenizers import WordTokenizer
 
@@ -177,7 +178,7 @@ def test_build_pipeline_wires_the_real_handler_and_real_parsing_step() -> None:
     assert isinstance(index_handler, IndexingPipelineHandler)
     assert components.handler.handler_for(JobKind.REINDEX_VERSION) is index_handler
     assert isinstance(
-        components.handler.handler_for(JobKind.REFRESH_LEXICAL), RefreshLexicalPlaceholderHandler
+        components.handler.handler_for(JobKind.REFRESH_LEXICAL), RefreshLexicalHandler
     )
     assert isinstance(components.embedder, FakeEmbeddingProvider)
     service = index_handler._service  # type: ignore[attr-defined]

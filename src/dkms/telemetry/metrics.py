@@ -396,6 +396,10 @@ DEAD_JOB_ERROR_CODES: Final[frozenset[str]] = frozenset(
         # Kind dispatch (S11-014e2): REFRESH_LEXICAL has no handler until S11-014e3.
         "REFRESH_LEXICAL_NOT_IMPLEMENTED",
         "UNSUPPORTED_JOB_KIND",
+        # REFRESH_LEXICAL copy path (S11-014e3, application/refresh_lexical_service.py)
+        "REFRESH_SOURCE_INVALID",
+        "REFRESH_SOURCE_CHANGED",
+        "DATABASE_ERROR",
         "LEASE_LOST",
         "PUBLICATION_PENDING",
         "HANDLER_RETURNED",

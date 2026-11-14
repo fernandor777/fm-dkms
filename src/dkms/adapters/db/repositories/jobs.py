@@ -153,6 +153,25 @@ WHERE id = :job_id
   AND lease_until > clock_timestamp()
 """
 
+# Fenced LEASED -> SUCCEEDED without a publication (S11-014e3: a REFRESH_LEXICAL job whose version
+# already serves a generation with the current lexical fingerprint). The caller locks the job row
+# first with lock_fenced_job. The step label is left as it was.
+_SUCCEED_FENCED_SQL: Final = """
+UPDATE processing_jobs
+SET status = 'SUCCEEDED',
+    lease_owner = NULL,
+    lease_until = NULL,
+    last_error_code = NULL,
+    last_error_detail = NULL,
+    updated_at = clock_timestamp()
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND lease_owner = :worker_id
+  AND claim_generation = :claim_generation
+  AND status = 'LEASED'
+  AND lease_until > clock_timestamp()
+"""
+
 _SCHEDULE_RETRY_SQL: Final = """
 UPDATE processing_jobs
 SET status = 'RETRY_WAIT',
@@ -355,6 +374,11 @@ class JobRepository:
             },
         ).first()
         return row is not None
+
+    def succeed_fenced(self, lease: JobLease) -> int:
+        """Fenced LEASED -> SUCCEEDED with no publication (S11-014e3). Returns rows changed."""
+        result = self._session.execute(text(_SUCCEED_FENCED_SQL), _fence(lease))
+        return _rowcount(result)
 
     def set_step(self, lease: JobLease, *, step: str) -> int:
         """Fenced update of the pipeline step label. Returns rows changed (0 means lease lost)."""

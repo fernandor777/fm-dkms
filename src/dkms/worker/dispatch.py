@@ -2,11 +2,9 @@
 
 :class:`KindDispatchHandler` is the worker's job handler. It runs the handler registered for
 ``lease.kind`` with the same ``should_stop`` and returns or raises what that handler does. A kind
-without a handler fails terminally with ``UNSUPPORTED_JOB_KIND``.
-
-:class:`RefreshLexicalPlaceholderHandler` stands in for REFRESH_LEXICAL until S11-014e3 replaces it.
-It fails every such job terminally, so the dispatch path is testable and nothing succeeds by
-accident.
+without a handler fails terminally with ``UNSUPPORTED_JOB_KIND``. The worker registers the index
+pipeline for INDEX_VERSION and REINDEX_VERSION, and the copy handler for REFRESH_LEXICAL
+(``dkms.worker.refresh_lexical``, S11-014e3).
 """
 
 from __future__ import annotations
@@ -18,21 +16,11 @@ from dkms.domain.jobs import JobKind, JobLease
 from dkms.worker.handlers import AbandonableJobHandler, JobHandler, TerminalJobError
 
 __all__ = [
-    "REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE",
     "UNSUPPORTED_JOB_KIND_CODE",
     "KindDispatchHandler",
-    "RefreshLexicalPlaceholderHandler",
 ]
 
-REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE: Final = "REFRESH_LEXICAL_NOT_IMPLEMENTED"
 UNSUPPORTED_JOB_KIND_CODE: Final = "UNSUPPORTED_JOB_KIND"
-
-
-class RefreshLexicalPlaceholderHandler:
-    """Placeholder for REFRESH_LEXICAL until S11-014e3. Fails every job terminally."""
-
-    def handle(self, lease: JobLease, should_stop: Callable[[], bool]) -> None:
-        raise TerminalJobError(REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE)
 
 
 class KindDispatchHandler:

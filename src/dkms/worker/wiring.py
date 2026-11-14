@@ -34,6 +34,7 @@ from dkms.application.publication_service import (
     PublicationDenied,
     PublicationService,
 )
+from dkms.application.refresh_lexical_service import RefreshLexicalService
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
 from dkms.domain.indexing import GenerationReceipt
@@ -43,11 +44,12 @@ from dkms.ports.chunker import Chunker
 from dkms.ports.embeddings import EmbeddingProvider
 from dkms.ports.object_store import ObjectStore
 from dkms.ports.tokenizer import TokenizerPort
-from dkms.worker.dispatch import KindDispatchHandler, RefreshLexicalPlaceholderHandler
+from dkms.worker.dispatch import KindDispatchHandler
 from dkms.worker.handlers import JobFailure, JobHandler, RetryableJobError, TerminalJobError
 from dkms.worker.parsing_step import ParsingStep
 from dkms.worker.pause_seam import PauseHook, pause_hook_from_settings
 from dkms.worker.pipeline import IndexingPipelineHandler, PublishFn
+from dkms.worker.refresh_lexical import RefreshLexicalHandler
 
 __all__ = [
     "PipelineComponents",
@@ -178,34 +180,42 @@ def build_pipeline(
 ) -> PipelineComponents:
     """The real job handler (stage, then fenced publication), behind kind dispatch (S11-014e2).
 
-    INDEX_VERSION and REINDEX_VERSION run the indexing pipeline. REFRESH_LEXICAL runs the
-    placeholder until S11-014e3. Keywords replace collaborators.
+    INDEX_VERSION and REINDEX_VERSION run the indexing pipeline. REFRESH_LEXICAL runs the copy
+    handler (S11-014e3): one read and one write on the object store (the same store), and never the
+    embedder or the parser. Keywords replace collaborators.
 
     ``publish`` replaces the fenced publication step; tests use it to exercise the not-published
     path (``publication_pending``). It is never set by the worker entry point.
     """
     embed = embedder if embedder is not None else build_embedder(settings)
     hook = pause if pause is not None else pause_hook_from_settings(settings)
+    # One store for both job kinds: the index pipeline and the refresh copy (one read, one write).
+    store = object_store if object_store is not None else build_object_store(settings)
     service = build_service(
         settings,
         unit_of_work=unit_of_work,
         queue=queue,
-        object_store=object_store,
+        object_store=store,
         tokenizer=tokenizer,
         embedder=embed,
         chunker=chunker,
         parsing=parsing,
         pause=hook,
     )
-    publish_fn = (
-        publish if publish is not None else publish_adapter(PublicationService(unit_of_work))
-    )
+    publication = PublicationService(unit_of_work)
+    publish_fn = publish if publish is not None else publish_adapter(publication)
     pipeline = IndexingPipelineHandler(service, queue, publish=publish_fn, pause=hook)
+    refresh = RefreshLexicalHandler(
+        RefreshLexicalService(unit_of_work, queue, settings, store),
+        queue,
+        publication=publication,
+        pause=hook,
+    )
     dispatch = KindDispatchHandler(
         {
             JobKind.INDEX_VERSION: pipeline,
             JobKind.REINDEX_VERSION: pipeline,
-            JobKind.REFRESH_LEXICAL: RefreshLexicalPlaceholderHandler(),
+            JobKind.REFRESH_LEXICAL: refresh,
         }
     )
     return PipelineComponents(handler=dispatch, embedder=embed)

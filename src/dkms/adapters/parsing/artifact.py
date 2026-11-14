@@ -67,6 +67,7 @@ __all__ = [
     "CanonicalArtifact",
     "build_artifact",
     "load_artifact",
+    "rebind_artifact",
     "serialize_artifact",
 ]
 
@@ -189,6 +190,65 @@ def serialize_artifact(
         allow_nan=False,
     )
     return text.encode("utf-8")
+
+
+def rebind_artifact(
+    data: bytes,
+    *,
+    expected_version_id: UUID,
+    expected_generation_id: UUID,
+    expected_extraction_id: UUID,
+    generation_id: UUID,
+    extraction_id: UUID,
+) -> bytes:
+    """Re-serialize a stored artifact under new generation and extraction IDs (S11-014e3).
+
+    Pure: no storage and no clock. The stored identity must equal the expected one, or
+    ``ArtifactError("ARTIFACT_IDENTITY_MISMATCH")`` is raised. The top-level ``generation_id`` and
+    ``extraction_id`` change. So does every whole-string occurrence of the old IDs in the optional
+    ``identity`` object, where the indexing pipeline writes them. Everything else is kept: version,
+    source hash, parser, language, page count, canonical text, blocks, locators and warnings. A
+    block text that happens to contain an ID is never edited. The bytes come from
+    ``serialize_artifact``, the writer the indexing pipeline uses, so a rebind to the same IDs
+    reproduces the input bytes.
+    """
+    artifact = load_artifact(data)
+    if (artifact.version_id, artifact.generation_id, artifact.extraction_id) != (
+        expected_version_id,
+        expected_generation_id,
+        expected_extraction_id,
+    ):
+        raise ArtifactError(
+            "ARTIFACT_IDENTITY_MISMATCH", "stored artifact identity is not the expected identity"
+        )
+    renames = {
+        str(expected_generation_id): str(generation_id),
+        str(expected_extraction_id): str(extraction_id),
+    }
+    identity = (
+        None
+        if artifact.identity is None
+        else cast(dict[str, JsonValue], _rename_ids(artifact.identity, renames))
+    )
+    return serialize_artifact(
+        artifact.document,
+        version_id=artifact.version_id,
+        source_sha256=artifact.source_sha256,
+        generation_id=generation_id,
+        extraction_id=extraction_id,
+        identity=identity,
+    )
+
+
+def _rename_ids(value: JsonValue, renames: Mapping[str, str]) -> JsonValue:
+    """Replace whole-string values that are exact keys of ``renames``; recurse into containers."""
+    if isinstance(value, dict):
+        return {key: _rename_ids(item, renames) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_rename_ids(item, renames) for item in value]
+    if isinstance(value, str):
+        return renames.get(value, value)
+    return value
 
 
 def load_artifact(data: bytes) -> CanonicalArtifact:

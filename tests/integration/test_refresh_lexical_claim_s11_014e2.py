@@ -26,13 +26,13 @@ from dkms.adapters.db.repositories.jobs import REFRESH_CLAIM_LOCK_KEY, REFRESH_C
 from dkms.adapters.db.session import build_sessionmaker
 from dkms.application.job_gauges import sample_job_gauges
 from dkms.application.job_queue import WORKER_CRASH_LOOP_CODE, JobQueue, LeaseLost
+from dkms.application.publication_service import PublicationService
+from dkms.application.refresh_lexical_service import RefreshLexicalService
+from dkms.config import Settings
 from dkms.domain.jobs import JobKind, JobLease
 from dkms.telemetry.metrics import DEAD_JOBS_TOTAL
-from dkms.worker.dispatch import (
-    REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE,
-    KindDispatchHandler,
-    RefreshLexicalPlaceholderHandler,
-)
+from dkms.worker.dispatch import KindDispatchHandler
+from dkms.worker.refresh_lexical import RefreshLexicalHandler
 from dkms.worker.scheduler import Scheduler
 from integration import test_job_queue as queue_harness
 from integration.test_job_queue import Harness, Seed, _run_threads
@@ -43,6 +43,7 @@ h = queue_harness.h
 pytestmark = pytest.mark.integration
 
 REFRESH = "REFRESH_LEXICAL"
+REFRESH_SOURCE_INVALID = "REFRESH_SOURCE_INVALID"
 PARSER_TIMEOUT = "PARSER_TIMEOUT"
 
 
@@ -426,20 +427,31 @@ def test_retryable_refresh_failure_waits_and_leaves_the_ready_version_untouched(
 
 
 # ---------------------------------------------------------------------------
-# Dispatch end to end: real scheduler, real queue, the placeholder for REFRESH_LEXICAL
+# Dispatch end to end: real scheduler, real queue, the REFRESH_LEXICAL handler (S11-014e3)
 # ---------------------------------------------------------------------------
 
 
 def _dispatch_scheduler(harness: Harness) -> Scheduler:
+    queue = harness.queue()
+    refresh = RefreshLexicalHandler(
+        RefreshLexicalService(
+            harness.uow,
+            queue,
+            Settings(_env_file=None, environment="test"),
+            object(),  # type: ignore[arg-type]
+        ),
+        queue,
+        publication=PublicationService(harness.uow),
+    )
     dispatch = KindDispatchHandler(
         {
             JobKind.INDEX_VERSION: _NoIndexHandler(),
             JobKind.REINDEX_VERSION: _NoIndexHandler(),
-            JobKind.REFRESH_LEXICAL: RefreshLexicalPlaceholderHandler(),
+            JobKind.REFRESH_LEXICAL: refresh,
         }
     )
     return Scheduler(
-        harness.queue(),
+        queue,
         dispatch,
         worker_id="worker-dispatch",
         lease_seconds=120,
@@ -462,13 +474,15 @@ def _job_dead_audit(harness: Harness, tenant: str) -> list[dict[str, Any]]:
         return [dict(row) for row in rows]
 
 
-def test_refresh_job_runs_through_dispatch_to_the_placeholder_and_dies_terminally(
+def test_refresh_job_runs_through_dispatch_and_dies_terminally_on_an_unusable_source(
     h: Harness,
 ) -> None:
+    # The seeded READY generation has no extraction and no embedding status (S11-014e3 preflight),
+    # so the real handler refuses it with REFRESH_SOURCE_INVALID before any copy starts.
     seed, job = _seed_refresh(h, max_attempts=3)
     ready = h.version(seed.version_id)
     active = h.active_generation(seed.version_id)
-    dead_before = DEAD_JOBS_TOTAL.value({"error_code": REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE})
+    dead_before = DEAD_JOBS_TOTAL.value({"error_code": REFRESH_SOURCE_INVALID})
 
     assert _dispatch_scheduler(h).run_once() is True
 
@@ -476,11 +490,7 @@ def test_refresh_job_runs_through_dispatch_to_the_placeholder_and_dies_terminall
     # Terminal failure: DEAD at once, although attempts remain (max_attempts 3).
     assert row["status"] == "DEAD"
     assert row["attempts"] == 1
-    assert (
-        row["last_error_code"]
-        == REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE
-        == ("REFRESH_LEXICAL_NOT_IMPLEMENTED")
-    )
+    assert row["last_error_code"] == REFRESH_SOURCE_INVALID == "REFRESH_SOURCE_INVALID"
     assert row["lease_owner"] is None and row["lease_until"] is None
     assert h.version(seed.version_id) == ready
     assert h.active_generation(seed.version_id) == active
@@ -488,9 +498,9 @@ def test_refresh_job_runs_through_dispatch_to_the_placeholder_and_dies_terminall
     assert h.generation_status(active) == "READY"
     audit = _job_dead_audit(h, seed.tenant)
     assert [entry["metadata"] for entry in audit] == [
-        {"code": REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE, "attempts": 1}
+        {"code": REFRESH_SOURCE_INVALID, "attempts": 1}
     ]
-    dead_after = DEAD_JOBS_TOTAL.value({"error_code": REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE})
+    dead_after = DEAD_JOBS_TOTAL.value({"error_code": REFRESH_SOURCE_INVALID})
     assert dead_after - dead_before == 1
 
 

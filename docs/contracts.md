@@ -639,10 +639,10 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
 - **Kind dispatch (S11-014e2):** the worker handler is `dkms.worker.dispatch.KindDispatchHandler`, built by
   `wiring.build_pipeline`. It runs the handler registered for `lease.kind` with the same `should_stop`,
   and forwards `cancel()` to the running handler. `INDEX_VERSION` and `REINDEX_VERSION` go to
-  `IndexingPipelineHandler`. `REFRESH_LEXICAL` goes to the placeholder
-  `RefreshLexicalPlaceholderHandler`, which raises `TerminalJobError('REFRESH_LEXICAL_NOT_IMPLEMENTED')`
-  until S11-014e3 replaces it. A kind with no handler raises `TerminalJobError('UNSUPPORTED_JOB_KIND')`.
-  Both codes are in the closed dead-job label set (`dkms_dead_jobs_total`).
+  `IndexingPipelineHandler`. `REFRESH_LEXICAL` goes to `dkms.worker.refresh_lexical.RefreshLexicalHandler`
+  (S11-014e3, copy-generation path; see the S11-014e3 section below). A kind with no handler raises
+  `TerminalJobError('UNSUPPORTED_JOB_KIND')`. Both codes are in the closed dead-job label set
+  (`dkms_dead_jobs_total`).
 - **Lease and shutdown rules:** a fenced heartbeat that returns `False` sets `should_stop()` to true,
   stops heartbeating and suppresses any `fail` (a `LeaseLost` from `fail` is logged and ignored).
   A heartbeat that raises (for example a DB outage) is retried at the next interval. The scheduler
@@ -1636,6 +1636,64 @@ route, DTO, enum value or OpenAPI change.
   document reference, trigram only without an exact row, exact before trigram, threshold 0.6 inside the
   snapshot, cross-tenant and private-document isolation, hidden documents not changing results, punctuation
   queries, adversarial inputs, EXPLAIN with `enable_seqscan = off` on the tenant-norm B-tree).
+
+## REFRESH_LEXICAL copy path (S11-014e3, ADR-014 addendum)
+
+Modules: `src/dkms/application/refresh_lexical_service.py` (`RefreshLexicalService`, the pure helpers),
+`src/dkms/worker/refresh_lexical.py` (`RefreshLexicalHandler`, `refresh_publication_failure`),
+`src/dkms/adapters/parsing/artifact.py` (`rebind_artifact`), `src/dkms/application/publication_service.py`
+(`publish(..., expected_active_generation_id=)`), `src/dkms/adapters/db/repositories/indexing.py` (source reads,
+`copy_embeddings_batch`, `complete_without_publication`), `repositories/jobs.py` (`succeed_fenced`). No migration, route,
+DTO or OpenAPI change.
+
+- **Source.** The version's active generation (`document_versions.active_index_generation_id`), read with the tenant,
+  document and version predicates. It must be `READY`, its extraction `READY`, its `generation_embedding_status` row
+  `COMPLETE`, and its `pipeline_fingerprint` equal to the job's. Otherwise `REFRESH_SOURCE_INVALID` (terminal).
+- **Already current.** When the source's `lexical_fingerprint` equals `compute_lexical_fingerprint(settings)`, the job is
+  recorded `SUCCEEDED` in the preflight transaction (fenced by lease and claim generation). No generation is created, no
+  object is read or written, and no pointer moves.
+- **Object IO (the only object calls of the copy).** Exactly one read of the source canonical artifact
+  (`structured_json_object_key` of the source extraction, bounded by `MAX_ARTIFACT_BYTES`) and exactly one write of the
+  rebound artifact under the new generation's own key, `derived_artifact_key(tenant, document, version, new generation)`.
+  The rebound artifact (`rebind_artifact`) carries the new generation and extraction IDs, and is written with the
+  indexing writer (`serialize_artifact`). A rebind to the same IDs reproduces the source bytes.
+  - Missing, corrupt or over-limit source, or an identity mismatch with the source: `REFRESH_SOURCE_INVALID` (terminal).
+  - Store outage on the read or the write: `STORAGE_UNAVAILABLE` (retryable). A write refused as a conflict:
+    `ARTIFACT_WRITE_FAILED` (terminal).
+  - The read and the rebind run before any row exists. The write runs after the generation row exists.
+  - No transaction is open during either object call.
+- **Copy.** One `BUILDING` generation and extraction for the source's embedding profile. The extraction copies
+  `parser_id`, `parser_version`, `options_hash`, `page_count` and `language_detected`. Its `structured_json_object_key` is
+  the new generation's own key (not the source's). `extracted_text_object_key` stays NULL. Chunks are read in ordinal
+  order, at most 100 per batch (`REFRESH_BATCH_SIZE`). Each batch is one fenced transaction: `insert_chunks_batch` (new
+  lexical vectors and identifier rows, with the title and document references on ordinal 0), then
+  `copy_embeddings_batch`, one `INSERT ... SELECT` joined by ordinal and by the source content hash. A copied count that
+  differs from the batch size is `REFRESH_SOURCE_INVALID`. Chunk IDs are `uuid5(new extraction id, str(ordinal))`, the
+  indexing scheme. The language is the source's single `chunks.language_config` (`english` -> `en`, `spanish` -> `es`,
+  `simple` -> `und`); a mixed source is refused.
+- **Publication.** `PublicationService.publish(lease, receipt, expected_active_generation_id=source)`. The check runs after
+  the version lock. A changed active generation is `PublicationDenied(GENERATION_MISMATCH)`, which the handler maps to
+  terminal `REFRESH_SOURCE_CHANGED`. Other denials map as for index jobs (`PUBLICATION_<code>`; a lost lease is retryable
+  `LEASE_LOST`). `generation_embedding_status` is not copied; publication inserts `COMPLETE`. The source stays `READY` and
+  is no longer active.
+- **Failure.** Any failure after the generation row is attempted marks this claim's `BUILDING` generation and its
+  extraction `FAILED`, in its own transaction, then re-raises. The active generation is never written. An object written
+  by a failed claim sits under its own FAILED generation's prefix and is removed by the reconciler's FAILED sweep.
+- **Codes.** `REFRESH_SOURCE_INVALID`, `REFRESH_SOURCE_CHANGED` (terminal; in the closed dead-job label set),
+  `STORAGE_UNAVAILABLE`, `ARTIFACT_WRITE_FAILED`, `DATABASE_ERROR` (retryable; a database error inside a copy transaction,
+  with its text dropped), `STAGING_COUNT_MISMATCH`, `JOB_INTERRUPTED`, `LEASE_LOST`.
+- **Object calls are the only IO.** No embedding provider, parser or chunker is used. The worker wiring passes the one
+  object store to the index pipeline and to the refresh service.
+- **Logs.** Job IDs and counts only.
+- **Tests.** `tests/unit/test_refresh_lexical_s11_014e3.py` (pure helpers, handler contract with fakes, denial mapping,
+  store-error classification, chunk IDs, wiring, direct-import guard). `tests/unit/test_artifact_rebind_s11_014e3.py`
+  (rebind: writer parity, identity-only changes, text untouched, mismatch refused).
+  `tests/integration/test_refresh_lexical_s11_014e3.py` (real PostgreSQL and S3 emulator: byte-equal vectors and identical
+  chunks; exactly one source read and one new write, zero embedder calls; the extraction endpoint returns the same blocks
+  for a refreshed version; the new key lies under the new generation prefix; keyword superset and newly hit accented and
+  identifier queries; semantic ordering; multi-batch order and uuid5 chunk IDs; crash mid-copy and retry; shutdown between
+  batches; lease theft; publication guard; already current; tenant isolation; forged lease; missing, corrupt and
+  unavailable source; store outage on the write; reconciler removes an orphan).
 
 ## Dense retrieval and fusion (MVP-026)
 

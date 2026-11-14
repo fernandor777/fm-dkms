@@ -282,3 +282,63 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   `queued` and `dead` like any other job.
 - **Dedup unchanged.** `uq_processing_jobs_one_active_per_version` still covers every kind (a pending refresh blocks
   an index or reindex job on the same version). Enqueueing (the backfill) is S11-014e4, which may change the dedup rule (the packet decision).
+
+## Addendum (S11-014e3): REFRESH_LEXICAL copy path, publication guard and the one artifact copy
+
+- **Path (decision 5, copy).** `RefreshLexicalService` copies the version's ACTIVE READY generation into a new BUILDING
+  generation for the same embedding profile. Chunks are copied by ordinal (content, hash, locators, offsets and page
+  range identical). Lexical vectors and identifier rows are written again with the current configuration. Embeddings
+  are copied in SQL (`INSERT ... SELECT`, joined by ordinal and content hash), so no model is called. Details:
+  `docs/contracts.md`, S11-014e3 section.
+- **Object IO exception (driver decision a, this addendum).** The refresh makes exactly two object calls: one bounded
+  read of the source canonical artifact, and one write of a rebound copy of it under the NEW generation's own derived
+  key (`derived_artifact_key`). Nothing else is read or written, and no transaction is open during either call. The
+  exception is limited to this one artifact per refresh. Parsing, chunking and embedding stay forbidden.
+- **Why.** The packet first reused the source artifact key. The artifact carries the source's generation and extraction
+  IDs, so `ReadService` refused the refreshed version's extraction with `INTERNAL_ERROR`. Relaxing the read-path identity
+  check was ruled out. Rebinding the artifact keeps that check intact.
+- **Rebind (pure, `adapters/parsing/artifact.py`, `rebind_artifact`).** Loads the source with `load_artifact`, refuses
+  any stored (version, generation, extraction) that is not the expected one, and re-serializes with `serialize_artifact`,
+  the indexing writer. Changed: top-level `generation_id` and `extraction_id`, and every whole-string occurrence of the
+  old IDs in the optional `identity` object (the indexing pipeline writes them there). Unchanged: version, source hash,
+  parser, language, page count, canonical text, blocks, locators and warnings. A block text that contains an ID is never
+  edited. A rebind to the same IDs reproduces the input bytes (tested).
+- **Chunk IDs.** The artifact holds no chunk IDs (schema 1). Chunk IDs in the database follow the indexing chunker's
+  scheme, `uuid5(extraction_id, str(ordinal))`, applied to the NEW extraction. The copy therefore gives the same chunk IDs
+  an index of the new extraction would give.
+- **Order of IO.** The source read and the rebind run before any row exists, so a refused source leaves nothing behind.
+  The rebound write runs after the generation row exists (as indexing does), so every object of a failed claim belongs
+  to a generation row.
+- **Failure modes.** Missing or corrupt source (or over the read limit, or an identity mismatch): terminal
+  `REFRESH_SOURCE_INVALID`, nothing created. Store outage on the read or the write: retryable `STORAGE_UNAVAILABLE`. A
+  write refused as a conflict: terminal `ARTIFACT_WRITE_FAILED`. A write failure after the row exists marks that
+  generation FAILED.
+- **Orphans (tested).** A claim that fails after its write leaves one object under its own FAILED generation's prefix.
+  The existing reconciler (`GenerationReconciler.sweep_generations`, FAILED phase, after the grace period) deletes the
+  objects under that generation's own derived prefix and never touches the source's artifact. Covered by
+  `tests/integration/test_refresh_lexical_s11_014e3.py::test_a_failed_claim_that_wrote_its_artifact_is_cleaned_by_the_reconciler`.
+- **R1 resolved.** The refreshed extraction no longer shares its artifact key with the source generation. The retention
+  coupling recorded earlier is gone: a future purge of the source generation's prefix cannot break a refreshed version.
+- **Pipeline fingerprint of a refreshed generation (recorded deviation from design 8.4).** The refreshed generation keeps
+  the job's (= source's) `pipeline_fingerprint`, as the packet requires. Its lexical identity is recorded in
+  `lexical_fingerprint`. A later index or reindex job uses the current fingerprint. S11-014e4 must enqueue
+  REFRESH_LEXICAL jobs with the source generation's pipeline fingerprint; otherwise the preflight refuses them with
+  `REFRESH_SOURCE_INVALID`.
+- **Publication check-and-swap.** `PublicationService.publish` takes `expected_active_generation_id` (keyword, default
+  None). When given, the check runs under the version lock. A changed active generation is denied with
+  `GENERATION_MISMATCH`, which the refresh handler maps to terminal `REFRESH_SOURCE_CHANGED` (whatever the cause; a
+  separate denial code would be an additive change to `PUBLICATION_DENIAL_CODES`, not made here). Index jobs pass nothing
+  and are unchanged. The source generation stays READY and is no longer active.
+- **Already current.** The job is recorded SUCCEEDED in the preflight transaction, fenced by lease and claim generation,
+  with no generation and no object IO. `JobRepository.succeed_fenced` is the only new SQL write of this step.
+- **Source preconditions.** READY generation, READY extraction, COMPLETE embedding status, and the job's pipeline
+  fingerprint equal to the source's. Otherwise `REFRESH_SOURCE_INVALID`.
+- **Dead-job labels.** `REFRESH_SOURCE_INVALID`, `REFRESH_SOURCE_CHANGED` and the retryable `DATABASE_ERROR` (a database
+  error inside a copy transaction; driver text is dropped because it can echo chunk content) are added to the closed set
+  of `dkms_dead_jobs_total`. `REFRESH_LEXICAL_NOT_IMPLEMENTED` stays declared (no path produces it now).
+- **Wiring.** `build_pipeline` builds one object store and passes it to the index pipeline and to the refresh service.
+- **Scope kept.** No migration, no route, DTO or OpenAPI change, and no change to the read path or to the pointer rules.
+- **Validation.** make check exit 0; make test-unit exit 0 (2463 passed); make test-integration exit 0 (996 passed, 1
+  deselected, 0 xfailed: the blocker test now passes); make repo-checks exit 0 (8/8); make test-e2e exit 0 (3 of 3, 535
+  passed each). Not run: mutation probes of the copy and the rebind.
+- **Next.** S11-014e4 (backfill enqueue with the fingerprint rule above, runbook, ADR).

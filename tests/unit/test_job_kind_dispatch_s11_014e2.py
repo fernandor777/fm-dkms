@@ -1,8 +1,9 @@
 """S11-014e2: JobLease carries the job kind, the worker dispatches by kind (ADR-014).
 
 Pure checks: lease validation, the dispatch map, the unknown-kind refusal, cancel delegation, the
-placeholder that stands in for REFRESH_LEXICAL until S11-014e3, the setting and the dead-job codes.
-The claim, cap, reaper and end-to-end behaviour on PostgreSQL is in
+setting and the dead-job codes. The REFRESH_LEXICAL handler itself is registered by the worker
+(S11-014e3); its unit checks are in tests/unit/test_refresh_lexical_s11_014e3.py. The claim, cap,
+reaper and end-to-end behaviour on PostgreSQL is in
 tests/integration/test_refresh_lexical_claim_s11_014e2.py.
 """
 
@@ -21,10 +22,8 @@ from dkms.domain import ValidationError
 from dkms.domain.jobs import JobKind, JobLease
 from dkms.telemetry import metrics as m
 from dkms.worker.dispatch import (
-    REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE,
     UNSUPPORTED_JOB_KIND_CODE,
     KindDispatchHandler,
-    RefreshLexicalPlaceholderHandler,
 )
 from dkms.worker.handlers import AbandonableJobHandler, TerminalJobError
 
@@ -120,16 +119,13 @@ def test_should_stop_is_passed_to_the_inner_handler_unchanged() -> None:
     assert inner.calls[0][1] is stop
 
 
-def test_refresh_lexical_dispatches_to_the_placeholder_which_fails_terminally() -> None:
-    dispatch = KindDispatchHandler({JobKind.REFRESH_LEXICAL: RefreshLexicalPlaceholderHandler()})
-    with pytest.raises(TerminalJobError) as caught:
-        dispatch.handle(_lease(JobKind.REFRESH_LEXICAL), threading.Event().is_set)
-    assert (
-        caught.value.code
-        == REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE
-        == ("REFRESH_LEXICAL_NOT_IMPLEMENTED")
-    )
-    assert caught.value.retryable is False
+def test_refresh_lexical_dispatches_to_the_handler_registered_for_it() -> None:
+    refresh = Recorder()
+    dispatch = KindDispatchHandler({JobKind.REFRESH_LEXICAL: refresh})
+    stop = threading.Event().is_set
+    dispatch.handle(_lease(JobKind.REFRESH_LEXICAL), stop)
+    assert [kind for kind, _ in refresh.calls] == [JobKind.REFRESH_LEXICAL]
+    assert refresh.calls[0][1] is stop
 
 
 def test_a_kind_without_a_handler_fails_terminally_as_unsupported() -> None:
@@ -150,12 +146,12 @@ def test_an_empty_dispatch_map_refuses_every_kind() -> None:
 
 def test_handler_for_reports_the_registered_handler_or_none() -> None:
     pipeline = Recorder()
-    placeholder = RefreshLexicalPlaceholderHandler()
+    refresh = Recorder()
     dispatch = KindDispatchHandler(
-        {JobKind.INDEX_VERSION: pipeline, JobKind.REFRESH_LEXICAL: placeholder}
+        {JobKind.INDEX_VERSION: pipeline, JobKind.REFRESH_LEXICAL: refresh}
     )
     assert dispatch.handler_for(JobKind.INDEX_VERSION) is pipeline
-    assert dispatch.handler_for(JobKind.REFRESH_LEXICAL) is placeholder
+    assert dispatch.handler_for(JobKind.REFRESH_LEXICAL) is refresh
     assert dispatch.handler_for(JobKind.REINDEX_VERSION) is None
 
 
@@ -177,9 +173,8 @@ def test_cancel_before_any_job_is_a_no_op() -> None:
 
 
 def test_cancel_with_a_handler_that_cannot_be_abandoned_is_a_no_op() -> None:
-    dispatch = KindDispatchHandler({JobKind.REFRESH_LEXICAL: RefreshLexicalPlaceholderHandler()})
-    with pytest.raises(TerminalJobError):
-        dispatch.handle(_lease(JobKind.REFRESH_LEXICAL), threading.Event().is_set)
+    dispatch = KindDispatchHandler({JobKind.REFRESH_LEXICAL: Recorder()})
+    dispatch.handle(_lease(JobKind.REFRESH_LEXICAL), threading.Event().is_set)
     dispatch.cancel()
 
 
@@ -214,19 +209,16 @@ def test_job_queue_refuses_a_negative_refresh_cap() -> None:
 # --- dead-job metrics ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("code", [REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE, UNSUPPORTED_JOB_KIND_CODE])
+# REFRESH_LEXICAL_NOT_IMPLEMENTED stays declared (S11-014e2 label); no code path produces it now.
+@pytest.mark.parametrize("code", ["REFRESH_LEXICAL_NOT_IMPLEMENTED", UNSUPPORTED_JOB_KIND_CODE])
 def test_kind_dispatch_codes_are_declared_so_they_are_not_counted_as_other(code: str) -> None:
     assert code in m.DEAD_JOB_ERROR_CODES
     assert m.dead_job_error_label(code) == code
 
 
 def test_dead_job_counter_labels_the_kind_dispatch_codes_under_their_own_value() -> None:
-    before_refresh = m.DEAD_JOBS_TOTAL.value({"error_code": REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE})
+    before_refresh = m.DEAD_JOBS_TOTAL.value({"error_code": UNSUPPORTED_JOB_KIND_CODE})
     before_other = m.DEAD_JOBS_TOTAL.value({"error_code": m.DEAD_JOB_OTHER_CODE})
-    m.count_dead_job(REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE)
-    assert (
-        m.DEAD_JOBS_TOTAL.value({"error_code": REFRESH_LEXICAL_NOT_IMPLEMENTED_CODE})
-        - before_refresh
-        == 1
-    )
+    m.count_dead_job(UNSUPPORTED_JOB_KIND_CODE)
+    assert m.DEAD_JOBS_TOTAL.value({"error_code": UNSUPPORTED_JOB_KIND_CODE}) - before_refresh == 1
     assert m.DEAD_JOBS_TOTAL.value({"error_code": m.DEAD_JOB_OTHER_CODE}) == before_other

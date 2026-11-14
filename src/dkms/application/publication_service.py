@@ -20,6 +20,11 @@ version's number, NULL when there is none):
 
 ``documents.current_version_id`` is never changed here. A denied publication raises
 :class:`PublicationDenied` and writes nothing: the transaction rolls back.
+
+REFRESH_LEXICAL (S11-014e3) publishes a copy of the active generation through the same rules,
+with ``expected_active_generation_id`` naming the source generation. The check runs under the
+version lock, so a changed active generation is denied (``GENERATION_MISMATCH``) and the source is
+untouched.
 """
 
 from __future__ import annotations
@@ -95,10 +100,21 @@ class PublicationService:
     def __init__(self, unit_of_work: UnitOfWork) -> None:
         self._uow = unit_of_work
 
-    def publish(self, lease: JobLease, receipt: GenerationReceipt) -> PublicationResult:
+    def publish(
+        self,
+        lease: JobLease,
+        receipt: GenerationReceipt,
+        *,
+        expected_active_generation_id: uuid.UUID | None = None,
+    ) -> PublicationResult:
+        """Publish one staged generation. ``expected_active_generation_id`` (S11-014e3) is the
+        check-and-swap guard of a REFRESH_LEXICAL copy: when given, the version's active
+        generation, read under the version lock, must equal it, or the publication is denied with
+        ``GENERATION_MISMATCH`` and nothing is written. ``None`` skips the check (index jobs).
+        """
         try:
             with self._uow.transaction() as session:
-                return self._publish(session, lease, receipt)
+                return self._publish(session, lease, receipt, expected_active_generation_id)
         except IntegrityError as exc:
             # Deferred trigger and constraint violations surface at COMMIT. The transaction is
             # already rolled back; the raw SQL error never leaves this module.
@@ -107,7 +123,11 @@ class PublicationService:
     # -- transaction body -----------------------------------------------------------------
 
     def _publish(
-        self, session: Session, lease: JobLease, receipt: GenerationReceipt
+        self,
+        session: Session,
+        lease: JobLease,
+        receipt: GenerationReceipt,
+        expected_active_generation_id: uuid.UUID | None,
     ) -> PublicationResult:
         repo = PublicationRepository(session)
         tenant = lease.tenant_id
@@ -125,6 +145,12 @@ class PublicationService:
         )
         if version is None:
             raise PublicationDenied(VERSION_STATE)
+        if (
+            expected_active_generation_id is not None
+            and version["active_index_generation_id"] != expected_active_generation_id
+        ):
+            # The version's active generation changed since the refresh read its source.
+            raise PublicationDenied(GENERATION_MISMATCH)
 
         generation = repo.lock_generation(tenant_id=tenant, generation_id=receipt.generation_id)
         if (

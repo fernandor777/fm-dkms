@@ -247,7 +247,7 @@ jobs for the affected generations.
 |---|---|---|
 | `DKMS_REFRESH_LEXICAL_MAX_LEASED` | `1` | Maximum number of live (unexpired) `REFRESH_LEXICAL` leases across all workers and the whole database. Integer, `0` or greater (startup fails otherwise). `0` disables refresh claims: refresh jobs stay PENDING and index jobs are unaffected. Index jobs (`INDEX_VERSION`, `REINDEX_VERSION`) are always claimed first and are never capped. |
 
-The cap is enforced at claim time under a database advisory lock, so concurrent workers never exceed it. An expired lease does not count, so its job can be reclaimed. Raising the value is safe for correctness; it only allows more refresh work in parallel. The refresh handler is a placeholder until S11-014e3: a claimed refresh job fails terminally with `REFRESH_LEXICAL_NOT_IMPLEMENTED`.
+The cap is enforced at claim time under a database advisory lock, so concurrent workers never exceed it. An expired lease does not count, so its job can be reclaimed. Raising the value is safe for correctness; it only allows more refresh work in parallel. A claimed refresh job copies the version's active generation without parsing or embedding (S11-014e3). A source that cannot be copied fails terminally with `REFRESH_SOURCE_INVALID`, and a source that changed before publication with `REFRESH_SOURCE_CHANGED`.
 
 ## Audit key, readiness and keyword-only mode (MVP-028c)
 
