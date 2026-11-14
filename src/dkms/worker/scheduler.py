@@ -129,7 +129,7 @@ class Scheduler:
         lease = self._queue.claim(self._worker_id, lease_seconds=self._lease_seconds)
         if lease is None:
             return False
-        logger.info("claimed job %s attempt %d", lease.job_id, lease.attempt)
+        logger.info("claimed job %s kind=%s attempt %d", lease.job_id, lease.kind, lease.attempt)
         if self._execute(lease, claimed_at):
             # The abandoned handler may still run in its daemon thread, and its parser stays
             # cancelled. This process must not claim again; the orchestrator restarts it.

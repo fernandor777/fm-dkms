@@ -212,7 +212,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     worker_id = make_worker_id()
     try:
         unit_of_work = UnitOfWork(build_sessionmaker(engine))
-        queue = JobQueue(unit_of_work)
+        queue = JobQueue(
+            unit_of_work, refresh_lexical_max_leased=settings.refresh_lexical_max_leased
+        )
         selected = select_handler(settings, unit_of_work=unit_of_work, queue=queue)
     except WiringError as exc:
         print(f"error: invalid configuration: {exc}", file=sys.stderr)

@@ -542,7 +542,7 @@ Decision record: `docs/adr/007-collections.md`. Endpoint documentation: `docs/ap
 
 ## Worker job queue (MVP-016a)
 
-Service: `dkms.application.job_queue.JobQueue(unit_of_work, *, uniform=random.uniform)` with
+Service: `dkms.application.job_queue.JobQueue(unit_of_work, *, uniform=random.uniform, refresh_lexical_max_leased=1)` with
 `claim(worker_id, *, lease_seconds) -> JobLease | None`, `heartbeat(lease, *, lease_seconds) -> bool`,
 `fail(lease, *, code, retryable) -> None` and `reap(*, limit=10) -> int` (MVP-016b). `LeaseLost` is
 raised by `fail` for a stale fence.
@@ -585,6 +585,18 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   authoritative for the reindex, as plan 5.3 requires. This is a deliberate refinement of the
   issue text: claim sets `PROCESSING` unconditionally there, which would leave a READY version
   stuck in `PROCESSING` after a failed reindex.
+- **Claim order and kinds (S11-014e2, ADR-014):** `JobLease.kind` is the job kind, required and
+  validated as a `JobKind`. A claim runs in one transaction in two phases. Phase 1 is the claim above,
+  unchanged, for `INDEX_VERSION` and `REINDEX_VERSION` only. Phase 2 runs only when phase 1 returns
+  nothing and `refresh_lexical_max_leased` is positive (`DKMS_REFRESH_LEXICAL_MAX_LEASED`, default 1).
+  It takes the transaction-scoped advisory lock `REFRESH_CLAIM_LOCK_KEY` (a fixed 64-bit constant), then
+  claims one due `REFRESH_LEXICAL` job in a second statement. The statement counts live refresh leases
+  (`lease_until > clock_timestamp()`) and claims only while that count is below the cap. A refresh job is
+  refused while any index job is due, including one that another claim holds locked. The refresh claim
+  uses the same fence, lease, `claim_generation + 1`, `attempts + 1`, `attempts < max_attempts` and
+  `next_attempt_at` rules as phase 1. `mark_version_processing` leaves a version with an active generation
+  unchanged. The reaper, `fail`, and the rules for versions with an active generation apply to refresh
+  jobs exactly as to index jobs.
 - **Step is opaque:** `processing_jobs.step` is not written by this issue. MVP-021 defines the
   pipeline step vocabulary.
 - **Reaper (MVP-016b):** `reap(*, limit=10)` terminalizes expired LEASED jobs with
@@ -624,6 +636,13 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   only to the private log `dkms.worker`. Codes match `[A-Z][A-Z0-9_]{0,127}`. The handler holds no DB
   transaction and never touches `processing_jobs`. The placeholder `UnimplementedHandler` raises
   `TerminalJobError('PIPELINE_NOT_IMPLEMENTED')`, so jobs fail visibly until MVP-021.
+- **Kind dispatch (S11-014e2):** the worker handler is `dkms.worker.dispatch.KindDispatchHandler`, built by
+  `wiring.build_pipeline`. It runs the handler registered for `lease.kind` with the same `should_stop`,
+  and forwards `cancel()` to the running handler. `INDEX_VERSION` and `REINDEX_VERSION` go to
+  `IndexingPipelineHandler`. `REFRESH_LEXICAL` goes to the placeholder
+  `RefreshLexicalPlaceholderHandler`, which raises `TerminalJobError('REFRESH_LEXICAL_NOT_IMPLEMENTED')`
+  until S11-014e3 replaces it. A kind with no handler raises `TerminalJobError('UNSUPPORTED_JOB_KIND')`.
+  Both codes are in the closed dead-job label set (`dkms_dead_jobs_total`).
 - **Lease and shutdown rules:** a fenced heartbeat that returns `False` sets `should_stop()` to true,
   stops heartbeating and suppresses any `fail` (a `LeaseLost` from `fail` is logged and ignored).
   A heartbeat that raises (for example a DB outage) is retried at the next interval. The scheduler

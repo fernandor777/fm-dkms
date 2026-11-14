@@ -34,8 +34,8 @@ class JobStep(StrEnum):
     PUBLISH = "PUBLISH"
 
 
-# REFRESH_LEXICAL (S11-014a) has no handler until S11-014e. The claim query only claims
-# INDEX_VERSION and REINDEX_VERSION, so a REFRESH_LEXICAL row is never leased. No docstring here:
+# REFRESH_LEXICAL (S11-014a) is claimed only after the index kinds, under a concurrency cap
+# (S11-014e2, ADR-014). The worker dispatches each leased job by kind. No docstring here:
 # a class docstring would become a "description" in the public OpenAPI schema.
 class JobKind(StrEnum):
     INDEX_VERSION = "INDEX_VERSION"
@@ -46,6 +46,7 @@ class JobKind(StrEnum):
 @dataclass(frozen=True)
 class JobLease:
     job_id: UUID
+    kind: JobKind
     tenant_id: str
     document_id: UUID
     version_id: UUID
@@ -56,6 +57,8 @@ class JobLease:
     attempt: int
 
     def __post_init__(self) -> None:
+        if not isinstance(self.kind, JobKind):
+            raise ValidationError("kind must be a JobKind", field="kind")
         validate_opaque_id(self.tenant_id, field="tenant_id")
         validate_opaque_id(self.worker_id, field="worker_id", max_chars=128)
         if self.lease_until.tzinfo is None or self.lease_until.utcoffset() is None:

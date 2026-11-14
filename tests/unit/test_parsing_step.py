@@ -18,7 +18,7 @@ from uuid import uuid4
 import pytest
 
 from dkms.adapters.parsing.text import ParseError, ParseErrorCode
-from dkms.domain.jobs import JobLease
+from dkms.domain.jobs import JobKind, JobLease
 from dkms.worker import parse_child
 from dkms.worker.handlers import RetryableJobError, TerminalJobError
 from dkms.worker.parsing_step import (
@@ -252,6 +252,7 @@ def test_child_writes_placeholder_ids_and_no_stdout_on_success(
 def _lease(path: Path) -> JobLease:
     return JobLease(
         job_id=uuid4(),
+        kind=JobKind.INDEX_VERSION,
         tenant_id="tenant-a",
         document_id=uuid4(),
         version_id=uuid4(),

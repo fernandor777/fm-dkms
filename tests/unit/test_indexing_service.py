@@ -38,7 +38,7 @@ from dkms.application.pipeline import compute_lexical_fingerprint
 from dkms.config import Settings
 from dkms.domain.embedding_spec import preprocessing_hash
 from dkms.domain.indexing import GenerationReceipt, ParsedDocument
-from dkms.domain.jobs import JobLease, JobStep
+from dkms.domain.jobs import JobKind, JobLease, JobStep
 from dkms.ports.embeddings import (
     EmbeddingInputError,
     EmbeddingUnavailable,
@@ -395,6 +395,7 @@ class Harness:
         self.job_id = uuid.uuid4()
         self.lease = JobLease(
             job_id=self.job_id,
+            kind=JobKind.INDEX_VERSION,
             tenant_id=TENANT,
             document_id=self.document_id,
             version_id=self.version_id,
@@ -754,6 +755,7 @@ def test_each_claim_gets_fresh_generation_and_extraction_ids(h: Harness) -> None
     first = h.stage()
     h.lease = JobLease(
         job_id=h.job_id,
+        kind=JobKind.INDEX_VERSION,
         tenant_id=TENANT,
         document_id=h.document_id,
         version_id=h.version_id,

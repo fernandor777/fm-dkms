@@ -37,13 +37,14 @@ from dkms.application.publication_service import (
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
 from dkms.domain.indexing import GenerationReceipt
-from dkms.domain.jobs import JobLease
+from dkms.domain.jobs import JobKind, JobLease
 from dkms.model_artifacts.manifest import ManifestError, ModelArtifactError
 from dkms.ports.chunker import Chunker
 from dkms.ports.embeddings import EmbeddingProvider
 from dkms.ports.object_store import ObjectStore
 from dkms.ports.tokenizer import TokenizerPort
-from dkms.worker.handlers import JobFailure, RetryableJobError, TerminalJobError
+from dkms.worker.dispatch import KindDispatchHandler, RefreshLexicalPlaceholderHandler
+from dkms.worker.handlers import JobFailure, JobHandler, RetryableJobError, TerminalJobError
 from dkms.worker.parsing_step import ParsingStep
 from dkms.worker.pause_seam import PauseHook, pause_hook_from_settings
 from dkms.worker.pipeline import IndexingPipelineHandler, PublishFn
@@ -64,7 +65,8 @@ class WiringError(Exception):
 
 @dataclass(frozen=True)
 class PipelineComponents:
-    handler: IndexingPipelineHandler
+    # The worker's job handler: a KindDispatchHandler (S11-014e2) over the indexing pipeline.
+    handler: JobHandler
     embedder: EmbeddingProvider
 
 
@@ -174,7 +176,10 @@ def build_pipeline(
     publish: PublishFn | None = None,
     pause: PauseHook | None = None,
 ) -> PipelineComponents:
-    """The real job handler (stage, then fenced publication). Keywords replace collaborators.
+    """The real job handler (stage, then fenced publication), behind kind dispatch (S11-014e2).
+
+    INDEX_VERSION and REINDEX_VERSION run the indexing pipeline. REFRESH_LEXICAL runs the
+    placeholder until S11-014e3. Keywords replace collaborators.
 
     ``publish`` replaces the fenced publication step; tests use it to exercise the not-published
     path (``publication_pending``). It is never set by the worker entry point.
@@ -195,5 +200,12 @@ def build_pipeline(
     publish_fn = (
         publish if publish is not None else publish_adapter(PublicationService(unit_of_work))
     )
-    handler = IndexingPipelineHandler(service, queue, publish=publish_fn, pause=hook)
-    return PipelineComponents(handler=handler, embedder=embed)
+    pipeline = IndexingPipelineHandler(service, queue, publish=publish_fn, pause=hook)
+    dispatch = KindDispatchHandler(
+        {
+            JobKind.INDEX_VERSION: pipeline,
+            JobKind.REINDEX_VERSION: pipeline,
+            JobKind.REFRESH_LEXICAL: RefreshLexicalPlaceholderHandler(),
+        }
+    )
+    return PipelineComponents(handler=dispatch, embedder=embed)

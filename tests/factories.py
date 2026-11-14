@@ -14,7 +14,7 @@ from uuid import UUID
 from dkms.domain.documents import CreateDocumentCommand, ExternalReference, ValidatedUpload
 from dkms.domain.identity import IdentityContext, Role
 from dkms.domain.indexing import ExtractedBlock, IndexedChunk, ParsedDocument
-from dkms.domain.jobs import JobLease
+from dkms.domain.jobs import JobKind, JobLease
 from dkms.domain.search import SearchCommand, SearchFilters
 
 TENANT_A = "tenant-a"
@@ -157,6 +157,7 @@ def make_indexed_chunk(
 
 def make_job_lease(
     *,
+    kind: JobKind = JobKind.INDEX_VERSION,
     tenant_id: str = TENANT_A,
     attempt: int = 1,
     claim_generation: int = 1,
@@ -164,6 +165,7 @@ def make_job_lease(
 ) -> JobLease:
     return JobLease(
         job_id=JOB_ID_1,
+        kind=kind,
         tenant_id=tenant_id,
         document_id=DOCUMENT_ID_1,
         version_id=VERSION_ID_1,

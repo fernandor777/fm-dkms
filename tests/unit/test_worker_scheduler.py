@@ -16,7 +16,7 @@ from uuid import uuid4
 import pytest
 
 from dkms.application.job_queue import LeaseLost
-from dkms.domain.jobs import JobLease
+from dkms.domain.jobs import JobKind, JobLease
 from dkms.worker.handlers import RetryableJobError, TerminalJobError, UnimplementedHandler
 from dkms.worker.scheduler import (
     HANDLER_RETURNED_CODE,
@@ -31,6 +31,7 @@ BOUND = 10.0  # hang guard only; never the timing under test
 def _lease() -> JobLease:
     return JobLease(
         job_id=uuid4(),
+        kind=JobKind.INDEX_VERSION,
         tenant_id="tenant-a",
         document_id=uuid4(),
         version_id=uuid4(),

@@ -193,7 +193,7 @@ def _install_main_fakes(
     monkeypatch.setattr(worker_main, "build_engine", lambda settings: engine)
     monkeypatch.setattr(worker_main, "build_sessionmaker", lambda engine: None)
     monkeypatch.setattr(worker_main, "UnitOfWork", lambda sessionmaker: None)
-    monkeypatch.setattr(worker_main, "JobQueue", lambda uow: None)
+    monkeypatch.setattr(worker_main, "JobQueue", lambda uow, **kwargs: None)
     monkeypatch.setattr(worker_main, "select_handler", select)
     monkeypatch.setattr(worker_main, "sweep_stale_parse_dirs", lambda *a, **k: 0)
     monkeypatch.setattr(worker_main, "Scheduler", _RecordingScheduler)
@@ -389,7 +389,7 @@ def test_startup_survives_a_stale_parse_directory_sweep_failure(
     monkeypatch.setattr(worker_main, "build_engine", lambda settings: FakeEngine())
     monkeypatch.setattr(worker_main, "build_sessionmaker", lambda engine: None)
     monkeypatch.setattr(worker_main, "UnitOfWork", lambda sessionmaker: None)
-    monkeypatch.setattr(worker_main, "JobQueue", lambda uow: None)
+    monkeypatch.setattr(worker_main, "JobQueue", lambda uow, **kwargs: None)
     monkeypatch.setattr(worker_main, "Scheduler", FakeScheduler)
     monkeypatch.setattr(
         worker_main,

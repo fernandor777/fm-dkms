@@ -259,6 +259,7 @@ def _lease(**overrides: object) -> JobLease:
     base = factories.make_job_lease()
     values: dict[str, object] = {
         "job_id": base.job_id,
+        "kind": base.kind,
         "tenant_id": base.tenant_id,
         "document_id": base.document_id,
         "version_id": base.version_id,

@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     worker_heartbeat_seconds: int = Field(default=30, gt=0)
     worker_max_attempts: int = Field(default=5, gt=0)
     worker_concurrency: int = Field(default=1, ge=1, le=1)
+    # REFRESH_LEXICAL claims (S11-014e2, ADR-014): live refresh leases allowed across all workers.
+    # 0 disables refresh claims. Index jobs are always claimed first and are not capped.
+    refresh_lexical_max_leased: int = Field(default=1, ge=0)
 
     # Isolated parsing child (MVP-018c): wall-clock timeout and address-space cap. Must stay
     # strictly below the worker lease (design §8.2; checked in _check_production_safety).

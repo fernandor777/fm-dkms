@@ -18,7 +18,7 @@ from dkms.application.publication_service import (
     PublicationService,
 )
 from dkms.domain.indexing import GenerationReceipt
-from dkms.domain.jobs import JobLease
+from dkms.domain.jobs import JobKind, JobLease
 from dkms.worker.handlers import RetryableJobError, TerminalJobError
 from dkms.worker.pipeline import IndexingPipelineHandler
 from dkms.worker.wiring import publication_failure, publish_adapter
@@ -29,6 +29,7 @@ FINGERPRINT = "a" * 64
 def _lease() -> JobLease:
     return JobLease(
         job_id=uuid4(),
+        kind=JobKind.INDEX_VERSION,
         tenant_id="tenant-a",
         document_id=uuid4(),
         version_id=uuid4(),

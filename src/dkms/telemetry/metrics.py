@@ -393,6 +393,9 @@ DEAD_JOB_ERROR_CODES: Final[frozenset[str]] = frozenset(
         "TOO_MANY_CHUNKS",
         "STAGING_COUNT_MISMATCH",
         "PIPELINE_NOT_IMPLEMENTED",
+        # Kind dispatch (S11-014e2): REFRESH_LEXICAL has no handler until S11-014e3.
+        "REFRESH_LEXICAL_NOT_IMPLEMENTED",
+        "UNSUPPORTED_JOB_KIND",
         "LEASE_LOST",
         "PUBLICATION_PENDING",
         "HANDLER_RETURNED",

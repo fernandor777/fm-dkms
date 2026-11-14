@@ -14,7 +14,9 @@ from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
 from dkms.adapters.storage.s3 import S3ObjectStore
 from dkms.config import EMBEDDING_MODEL_ID, EMBEDDING_MODEL_REVISION, Settings
 from dkms.domain.embedding_spec import preprocessing_hash
+from dkms.domain.jobs import JobKind
 from dkms.worker import wiring
+from dkms.worker.dispatch import KindDispatchHandler, RefreshLexicalPlaceholderHandler
 from dkms.worker.parsing_step import ParsingStep
 from dkms.worker.pipeline import IndexingPipelineHandler
 from dkms.worker.wiring import WiringError, build_embedder, build_object_store, build_pipeline
@@ -169,8 +171,15 @@ def test_build_pipeline_wires_the_real_handler_and_real_parsing_step() -> None:
         queue=_UnusedQueue(),  # type: ignore[arg-type]
         tokenizer=WordTokenizer(),
     )
-    assert isinstance(components.handler, IndexingPipelineHandler)
+    # S11-014e2: the worker handler dispatches by kind; the index kinds reach the pipeline.
+    assert isinstance(components.handler, KindDispatchHandler)
+    index_handler = components.handler.handler_for(JobKind.INDEX_VERSION)
+    assert isinstance(index_handler, IndexingPipelineHandler)
+    assert components.handler.handler_for(JobKind.REINDEX_VERSION) is index_handler
+    assert isinstance(
+        components.handler.handler_for(JobKind.REFRESH_LEXICAL), RefreshLexicalPlaceholderHandler
+    )
     assert isinstance(components.embedder, FakeEmbeddingProvider)
-    service = components.handler._service  # type: ignore[attr-defined]
+    service = index_handler._service  # type: ignore[attr-defined]
     assert isinstance(service._parsing, ParsingStep)  # type: ignore[attr-defined]
     assert service._tokenizer_identity == WordTokenizer().identity  # type: ignore[attr-defined]

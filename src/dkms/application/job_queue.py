@@ -30,7 +30,7 @@ from dkms.application.unit_of_work import UnitOfWork
 from dkms.domain import ValidationError, audit, validate_opaque_id
 from dkms.domain.identity import SYSTEM_WORKER_USER_ID
 from dkms.domain.indexing import VersionIndexStatus
-from dkms.domain.jobs import JobLease, JobStatus, JobStep
+from dkms.domain.jobs import JobKind, JobLease, JobStatus, JobStep
 from dkms.telemetry.metrics import count_dead_job
 
 __all__ = [
@@ -152,18 +152,42 @@ def _validate_reap_limit(limit: int) -> None:
 
 
 class JobQueue:
-    """Claim, heartbeat and fail for ``processing_jobs``. Each method is one short transaction."""
+    """Claim, heartbeat and fail for ``processing_jobs``. Each method is one short transaction.
 
-    def __init__(self, unit_of_work: UnitOfWork, *, uniform: UniformFn = random.uniform) -> None:
+    ``refresh_lexical_max_leased`` (``DKMS_REFRESH_LEXICAL_MAX_LEASED``, S11-014e2) caps the live
+    REFRESH_LEXICAL leases of the whole database. 0 disables REFRESH_LEXICAL claims.
+    """
+
+    def __init__(
+        self,
+        unit_of_work: UnitOfWork,
+        *,
+        uniform: UniformFn = random.uniform,
+        refresh_lexical_max_leased: int = 1,
+    ) -> None:
+        if refresh_lexical_max_leased < 0:
+            raise ValueError("refresh_lexical_max_leased must be >= 0")
         self._uow = unit_of_work
         self._uniform = uniform
+        self._refresh_max_leased = refresh_lexical_max_leased
 
     def claim(self, worker_id: str, *, lease_seconds: int) -> JobLease | None:
+        """Claim one due job: index jobs first (unchanged), then REFRESH_LEXICAL under the cap.
+
+        Both phases run in the same transaction. The refresh phase takes the advisory lock and
+        respects the cap; see ``JobRepository.claim_next_refresh``.
+        """
         validate_opaque_id(worker_id, field="worker_id", max_chars=128)
         _validate_lease_seconds(lease_seconds)
         with self._uow.transaction() as session:
             repo = JobRepository(session)
             row = repo.claim_next(worker_id=worker_id, lease_seconds=lease_seconds)
+            if row is None and self._refresh_max_leased > 0:
+                row = repo.claim_next_refresh(
+                    worker_id=worker_id,
+                    lease_seconds=lease_seconds,
+                    max_leased=self._refresh_max_leased,
+                )
             if row is None:
                 return None
             repo.mark_version_processing(
@@ -171,6 +195,7 @@ class JobQueue:
             )
             return JobLease(
                 job_id=row["id"],
+                kind=JobKind(row["kind"]),
                 tenant_id=row["tenant_id"],
                 document_id=row["document_id"],
                 version_id=row["document_version_id"],

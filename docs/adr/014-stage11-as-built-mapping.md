@@ -252,3 +252,33 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   change are not part of S11-014e1.
 - **Renumbering.** The lexical fingerprint took revision 0009. Stage 1.1 backlog names of the following revisions
   move by one: S11-015a becomes 0010 and S11-016b becomes 0011.
+
+## Addendum (S11-014e2): claim by kind, kind dispatch and the refresh cap
+
+- **Lease carries the kind.** `JobLease.kind` is required and must be a `JobKind` (`ValidationError` otherwise).
+  The claim row maps `kind` from `RETURNING j.*`. No migration and no API change: the kind values already exist.
+- **Two-phase claim, one transaction.** Phase 1 is the existing `CLAIM_SQL`, unchanged, for `INDEX_VERSION` and
+  `REINDEX_VERSION`. Phase 2 claims `REFRESH_LEXICAL` only when phase 1 returns nothing and the cap is positive.
+  Phase 2 takes `pg_advisory_xact_lock(0x444B4D5352464C31)` in its own statement, then runs the claim in a second
+  statement. The count of live refresh leases (`lease_until > clock_timestamp()`) therefore reads a snapshot taken
+  after the lock is granted. The claim uses the same fence, lease, `claim_generation + 1`, `attempts + 1`,
+  `attempts < max_attempts` and `next_attempt_at` rules.
+- **Index work wins (one guard beyond the packet).** Phase 2 also refuses while any index job is due by the phase 1
+  predicate, including one that another transaction holds locked (phase 1 skips it, so without this guard a refresh
+  would be leased while an index job is due). Index jobs at the attempt cap are not due and do not block.
+- **Cap.** `DKMS_REFRESH_LEXICAL_MAX_LEASED` (`Settings.refresh_lexical_max_leased`, integer, default 1, minimum 0).
+  `0` disables refresh claims (phase 2 is skipped without the lock). Expired leases do not count, so an expired
+  refresh job is reclaimed normally. The cap is database-wide, not per worker.
+- **Reaper and failure.** No code change. The reaper, `fail` and `mark_version_processing` never filter by kind, and a
+  version with an active generation is never changed by a refresh job's claim, failure or dead-letter (tests in
+  `tests/integration/test_refresh_lexical_claim_s11_014e2.py`).
+- **Dispatch.** `dkms.worker.dispatch.KindDispatchHandler` is the worker's handler (built by `wiring.build_pipeline`).
+  It maps `INDEX_VERSION` and `REINDEX_VERSION` to the existing `IndexingPipelineHandler`, and `REFRESH_LEXICAL` to
+  `RefreshLexicalPlaceholderHandler`, which raises `TerminalJobError('REFRESH_LEXICAL_NOT_IMPLEMENTED')`. Any other
+  kind raises `TerminalJobError('UNSUPPORTED_JOB_KIND')`. `should_stop` is passed through unchanged and `cancel()` is
+  forwarded to the running handler. The placeholder is replaced by S11-014e3.
+- **Metrics.** `REFRESH_LEXICAL_NOT_IMPLEMENTED` and `UNSUPPORTED_JOB_KIND` are added to the closed
+  `dkms_dead_jobs_total` label set. The job gauges have no kind label and are unchanged; refresh jobs count in
+  `queued` and `dead` like any other job.
+- **Dedup unchanged.** `uq_processing_jobs_one_active_per_version` still covers every kind (a pending refresh blocks
+  an index or reindex job on the same version). Enqueueing (the backfill) is S11-014e4, which may change the dedup rule (the packet decision).

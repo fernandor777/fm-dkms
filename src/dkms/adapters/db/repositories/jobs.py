@@ -17,19 +17,74 @@ from sqlalchemy.orm import Session
 from dkms.adapters.db.models import ProcessingJobRow
 from dkms.domain.jobs import JobKind, JobLease, JobStatus
 
-# Plan 8.2 reference claim SQL, verbatim apart from the bound parameter placeholders.
+# Plan 8.2 reference claim SQL, verbatim apart from the bound parameter placeholders. It claims the
+# index kinds only. REFRESH_LEXICAL is claimed by REFRESH_CLAIM_SQL (S11-014e2), after this one.
 CLAIM_SQL: Final = """
 WITH candidate AS (
     SELECT id
     FROM processing_jobs
     WHERE attempts < max_attempts
-      -- Only the kinds that the worker handler runs. REFRESH_LEXICAL (S11-014a) has no handler yet,
-      -- so it stays unclaimed rather than running as an index job.
+      -- Only the index kinds here. REFRESH_LEXICAL is claimed under the cap by REFRESH_CLAIM_SQL.
       AND kind IN ('INDEX_VERSION', 'REINDEX_VERSION')
       AND (
         (status IN ('PENDING', 'RETRY_WAIT') AND next_attempt_at <= clock_timestamp())
         OR (status = 'LEASED' AND lease_until < clock_timestamp())
       )
+    ORDER BY next_attempt_at, created_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+UPDATE processing_jobs AS j
+SET status = 'LEASED',
+    lease_owner = :worker_id,
+    lease_until = clock_timestamp() + make_interval(secs => :lease_seconds),
+    attempts = j.attempts + 1,
+    claim_generation = j.claim_generation + 1,
+    updated_at = clock_timestamp()
+FROM candidate c
+WHERE j.id = c.id
+RETURNING j.*
+"""
+
+# S11-014e2 (ADR-014): REFRESH_LEXICAL claims. Two statements in one transaction. First the
+# transaction-scoped advisory lock below serializes every refresh claim of the database, then
+# REFRESH_CLAIM_SQL counts the live refresh leases and claims one job in its own statement. The
+# count must run after the lock, in a later statement, so that its snapshot sees the commit of the
+# claim that held the lock before it. The lock key is a fixed 64-bit constant ("DKMSRFL1").
+REFRESH_CLAIM_LOCK_KEY: Final = 0x444B4D5352464C31
+
+_LOCK_REFRESH_CLAIMS_SQL: Final = "SELECT pg_advisory_xact_lock(CAST(:key AS bigint))"
+
+REFRESH_CLAIM_SQL: Final = """
+WITH candidate AS (
+    SELECT id
+    FROM processing_jobs
+    WHERE kind = 'REFRESH_LEXICAL'
+      AND attempts < max_attempts
+      AND (
+        (status IN ('PENDING', 'RETRY_WAIT') AND next_attempt_at <= clock_timestamp())
+        OR (status = 'LEASED' AND lease_until < clock_timestamp())
+      )
+      -- Index work wins: no refresh is claimed while an index job is due. A due index job that
+      -- another claim holds locked is still due here, so it blocks the refresh too.
+      AND NOT EXISTS (
+        SELECT 1
+        FROM processing_jobs AS i
+        WHERE i.kind IN ('INDEX_VERSION', 'REINDEX_VERSION')
+          AND i.attempts < i.max_attempts
+          AND (
+            (i.status IN ('PENDING', 'RETRY_WAIT') AND i.next_attempt_at <= clock_timestamp())
+            OR (i.status = 'LEASED' AND i.lease_until < clock_timestamp())
+          )
+      )
+      -- The cap: live refresh leases (lease_until in the future) must stay below :max_leased.
+      AND (
+        SELECT count(*)
+        FROM processing_jobs AS r
+        WHERE r.kind = 'REFRESH_LEXICAL'
+          AND r.status = 'LEASED'
+          AND r.lease_until > clock_timestamp()
+      ) < :max_leased
     ORDER BY next_attempt_at, created_at, id
     FOR UPDATE SKIP LOCKED
     LIMIT 1
@@ -246,6 +301,22 @@ class JobRepository:
         """Run the plan 8.2 claim statement; the returned row is the claimed job (or None)."""
         result = self._session.execute(
             text(CLAIM_SQL), {"worker_id": worker_id, "lease_seconds": lease_seconds}
+        )
+        return result.mappings().first()
+
+    def claim_next_refresh(
+        self, *, worker_id: str, lease_seconds: int, max_leased: int
+    ) -> RowMapping | None:
+        """Claim one due REFRESH_LEXICAL job under the cap (S11-014e2), in the caller's transaction.
+
+        Takes the refresh advisory lock first, then runs the claim in a second statement. The caller
+        calls this only when :meth:`claim_next` returned no index job and ``max_leased`` is
+        positive.
+        """
+        self._session.execute(text(_LOCK_REFRESH_CLAIMS_SQL), {"key": REFRESH_CLAIM_LOCK_KEY})
+        result = self._session.execute(
+            text(REFRESH_CLAIM_SQL),
+            {"worker_id": worker_id, "lease_seconds": lease_seconds, "max_leased": max_leased},
         )
         return result.mappings().first()
 

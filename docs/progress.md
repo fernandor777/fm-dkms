@@ -555,3 +555,11 @@ Files: migrations/{sql,versions}/0009_generation_lexical_fp.*, checksums.json (0
 Decisions: index_generations.lexical_fingerprint char(64) NULL; new trigger refuses any change of the value for every role and status (the 0003 guard does not cover BUILDING rows); NULL means stale; downgrade drops only the column objects. RENUMBERING: S11-015a currency migration is now 0010, S11-016b erasure migration is 0011.
 Validation: make check exit 0; make test-unit 2351 passed; make test-integration exit 0 (953 passed); checksums --check exit 0 (18); make repo-checks 8/8. Not run: make test-e2e (no behavior change on the search path), mutation probe on the new trigger.
 Next: S11-014e2.
+
+Issue: S11-014e2 — Status: ACCEPTED (driver reviewed both claim statements, lock and cap; reran make check and make test-unit on the final tree)
+Files: domain/jobs.py (JobLease.kind), repositories/jobs.py (REFRESH_CLAIM_SQL, advisory lock key 0x444B4D5352464C31), application/job_queue.py (two-phase claim), worker/dispatch.py (KindDispatchHandler, placeholder refresh handler), worker/{wiring,main,scheduler}.py, config.py (DKMS_REFRESH_LEXICAL_MAX_LEASED default 1, 0 disables), telemetry/metrics.py (two new dead-job codes), docs, tests (unit 28, integration 20; JobLease constructions in existing tests updated).
+Decisions: index jobs always win (a refresh is not claimed while any index job is due, even one another transaction has locked); cap counts live leases database-wide; lock and claim are separate statements so the count sees the previous claim.
+Probe: removing the advisory lock fails the deterministic lock-wait test (the threaded race test alone did not detect it). Not probed: the index-first NOT EXISTS guard.
+Note: tests/integration/test_migration_0008.py test f exercises raw CLAIM_SQL, which still excludes REFRESH_LEXICAL; its name remains true only for CLAIM_SQL.
+Validation: make check exit 0; make test-unit 2379 passed; make test-integration exit 0 (973 passed); make repo-checks 8/8; make test-e2e exit 0 (3 of 3, 535 each).
+Next: S11-014e3 (copy-generation handler and publication check-and-swap).
