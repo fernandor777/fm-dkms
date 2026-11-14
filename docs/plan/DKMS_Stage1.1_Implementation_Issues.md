@@ -164,3 +164,18 @@ Other decisions:
 - S11-019i Accepted residuals to confirm or schedule: R4 `DKMS_IDENTIFIER_PATTERNS` drift between API and worker (no runtime guard); a pending refresh blocks a user reindex (409); no ETag on document GET; two OpenAPI summaries still say "private"; PATCH visibility schema allows null while the server returns 422; `Content-Digest` not declared in OpenAPI; table-level INSERT on `documents` (ADR-015 section 3.1).
 - S11-019j Stage 1 search-quality threshold: the 0.80 Recall acceptance threshold was set for the original 29 queries; the extended 74 queries scored 0.784 on Stage 1 code (current code 1.000). Decide the threshold for the extended set.
 - S11-019k Real-data readiness (Stage 1 and design 15.4, not Stage 1.1 scope): TLS and encrypted object storage, a real auth provider, upload scanning and quarantine, a production S3 provider check, a backup/restore demonstration, MVP-033. Decide order and owner.
+
+## Backlog (documentation and tooling follow-ups, not scheduled)
+
+Found while writing the README (2026-11-14). Not started.
+
+- S11-020a ADR statuses are stale: ADRs 001, 003, 004, 007, 012 and 013 still say "proposed" although the work they describe was accepted and shipped (ADR 003 is the binding migration policy). Check each against the ledger and set the status, with the date and ticket. Only ADR 008 records an explicit user decision; do not mark anything as a user decision that was not.
+- S11-020b `make help` omits `test-e2e` and `test-s3-provider`: the regex `^[a-zA-Z_-]+:` in the Makefile (help target, line 23) drops target names with digits. Fix the regex and check the README make-target table still matches.
+- S11-020c Standard project files are missing: `CHANGELOG`, `CONTRIBUTING` and `SECURITY`. (`LICENSE` is done: Apache-2.0.) A changelog would give a release history that the ledger (a work log) does not. Decide the security reporting contact before writing `SECURITY`.
+- S11-020d Add an operator "going to production" checklist that collects the open real-data items (TLS and encrypted storage, real auth provider, upload scanning, production S3 check, backup/restore demo, MVP-033) in one place with owners. Depends on S11-019k.
+- S11-020e `docs/ci.md` has no Stage 1.1 content: document the log-hygiene exits 6 and 9 in `scripts/ci-e2e.sh` and `scripts/ci-gateway.sh` and the other Stage 1.1 gates. Re-check `docs/evaluation.md` against the final 80-query corpus and the Stage 1.1 gates.
+- S11-020f `docs/progress.md` open item 6 and `docs/evaluation.md` label the Stage 1 extended-corpus figure differently ("0.784 Recall@5/10" versus Recall@10 0.783784). Align the wording.
+- S11-020g The README dev-stack path (`make infra-up`, `make seed-profiles`, the worker steps) and the curl tour were written from the Makefile, `compose.yaml` and the docs, not run. Run them once against a live dev stack and fix any difference. `docs/environment.md` says `make infra-up` starts the one-shot `migrate` service, while `scripts/ci.sh` comments say `--wait` reports an exited one-shot container as an error: confirm which is true.
+- S11-020h `docs/api.md` examples use `http://localhost:8000`, but the dev compose maps the API to `127.0.0.1:18000` (`DEV_API_HOST_PORT`). Align them.
+- S11-020i Review the long worker-written documents for readability (`docs/contracts.md`, `docs/data-inventory.md`, `docs/environment.md`) and give each an owner and a review date.
+- S11-020j `docs/reviews/` holds a single review file (MVP-021 to MVP-024); decide whether to keep it, move it under `docs/evidence/`, or add the missing reviews.
