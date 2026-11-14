@@ -10,6 +10,7 @@ from dkms.adapters.db.models.documents import (
 )
 from dkms.adapters.db.models.indexing import (
     ChunkEmbeddingRow,
+    ChunkIdentifierRow,
     ChunkRow,
     EmbeddingProfileRow,
     ExtractionRow,
@@ -22,6 +23,7 @@ __all__ = [
     "AuditEventRow",
     "Base",
     "ChunkEmbeddingRow",
+    "ChunkIdentifierRow",
     "ChunkRow",
     "CollectionDocumentRow",
     "CollectionRow",

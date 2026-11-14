@@ -516,3 +516,12 @@ Evidence: hidden members are byte-identical in the member list; PRIVATE and cros
 Not run: mutation probe (a deliberately broken predicate) for the new tests; make repo-checks (no API change).
 Validation: make check exit 0; make test-unit 1925 passed; make test-integration 840 passed; make test-e2e exit 0 (3 of 3 runs, 535 passed each; the first attempt failed on the three stale/window items now fixed).
 Next: S11-014a (migration 0008 lexical).
+
+Issue: S11-014a — Status: ACCEPTED (driver reviewed SQL, grants, triggers, claim filter)
+Files: migrations/{sql,versions}/0008_lexical_search.*, checksums.json, models (ChunkRow.search_vector_simple nullable, ChunkIdentifierRow), domain JobKind.REFRESH_LEXICAL (additive OpenAPI/snapshots), repositories/jobs.py (CLAIM_SQL claims only INDEX_VERSION and REINDEX_VERSION), tests/integration/test_migration_0008.py (49) and HEAD pins, ADR-014 addendum.
+Decisions accepted: plain CREATE INDEX (not CONCURRENTLY; migrations run in one transaction); search_vector_simple stays NULLABLE (chunks immutable; NOT NULL deferred to the S11-014e new-generation copy); runtime gets SELECT/INSERT/DELETE on chunk_identifiers (DELETE guarded, refused for READY); identifier rows insertable only into BUILDING generations; downgrade refuses only while REFRESH_LEXICAL jobs exist, keeps extensions.
+Renumbering: the lexical migration is 0008, so currency/validity (S11-015a) becomes 0009 and erasure (S11-016b) becomes 0010.
+For S11-014c: verify to_tsvector with dkms_* configs works as dkms_runtime (not only the migrator).
+For S11-014e: uq_processing_jobs_one_active_per_version covers all kinds, so a pending REFRESH_LEXICAL job blocks INDEX/REINDEX for the version; decide dedup and ordering with the advisor.
+Validation: make check exit 0; make test-unit 1925 passed; make test-integration 889 passed; migration_checksums --check exit 0 (16); make repo-checks 8/8. Not run: make test-e2e.
+Next: S11-014b (identifier patterns, pure code; Haiku high).

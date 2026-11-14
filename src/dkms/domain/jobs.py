@@ -34,9 +34,13 @@ class JobStep(StrEnum):
     PUBLISH = "PUBLISH"
 
 
+# REFRESH_LEXICAL (S11-014a) has no handler until S11-014e. The claim query only claims
+# INDEX_VERSION and REINDEX_VERSION, so a REFRESH_LEXICAL row is never leased. No docstring here:
+# a class docstring would become a "description" in the public OpenAPI schema.
 class JobKind(StrEnum):
     INDEX_VERSION = "INDEX_VERSION"
     REINDEX_VERSION = "REINDEX_VERSION"
+    REFRESH_LEXICAL = "REFRESH_LEXICAL"
 
 
 @dataclass(frozen=True)

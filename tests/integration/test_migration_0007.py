@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-HEAD_REVISION = "0007_collection_visibility"
+HEAD_REVISION = "0008_lexical_search"
 PREVIOUS_REVISION = "0006_upload_idempotency"
 INDEX_NAME = "ix_collections_tenant_visibility_listing"
 RunAlembic = Callable[..., subprocess.CompletedProcess[str]]

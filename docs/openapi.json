@@ -784,7 +784,8 @@
       "JobKind": {
         "enum": [
           "INDEX_VERSION",
-          "REINDEX_VERSION"
+          "REINDEX_VERSION",
+          "REFRESH_LEXICAL"
         ],
         "title": "JobKind",
         "type": "string"

@@ -67,7 +67,7 @@ def test_state_vocabularies_match_plan_sections_5_1_to_5_3() -> None:
     }
     assert _values(GenerationStatus) == {"BUILDING", "READY", "FAILED"}
     assert _values(JobStatus) == {"PENDING", "LEASED", "RETRY_WAIT", "SUCCEEDED", "DEAD"}
-    assert _values(JobKind) == {"INDEX_VERSION", "REINDEX_VERSION"}
+    assert _values(JobKind) == {"INDEX_VERSION", "REINDEX_VERSION", "REFRESH_LEXICAL"}
     assert _values(UploadOperationStatus) == {"IN_PROGRESS", "COMMITTED", "ABANDONED"}
     assert _values(CollectionStatus) == {"ACTIVE", "ARCHIVED"}
     assert _values(DocumentLifecycleStatus) == {"ACTIVE", "ARCHIVED"}

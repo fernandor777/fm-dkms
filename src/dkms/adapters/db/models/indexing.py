@@ -99,6 +99,20 @@ class ChunkRow(Base):
     language_config: Mapped[str] = mapped_column(Text, nullable=False)
     search_vector: Mapped[str] = mapped_column(TSVECTOR, nullable=False)
     identifier_vector: Mapped[str] = mapped_column(TSVECTOR, nullable=False)
+    # S11-014a (ADR-014 decision 5): NULL for rows written before 0008; never backfilled in place.
+    search_vector_simple: Mapped[str | None] = mapped_column(TSVECTOR, nullable=True)
+
+
+class ChunkIdentifierRow(Base):
+    """Identifier rows of a chunk (S11-014a, design 5.2). Staged rows, never updated."""
+
+    __tablename__ = "chunk_identifiers"
+
+    tenant_id: Mapped[str] = mapped_column(Text, nullable=False)
+    chunk_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    identifier_kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    identifier_raw: Mapped[str] = mapped_column(Text, nullable=False)
+    identifier_norm: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
 class ChunkEmbeddingRow(Base):

@@ -217,7 +217,8 @@ Processing status. Response: `ProcessingView`:
 - `versions`: a cursor page of `{version_id, version_number, index_status, active_index_generation_id}`,
   newest version first. Same `limit` (1..100, default 20) and cursor rules as the version history.
 - `jobs`: the document's 20 newest jobs, newest first, with `id`, `document_version_id`, `kind`
-  (`INDEX_VERSION` or `REINDEX_VERSION`), `status`, `step`, `attempts`, `max_attempts`,
+  (`INDEX_VERSION`, `REINDEX_VERSION`, or `REFRESH_LEXICAL` once S11-014e queues those jobs),
+  `status`, `step`, `attempts`, `max_attempts`,
   `last_error_code`, `last_error_detail` (always `null`), `next_attempt_at` and `updated_at`.
 
 A reindex in flight shows its `LEASED` job next to the `READY` version and its active generation.

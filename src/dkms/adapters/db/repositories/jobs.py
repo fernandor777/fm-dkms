@@ -23,6 +23,9 @@ WITH candidate AS (
     SELECT id
     FROM processing_jobs
     WHERE attempts < max_attempts
+      -- Only the kinds that the worker handler runs. REFRESH_LEXICAL (S11-014a) has no handler yet,
+      -- so it stays unclaimed rather than running as an index job.
+      AND kind IN ('INDEX_VERSION', 'REINDEX_VERSION')
       AND (
         (status IN ('PENDING', 'RETRY_WAIT') AND next_attempt_at <= clock_timestamp())
         OR (status = 'LEASED' AND lease_until < clock_timestamp())

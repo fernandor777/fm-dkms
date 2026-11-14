@@ -109,3 +109,45 @@ keys on the current states is in migrations 0003 and 0004.
   only.
 - **Known gap.** `GET /v1/documents/{id}` returns no `ETag` header (the body carries `row_revision`).
   Adding it is a follow-up and was not part of this ticket.
+
+## Addendum (S11-014a): lexical schema, migration 0008
+
+Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds the extensions
+`unaccent` and `pg_trgm`, the configurations `dkms_es`, `dkms_en` and `dkms_simple` (design 7.6),
+`chunks.search_vector_simple`, the `chunk_identifiers` table, and `REFRESH_LEXICAL` in the
+`processing_jobs` kind CHECK. The revision id is 19 characters, within `alembic_version` varchar(32).
+
+- **`search_vector_simple` stays NULLABLE (decision 5).** `NOT NULL` is not set by 0008. Chunks are
+  immutable (`trg_chunks_no_update`), so existing rows cannot be backfilled in place. The backfill path
+  is a new generation copy in S11-014e. `NOT NULL` stays deferred. The application may enforce it for new
+  generations only, after S11-014c writes the column.
+- **Index: plain `CREATE INDEX`, not `CONCURRENTLY` (deviation from decision 5 wording).** Migrations run
+  inside one transaction (`migrations/env.py`). An Alembic autocommit block commits all earlier work
+  unconditionally, so a later failure would leave DDL applied while `alembic_version` still says 0007.
+  The GIN index therefore holds a SHARE lock on `chunks` while it builds. This needs driver acceptance.
+  The alternative is a separate non-transactional revision or an operator runbook.
+- **`chunk_identifiers` (design 5.2).** The tenant guard is the composite foreign key
+  `(tenant_id, chunk_id) -> chunks (tenant_id, id)`, the same technique as `chunk_embeddings`. Kinds:
+  `PERMIT_CASE`, `ARTICLE_REF`, `BOE_ID`, `CADASTRAL_REF`, `GENERIC_CODE`, `TITLE`, `DOCUMENT_REF` (titles
+  and `document_references.ref_id`). Lengths: raw up to 512 characters (the title limit), norm up to 512.
+  Immutable: UPDATE and TRUNCATE are refused for every role, and rows may be inserted only into BUILDING
+  generations.
+- **Runtime DELETE on `chunk_identifiers` (reconciles the packet).** `dkms_runtime` has SELECT, INSERT
+  and DELETE, with DELETE refused by trigger while the chunk's generation is READY. This mirrors
+  `chunk_embeddings`. Without DELETE, the foreign key would block deleting the chunks of a BUILDING or
+  FAILED generation.
+- **`REFRESH_LEXICAL` (additive API surface).** `JobKind` gains `REFRESH_LEXICAL`. It therefore appears in
+  the `JobKind` enum of the processing and reindex schemas and in `docs/openapi.json`. Nothing else in the
+  OpenAPI document changes. The enum change is additive and the only public change in this ticket.
+- **Claim is fail-safe for the new kind.** The dispatch point is the claim query
+  (`CLAIM_SQL` in `adapters/db/repositories/jobs.py`). The worker runs one handler for every leased job, and
+  `JobLease` carries no kind. Before this addendum, the claim took any kind, so a `REFRESH_LEXICAL` row
+  would have run as an index job. The claim now selects `kind IN ('INDEX_VERSION', 'REINDEX_VERSION')`.
+  A `REFRESH_LEXICAL` row therefore stays PENDING with zero attempts until the S11-014e handler exists.
+- **Open point for S11-014e.** `uq_processing_jobs_one_active_per_version` covers every kind. A PENDING
+  `REFRESH_LEXICAL` job blocks an `INDEX_VERSION` or `REINDEX_VERSION` job for the same version until it
+  finishes. S11-014e must choose the dedup and ordering rule (the accepted decision says to use
+  `run_key` with the one-active index) before enqueuing.
+- **Downgrade (decision 6).** `0008` refuses only while a `REFRESH_LEXICAL` job row exists. It then drops
+  derived data only: the `chunk_identifiers` table, `chunks.search_vector_simple` with its index, the three
+  configurations, and the REFRESH_LEXICAL CHECK value. It keeps the `unaccent` and `pg_trgm` extensions.
