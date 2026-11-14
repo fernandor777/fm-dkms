@@ -32,6 +32,12 @@ OCR_PHRASE_MIN_RATE = 0.80
 OCR_LANGUAGES: tuple[str, ...] = ("en", "es")
 EXACT_ID_CATEGORY = "exact_id"
 ISOLATION_CATEGORY = "isolation"
+# S11-014f: Recall@10 for the Stage 1.1 gates (document results, not chunks).
+LONG_K = 10
+IDENTIFIER_EXACT_CATEGORY = "identifier_exact"
+ACCENT_CATEGORY = "accent"
+ENGLISH_REGRESSION_CATEGORY = "english_regression"
+IDENTIFIER_NEGATIVE_CATEGORY = "identifier_negative"
 BEYOND_TOKEN_CATEGORIES = frozenset({"cross_language", "semantic_en", "semantic_es"})
 SEMANTIC_MODES = frozenset({"semantic", "hybrid"})
 
@@ -67,6 +73,8 @@ class QueryCase:
     relevant: tuple[RelevantTarget, ...]
     forbidden_version_ids: frozenset[str] = field(default_factory=frozenset)
     expect_empty: bool = False
+    # S11-014f: versions that carry the same normalised identifier (tie group for identifier_exact).
+    equivalent_version_ids: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass(frozen=True)
@@ -84,6 +92,8 @@ class QueryScore:
     exact_pass: bool | None
     isolation_ok: bool | None
     returned_versions: tuple[str, ...]
+    # S11-014f: Recall@10 (document results), None without relevant targets.
+    recall_at_10: float | None = None
 
 
 def normalise_text(text: str) -> str:
@@ -158,6 +168,7 @@ def score_query(case: QueryCase, hits: Sequence[ReturnedHit], k: int = DEFAULT_K
             exact_pass=None,
             isolation_ok=isolation_ok,
             returned_versions=returned_versions,
+            recall_at_10=None,
         )
 
     found = [target for target in case.relevant if target.version_id in top_versions]
@@ -202,7 +213,54 @@ def score_query(case: QueryCase, hits: Sequence[ReturnedHit], k: int = DEFAULT_K
         exact_pass=exact_pass,
         isolation_ok=isolation_ok,
         returned_versions=returned_versions,
+        recall_at_10=recall_within(case, hits, LONG_K),
     )
+
+
+def _top_versions(hits: Sequence[ReturnedHit], k: int) -> set[str]:
+    return {version for _, version in document_results(hits, k)}
+
+
+def recall_within(case: QueryCase, hits: Sequence[ReturnedHit], k: int = LONG_K) -> float | None:
+    """Fraction of the labelled relevant versions among the first ``k`` document results.
+
+    None for a query without relevant targets (isolation and date or version negatives).
+    """
+    if not case.relevant:
+        return None
+    top = _top_versions(hits, k)
+    found = sum(1 for target in case.relevant if target.version_id in top)
+    return found / len(case.relevant)
+
+
+def hit_within(case: QueryCase, hits: Sequence[ReturnedHit], k: int = LONG_K) -> bool:
+    """True when any labelled relevant version is among the first ``k`` document results."""
+    if not case.relevant:
+        return False
+    top = _top_versions(hits, k)
+    return any(target.version_id in top for target in case.relevant)
+
+
+def first_result_labelled(case: QueryCase, hits: Sequence[ReturnedHit]) -> bool | None:
+    """Tie-aware first-result check for identifier_exact (S11-014f).
+
+    True when the first document result is a labelled relevant version or one of the query's
+    equivalent versions. Equivalent versions carry the same normalised identifier, so the search
+    cannot separate them by identifier, and their order is decided by the search API's documented
+    tie-break (chunk id ascending on equal identifier rank). None without relevant targets.
+    """
+    if not case.relevant:
+        return None
+    first = document_results(hits, 1)
+    if not first:
+        return False
+    labelled = {target.version_id for target in case.relevant} | set(case.equivalent_version_ids)
+    return first[0][1] in labelled
+
+
+def forbidden_returned(case: QueryCase, hits: Sequence[ReturnedHit]) -> bool:
+    """True when any returned chunk belongs to a version listed in ``must_not_return``."""
+    return any(hit.version_id in case.forbidden_version_ids for hit in hits)
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
@@ -216,6 +274,7 @@ def aggregate(scores: Sequence[QueryScore]) -> dict[str, Any]:
         if scored
         else None
     )
+    recall_10 = [s.recall_at_10 for s in scored if s.recall_at_10 is not None]
     hits = [s for s in scored if s.hit]
     evidence = [s for s in hits if s.evidence_checked]
     exact = [s for s in scores if s.exact_pass is not None]
@@ -224,6 +283,7 @@ def aggregate(scores: Sequence[QueryScore]) -> dict[str, Any]:
         "query_count": len(scores),
         "scored_query_count": len(scored),
         "recall_at_5": recall,
+        "recall_at_10": round(sum(recall_10) / len(recall_10), 6) if recall_10 else None,
         "hit_count": len(hits),
         "hit_rate": _rate(len(hits), len(scored)),
         "evidence_checked_count": len(evidence),

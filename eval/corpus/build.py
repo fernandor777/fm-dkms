@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-GENERATOR_VERSION = "mvp-031a-1"
+GENERATOR_VERSION = "mvp-031a-2"
 PROVENANCE: dict[str, str] = {
     "source": "synthetic",
     "author": "DKMS MVP-031 generator",
@@ -485,12 +485,411 @@ def _specs() -> tuple[DocSpec, ...]:
             ),
             render=_utf8(_MD_PLAN_ES),
         ),
+    ) + _lexical_specs()
+
+
+# Stage 1.1 lexical cases (S11-014f). Synthetic text only, TXT and Markdown, appended after the
+# Stage 1 documents so their bytes and hashes do not change. Each document is labelled by one
+# query group in eval/queries.json (acc-*, id-*, en-reg-*). Identifier documents share one norm
+# where the design requires several surface forms (GP 2026/0142); the labelled tie group lives in
+# the queries, not here.
+
+_ACC_EDIFICACION = (
+    "# Anexo de superficies\n\n"
+    "La edificación principal tiene una superficie útil declarada en el anexo.\n\n"
+    "La superficie útil se mide según el anexo técnico vigente.\n"
+)
+_ACC_CONSTRUCCION = (
+    "# Registro de contratos\n\n"
+    "El contrato de construcción de tendidos eléctricos se firma ante notario.\n"
+)
+_ACC_VIA_PUBLICA = (
+    "# Ocupación de la vía pública\n\n"
+    "La ocupación de la vía pública con andamios se comunica al servicio municipal.\n"
+)
+_ACC_INSPECCION = (
+    "# Inspección final\n\nLa inspección final se programa después de cerrar las instalaciones.\n"
+)
+_ACC_URBANIZACION = (
+    "# Proyectos de urbanización\n\n"
+    "La urbanización de nuevos sectores incluye redes de agua y saneamiento.\n"
+)
+_ACC_INFORMACION = (
+    "Solicitud de información\n\n"
+    "La información catastral del terreno se consulta en el registro municipal.\n"
+)
+_ACC_AUTORIZACION = (
+    "# Autorización de cambio de uso\n\n"
+    "La autorización de cambio de uso depende de la zonificación vigente.\n"
+)
+_ACC_DEMOLICION = (
+    "# Demolición controlada\n\n"
+    "La demolición de cubiertas se notifica con diez días de antelación.\n"
+)
+_ACC_ADMINISTRACION = (
+    "Administración del expediente\n\n"
+    "La administración municipal conserva el expediente completo durante diez años.\n"
+)
+_ACC_TECNICO = "Informe técnico\n\nEl informe técnico describe la solidez del forjado existente.\n"
+
+_ID_GP_CANONICAL = (
+    "# Expediente GP-2026-0142\n\nEl expediente GP-2026-0142 queda en trámite municipal.\n"
+)
+_ID_GP_SPACED = (
+    "Resolución del expediente GP 2026/0142 para el archivo.\n"
+    "El plazo de alegaciones se cuenta desde la notificación.\n"
+)
+_ID_GP_TABLE = (
+    "# Permit register\n\n"
+    "| Permit | Status |\n"
+    "|---|---|\n"
+    '| "GP-2026-0142" | under review |\n'
+    "| Plan review fee | 120 USD |\n"
+)
+_ID_GP_DECOY = (
+    "# Expediente vecino GP-2026-0143\n\nEl expediente GP-2026-0143 sigue pendiente de dictamen.\n"
+)
+_ID_BOE = (
+    "# Publicación en el BOE\n\nLa norma consta publicada en BOE-A-2015-10565 de esta semana.\n"
+)
+_ID_ART_DOTTED = (
+    "# Reglamento de sellos\n\nEl art. 12.3 fija la vigencia del registro de sellos municipales.\n"
+)
+_ID_ART_WORD = (
+    "Artículo 12 del reglamento.\nEl artículo 12 regula el color de las etiquetas del archivo.\n"
+)
+_ID_CAD = "Referencia catastral 1234567VK3413E0001JH de la parcela objeto del expediente.\n"
+_ID_CAD_NEAR = "Referencia catastral 1234567VK3413E0001JX de la parcela vecina.\n"
+_ID_GENERIC = (
+    "# Código de expediente\n\nEl código EXP-7KQ-93 identifica la solicitud de cerramiento.\n"
+)
+_ID_DATE_VERSION = "Fecha de publicación 2026-05-12, versión v1.2.3 del texto refundido.\n"
+
+_EN_PERMIT_REVIEW = (
+    "# Permit review timeline\n\n"
+    "The permit review board meets each Tuesday and issues written comments within fifteen days.\n"
+)
+_EN_VARIANCE = (
+    "Variance requests\n\n"
+    "The applicant files a variance request when a setback cannot be met. "
+    "The board holds a public hearing before any decision.\n"
+)
+_EN_APPEALS = (
+    "# Appeals procedure\n\n"
+    "An appeal must be filed within thirty days after the decision. "
+    "The appeal board reviews the record and may request an inspection.\n"
+)
+_EN_CERTIFICATE = (
+    "Certificate of occupancy\n\n"
+    "The building official issues a certificate of occupancy after the final inspection passes "
+    "and all fees are paid.\n"
+)
+
+
+def _lex(
+    doc_id: str,
+    filename: str,
+    kind: str,
+    language: str,
+    folder: str,
+    identifier: str,
+    phrases: Sequence[str],
+    body: str,
+) -> DocSpec:
+    mime = MIME_MD if kind == "md" else MIME_TXT
+    return DocSpec(
+        doc_id=doc_id,
+        filename=filename,
+        mime_type=mime,
+        language=language,
+        kind=kind,
+        folder=folder,
+        version=1,
+        supersedes=None,
+        identifier=identifier,
+        page_count=None,
+        phrases=tuple((text, None) for text in phrases),
+        render=_utf8(body),
     )
 
 
-def render_corpus() -> list[tuple[DocSpec, bytes]]:
-    """Generate every document in memory, in manifest order."""
-    return [(spec, spec.render()) for spec in _specs()]
+def _lexical_specs() -> tuple[DocSpec, ...]:
+    accents = "acentos-es"
+    identifiers = "identificadores"
+    english = "english-lexical"
+    return (
+        _lex(
+            "acc-edificacion-es-md",
+            "acc-edificacion-es.md",
+            "md",
+            "es",
+            accents,
+            "",
+            ("La edificación principal tiene una superficie útil", "superficie útil se mide"),
+            _ACC_EDIFICACION,
+        ),
+        _lex(
+            "acc-construccion-es-md",
+            "acc-construccion-es.md",
+            "md",
+            "es",
+            accents,
+            "",
+            ("El contrato de construcción de tendidos eléctricos",),
+            _ACC_CONSTRUCCION,
+        ),
+        _lex(
+            "acc-via-publica-es-md",
+            "acc-via-publica-es.md",
+            "md",
+            "es",
+            accents,
+            "",
+            ("ocupación de la vía pública con andamios",),
+            _ACC_VIA_PUBLICA,
+        ),
+        _lex(
+            "acc-inspeccion-es-md",
+            "acc-inspeccion-es.md",
+            "md",
+            "es",
+            accents,
+            "",
+            ("La inspección final se programa",),
+            _ACC_INSPECCION,
+        ),
+        _lex(
+            "acc-urbanizacion-es-md",
+            "acc-urbanizacion-es.md",
+            "md",
+            "es",
+            accents,
+            "",
+            ("La urbanización de nuevos sectores",),
+            _ACC_URBANIZACION,
+        ),
+        _lex(
+            "acc-informacion-es-txt",
+            "acc-informacion-es.txt",
+            "txt",
+            "es",
+            accents,
+            "",
+            ("La información catastral del terreno",),
+            _ACC_INFORMACION,
+        ),
+        _lex(
+            "acc-autorizacion-es-md",
+            "acc-autorizacion-es.md",
+            "md",
+            "es",
+            accents,
+            "",
+            ("La autorización de cambio de uso",),
+            _ACC_AUTORIZACION,
+        ),
+        _lex(
+            "acc-demolicion-es-md",
+            "acc-demolicion-es.md",
+            "md",
+            "es",
+            accents,
+            "",
+            ("La demolición de cubiertas",),
+            _ACC_DEMOLICION,
+        ),
+        _lex(
+            "acc-administracion-es-txt",
+            "acc-administracion-es.txt",
+            "txt",
+            "es",
+            accents,
+            "",
+            ("La administración municipal conserva",),
+            _ACC_ADMINISTRACION,
+        ),
+        _lex(
+            "acc-tecnico-es-txt",
+            "acc-tecnico-es.txt",
+            "txt",
+            "es",
+            accents,
+            "",
+            ("El informe técnico describe",),
+            _ACC_TECNICO,
+        ),
+        _lex(
+            "id-gp-canonical-es-md",
+            "id-gp-canonical-es.md",
+            "md",
+            "es",
+            identifiers,
+            "GP-2026-0142",
+            ("GP-2026-0142", "queda en trámite municipal"),
+            _ID_GP_CANONICAL,
+        ),
+        _lex(
+            "id-gp-spaced-es-txt",
+            "id-gp-spaced-es.txt",
+            "txt",
+            "es",
+            identifiers,
+            "GP 2026/0142",
+            ("GP 2026/0142", "El plazo de alegaciones se cuenta"),
+            _ID_GP_SPACED,
+        ),
+        _lex(
+            "id-gp-table-en-md",
+            "id-gp-table-en.md",
+            "md",
+            "en",
+            identifiers,
+            "GP-2026-0142",
+            ("GP-2026-0142", "under review"),
+            _ID_GP_TABLE,
+        ),
+        _lex(
+            "id-gp-decoy-es-md",
+            "id-gp-decoy-es.md",
+            "md",
+            "es",
+            identifiers,
+            "GP-2026-0143",
+            ("GP-2026-0143", "sigue pendiente de dictamen"),
+            _ID_GP_DECOY,
+        ),
+        _lex(
+            "id-boe-es-md",
+            "id-boe-es.md",
+            "md",
+            "es",
+            identifiers,
+            "BOE-A-2015-10565",
+            ("BOE-A-2015-10565", "La norma consta publicada"),
+            _ID_BOE,
+        ),
+        _lex(
+            "id-art-dotted-es-md",
+            "id-art-dotted-es.md",
+            "md",
+            "es",
+            identifiers,
+            "art. 12.3",
+            ("art. 12.3", "fija la vigencia del registro de sellos"),
+            _ID_ART_DOTTED,
+        ),
+        _lex(
+            "id-art-word-es-txt",
+            "id-art-word-es.txt",
+            "txt",
+            "es",
+            identifiers,
+            "artículo 12",
+            ("artículo 12", "regula el color de las etiquetas"),
+            _ID_ART_WORD,
+        ),
+        _lex(
+            "id-cad-es-txt",
+            "id-cad-es.txt",
+            "txt",
+            "es",
+            identifiers,
+            "1234567VK3413E0001JH",
+            ("1234567VK3413E0001JH", "de la parcela objeto del expediente"),
+            _ID_CAD,
+        ),
+        _lex(
+            "id-cad-near-es-txt",
+            "id-cad-near-es.txt",
+            "txt",
+            "es",
+            identifiers,
+            "1234567VK3413E0001JX",
+            ("1234567VK3413E0001JX", "de la parcela vecina"),
+            _ID_CAD_NEAR,
+        ),
+        _lex(
+            "id-generic-es-md",
+            "id-generic-es.md",
+            "md",
+            "es",
+            identifiers,
+            "EXP-7KQ-93",
+            ("EXP-7KQ-93", "identifica la solicitud de cerramiento"),
+            _ID_GENERIC,
+        ),
+        _lex(
+            "id-date-version-es-txt",
+            "id-date-version-es.txt",
+            "txt",
+            "es",
+            identifiers,
+            "",
+            ("2026-05-12", "v1.2.3"),
+            _ID_DATE_VERSION,
+        ),
+        _lex(
+            "en-permit-review-md",
+            "en-permit-review.md",
+            "md",
+            "en",
+            english,
+            "",
+            (
+                "The permit review board meets each Tuesday",
+                "issues written comments within fifteen days",
+            ),
+            _EN_PERMIT_REVIEW,
+        ),
+        _lex(
+            "en-variance-txt",
+            "en-variance.txt",
+            "txt",
+            "en",
+            english,
+            "",
+            (
+                "files a variance request when a setback cannot be met",
+                "holds a public hearing before any decision",
+            ),
+            _EN_VARIANCE,
+        ),
+        _lex(
+            "en-appeals-md",
+            "en-appeals.md",
+            "md",
+            "en",
+            english,
+            "",
+            (
+                "An appeal must be filed within thirty days",
+                "reviews the record and may request an inspection",
+            ),
+            _EN_APPEALS,
+        ),
+        _lex(
+            "en-certificate-txt",
+            "en-certificate.txt",
+            "txt",
+            "en",
+            english,
+            "",
+            (
+                "The building official issues a certificate of occupancy",
+                "all fees are paid",
+            ),
+            _EN_CERTIFICATE,
+        ),
+    )
+
+
+def render_corpus(kinds: frozenset[str] | None = None) -> list[tuple[DocSpec, bytes]]:
+    """Generate documents in memory, in manifest order.
+
+    ``kinds`` limits the output to some document kinds. Scanned PDFs need Pillow, so callers that
+    run without it (the integration image) pass ``frozenset({"txt", "md"})``.
+    """
+    return [(spec, spec.render()) for spec in _specs() if kinds is None or spec.kind in kinds]
 
 
 def _sha256(data: bytes) -> str:

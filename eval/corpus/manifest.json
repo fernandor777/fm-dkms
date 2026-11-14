@@ -1,6 +1,6 @@
 {
-  "generator_version": "mvp-031a-1",
-  "corpus_sha256": "6a49ca436d16bb0b00db098e6b712ddbd660d27e571805ea4bc6d5fb54519c63",
+  "generator_version": "mvp-031a-2",
+  "corpus_sha256": "8368ff68be88017237c0aa808918c1c539cc75110dd4be89388b60372178cadf",
   "documents": [
     {
       "id": "permit-guide-en-pdf",
@@ -333,6 +333,670 @@
         "licence": "CC0-1.0"
       },
       "sha256": "77c98e71659f393fb672bb2e50da4507ae6a14d2a12862ac412e2d7a58d1e3e7"
+    },
+    {
+      "id": "acc-edificacion-es-md",
+      "filename": "acc-edificacion-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "La edificación principal tiene una superficie útil",
+          "page": null
+        },
+        {
+          "text": "superficie útil se mide",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "573161d9536b73ce27dbb8acaed06e65c074477c5bec22d72af54efd7ba811f4"
+    },
+    {
+      "id": "acc-construccion-es-md",
+      "filename": "acc-construccion-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "El contrato de construcción de tendidos eléctricos",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "8a923404773d28a671e12b2ec1193bd76c795f97cc298ad0569b646ed3d540c5"
+    },
+    {
+      "id": "acc-via-publica-es-md",
+      "filename": "acc-via-publica-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "ocupación de la vía pública con andamios",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "82d2fb0968f1e91d3531d5523dab6c22602a47ca4e82ede6ff8913582eaf1846"
+    },
+    {
+      "id": "acc-inspeccion-es-md",
+      "filename": "acc-inspeccion-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "La inspección final se programa",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "53f0d463f74f055e0d23737739343b20234cdd7551e3b78719da42d3cb6accd1"
+    },
+    {
+      "id": "acc-urbanizacion-es-md",
+      "filename": "acc-urbanizacion-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "La urbanización de nuevos sectores",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "aa0fc97460d00cf3cccbe8c8d0ee2608a3ed09a69e191d9e67503e2fc6e82073"
+    },
+    {
+      "id": "acc-informacion-es-txt",
+      "filename": "acc-informacion-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "La información catastral del terreno",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "114cdf9af75ea7aa856702546ed146e58b5407fa80d8647fbc51c71ce6de1623"
+    },
+    {
+      "id": "acc-autorizacion-es-md",
+      "filename": "acc-autorizacion-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "La autorización de cambio de uso",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "d880c64cc1f785deb163c445ab81c8e3e74498d857a0702f6023a2d63f921426"
+    },
+    {
+      "id": "acc-demolicion-es-md",
+      "filename": "acc-demolicion-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "La demolición de cubiertas",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "123ad0087037ef5a62ee571979c7d0e8c9d0ccb8fa112e34fa47980c87f847f6"
+    },
+    {
+      "id": "acc-administracion-es-txt",
+      "filename": "acc-administracion-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "La administración municipal conserva",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "4b7810949bbd9c20416d650a445408fc3e41cc52c7a5e4eb31cc9c237f2f4deb"
+    },
+    {
+      "id": "acc-tecnico-es-txt",
+      "filename": "acc-tecnico-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "acentos-es",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "El informe técnico describe",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "59cb0d74e3021d749c530378fdb724faad74d28aa46e36581dff6bf3141f04aa"
+    },
+    {
+      "id": "id-gp-canonical-es-md",
+      "filename": "id-gp-canonical-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "GP-2026-0142",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "GP-2026-0142",
+          "page": null
+        },
+        {
+          "text": "queda en trámite municipal",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "6f3dc0a3c23efc33165184b953808017f840e304cbe32bfd701b86e33e1ca740"
+    },
+    {
+      "id": "id-gp-spaced-es-txt",
+      "filename": "id-gp-spaced-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "GP 2026/0142",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "GP 2026/0142",
+          "page": null
+        },
+        {
+          "text": "El plazo de alegaciones se cuenta",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "402555972ed8d62a7dfef74d96873fb4c87e3e405fe0d07e7579455d7bf068a1"
+    },
+    {
+      "id": "id-gp-table-en-md",
+      "filename": "id-gp-table-en.md",
+      "mime_type": "text/markdown",
+      "language": "en",
+      "kind": "md",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "GP-2026-0142",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "GP-2026-0142",
+          "page": null
+        },
+        {
+          "text": "under review",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "8eb28e7ad5192ae613075a5ba3e428d07e3bf11efa685763b0b7811fb6a0dfe8"
+    },
+    {
+      "id": "id-gp-decoy-es-md",
+      "filename": "id-gp-decoy-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "GP-2026-0143",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "GP-2026-0143",
+          "page": null
+        },
+        {
+          "text": "sigue pendiente de dictamen",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "83fbb544c168651a5b71889551f67146e8ebeb9e86db2d649d9b7f35ee186ee5"
+    },
+    {
+      "id": "id-boe-es-md",
+      "filename": "id-boe-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "BOE-A-2015-10565",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "BOE-A-2015-10565",
+          "page": null
+        },
+        {
+          "text": "La norma consta publicada",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "4356b62fac767419a98881c5aee4cee442a7ff7ce58fe22f77c1c0c541912de3"
+    },
+    {
+      "id": "id-art-dotted-es-md",
+      "filename": "id-art-dotted-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "art. 12.3",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "art. 12.3",
+          "page": null
+        },
+        {
+          "text": "fija la vigencia del registro de sellos",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "1844d9bfad8165a6557916322430800ed082182e3c6ca0cf189757750d68938e"
+    },
+    {
+      "id": "id-art-word-es-txt",
+      "filename": "id-art-word-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "artículo 12",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "artículo 12",
+          "page": null
+        },
+        {
+          "text": "regula el color de las etiquetas",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "d3f21513c9e729366359b6e8ddc2fa55987d0fe59ce62d0387d0fd88779dfe69"
+    },
+    {
+      "id": "id-cad-es-txt",
+      "filename": "id-cad-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "1234567VK3413E0001JH",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "1234567VK3413E0001JH",
+          "page": null
+        },
+        {
+          "text": "de la parcela objeto del expediente",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "c743d9890ef9cef334ca14cab26bc120b56426d26dcd8e8eea9fc2bf371ea283"
+    },
+    {
+      "id": "id-cad-near-es-txt",
+      "filename": "id-cad-near-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "1234567VK3413E0001JX",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "1234567VK3413E0001JX",
+          "page": null
+        },
+        {
+          "text": "de la parcela vecina",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "f9d058395bbd2f254ddf493304a52993489186a351ec775b662cff3913c25641"
+    },
+    {
+      "id": "id-generic-es-md",
+      "filename": "id-generic-es.md",
+      "mime_type": "text/markdown",
+      "language": "es",
+      "kind": "md",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "EXP-7KQ-93",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "EXP-7KQ-93",
+          "page": null
+        },
+        {
+          "text": "identifica la solicitud de cerramiento",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "b5ed4421d8cf841c480a7b33412fb0e82cca6a97c422f87ab78c3dd7f0592850"
+    },
+    {
+      "id": "id-date-version-es-txt",
+      "filename": "id-date-version-es.txt",
+      "mime_type": "text/plain",
+      "language": "es",
+      "kind": "txt",
+      "folder": "identificadores",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "2026-05-12",
+          "page": null
+        },
+        {
+          "text": "v1.2.3",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "912a3131d55a5749ad2d963e7cc8c60c71a5034e4c2a6a14dc327a3ae26225ad"
+    },
+    {
+      "id": "en-permit-review-md",
+      "filename": "en-permit-review.md",
+      "mime_type": "text/markdown",
+      "language": "en",
+      "kind": "md",
+      "folder": "english-lexical",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "The permit review board meets each Tuesday",
+          "page": null
+        },
+        {
+          "text": "issues written comments within fifteen days",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "865736fde34dfaaf79a5c1eab26c68323323829f3bf54f244285fed546103711"
+    },
+    {
+      "id": "en-variance-txt",
+      "filename": "en-variance.txt",
+      "mime_type": "text/plain",
+      "language": "en",
+      "kind": "txt",
+      "folder": "english-lexical",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "files a variance request when a setback cannot be met",
+          "page": null
+        },
+        {
+          "text": "holds a public hearing before any decision",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "fe46716eb80fa633f633afbda630e7726b9aa5fbcf9916e174b70f362debf97a"
+    },
+    {
+      "id": "en-appeals-md",
+      "filename": "en-appeals.md",
+      "mime_type": "text/markdown",
+      "language": "en",
+      "kind": "md",
+      "folder": "english-lexical",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "An appeal must be filed within thirty days",
+          "page": null
+        },
+        {
+          "text": "reviews the record and may request an inspection",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "ac953919b29d2df392389aea0467b81bbd3b42f79c77c19d0d9014ce8b91961b"
+    },
+    {
+      "id": "en-certificate-txt",
+      "filename": "en-certificate.txt",
+      "mime_type": "text/plain",
+      "language": "en",
+      "kind": "txt",
+      "folder": "english-lexical",
+      "version": 1,
+      "supersedes": null,
+      "identifier": "",
+      "page_count": null,
+      "expected_phrases": [
+        {
+          "text": "The building official issues a certificate of occupancy",
+          "page": null
+        },
+        {
+          "text": "all fees are paid",
+          "page": null
+        }
+      ],
+      "provenance": {
+        "source": "synthetic",
+        "author": "DKMS MVP-031 generator",
+        "licence": "CC0-1.0"
+      },
+      "sha256": "3a99ee878d51e46eac4448958c1af98e9db87bc7e325bc5f06e75467021ef2eb"
     }
   ]
 }

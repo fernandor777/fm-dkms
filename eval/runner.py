@@ -10,8 +10,10 @@ Nothing here is faked: the corpus bytes are regenerated and checked against the 
 document is uploaded through the public HTTP API (v2 as an appended version), the worker must bring
 each version to READY, and every labelled query is sent through ``POST /v1/knowledge/search``.
 
-Exit codes: 0 acceptance passed; 1 an acceptance threshold failed; 2 infrastructure failure, or
-indexing/corpus failure (the report is still written with status ``FAILED``).
+Exit codes: 0 acceptance and the Stage 1.1 gates passed; 1 an acceptance threshold (MVP-031) or a
+Stage 1.1 gate (``stage_1_1`` in the report, see ``eval/stage_1_1.py``) failed or could not be
+evaluated; 2 infrastructure failure, or indexing/corpus failure (the report is still written with
+status ``FAILED``).
 
 Logs carry ids, counts and timings only. Query text and document text are never printed, and the
 report stores no query text. Missing expected phrases are listed by text in ``report.json``
@@ -36,7 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from eval import loader, metrics
+from eval import loader, metrics, stage_1_1
 
 SCHEMA_VERSION = 1
 EXIT_PASSED = 0
@@ -47,7 +49,12 @@ TENANT_A = "tenant-a"
 TENANT_B = "tenant-b"
 USER_A = "user-eval-a"
 USER_B = "user-eval-b"
-SEARCH_LIMIT = 10
+# Chunks requested per query (API maximum 50). Recall@10 counts distinct documents, so the limit
+# must allow ten documents. Ranking is unchanged: the first five documents are the same as before.
+SEARCH_LIMIT = 50
+# Folders of the MVP-031 (Stage 1) documents. The S11-014f lexical folders are not listed here.
+STAGE_1_FOLDERS = frozenset({"permits-en", "licencias-es", "shared"})
+BASELINE_PATH = loader.EVAL_DIR / "baseline_stage1.json"
 DEFAULT_DOC_DEADLINE_SECONDS = 900.0
 DEFAULT_POLL_SECONDS = 1.0
 MEMORY_FILE_ENV = "DKMS_EVAL_WORKER_MEMORY_FILE"
@@ -159,6 +166,8 @@ class Evaluation:
         self.engine: Any = None
         self.provider: Any = None
         self.rss_bytes: int | None = None
+        self.case_hits: list[stage_1_1.Entry] = []
+        self.stage_1_1: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ orchestration
 
@@ -476,6 +485,11 @@ class Evaluation:
             for (manifest_id, _), run in self.runs.items()
             if manifest_id in query.must_not_return
         )
+        equivalent = frozenset(
+            run.version_id
+            for (manifest_id, _), run in self.runs.items()
+            if manifest_id in query.equivalent_doc_ids
+        )
         return metrics.QueryCase(
             query_id=query.id,
             category=query.category,
@@ -484,6 +498,7 @@ class Evaluation:
             relevant=relevant,
             forbidden_version_ids=forbidden,
             expect_empty=query.expect_empty,
+            equivalent_version_ids=equivalent,
         )
 
     def _search_body(
@@ -494,7 +509,13 @@ class Evaluation:
         if query.collection_filter is not None:
             filters["collection_ids"] = [collections[folder] for folder in query.collection_filter]
         if query.include_history:
-            version_ids = [run.version_id for run in self.runs.values()]
+            # The API caps an explicit version filter at 20 ids (MAX_SEARCH_VERSION_IDS). The
+            # MVP-031 history queries were run over all of the Stage 1 versions (10 ids, the
+            # Stage 1 folders). The same set is kept, so the Stage 1 history cases do not change;
+            # S11-014f documents are not history targets and are left out of the explicit list.
+            version_ids = [
+                run.version_id for run in self.runs.values() if run.entry.folder in STAGE_1_FOLDERS
+            ]
             if len(version_ids) > 20:
                 raise InfrastructureFailure("too many versions for an explicit version filter")
             body["version_scope"] = "explicit"
@@ -565,6 +586,7 @@ class Evaluation:
             case = self._case_for(query)
             score = metrics.score_query(case, hits)
             self.scores.append(score)
+            self.case_hits.append((case, hits))
 
             keyword_hit: bool | None = None
             if query.category in metrics.BEYOND_TOKEN_CATEGORIES and query.mode in (
@@ -576,9 +598,14 @@ class Evaluation:
                 keyword_hit = metrics.score_query(_as_mode(case, "keyword"), kw_hits).hit
                 self.beyond_rows.append((query.category, query.mode, score.hit, keyword_hit))
 
-            self.query_rows.append(
-                self._row(query, response.status_code, latency_ms, items, hits, score, keyword_hit)
+            row = self._row(
+                query, response.status_code, latency_ms, items, hits, score, keyword_hit
             )
+            row["hit_at_10"] = (
+                metrics.hit_within(case, hits, metrics.LONG_K) if case.relevant else None
+            )
+            row["first_result_labelled"] = metrics.first_result_labelled(case, hits)
+            self.query_rows.append(row)
 
     def _folder_collections(self) -> dict[str, str]:
         return {run.entry.folder: run.folder_collection_id for run in self.runs.values()}
@@ -664,11 +691,20 @@ class Evaluation:
             vectors_1024=self.vectors_ok_all,
             ocr_phrases_both_languages=self.ocr_ok,
         )
-        self.status = "PASSED" if self.acceptance["passed"] else "FAILED_THRESHOLDS"
+        self.stage_1_1 = stage_1_1.evaluate(
+            self.case_hits,
+            corpus_sha256=self.corpus.corpus_sha256 if self.corpus else "",
+            baseline=_real_model_baseline(),
+        )
+        passed = bool(self.acceptance["passed"]) and bool(self.stage_1_1["passed"])
+        self.status = "PASSED" if passed else "FAILED_THRESHOLDS"
 
     def _finish(self) -> int:
         self.finished_at = _now_iso()
-        return EXIT_PASSED if self.acceptance and self.acceptance["passed"] else EXIT_THRESHOLDS
+        passed = bool(self.acceptance and self.acceptance["passed"]) and bool(
+            self.stage_1_1 and self.stage_1_1["passed"]
+        )
+        return EXIT_PASSED if passed else EXIT_THRESHOLDS
 
     # ------------------------------------------------------------------ report
 
@@ -787,7 +823,16 @@ class Evaluation:
                 for lang, (found, expected) in sorted(self.ocr_by_language.items())
             },
             "acceptance": self.acceptance,
+            "stage_1_1": self.stage_1_1,
         }
+
+
+def _real_model_baseline() -> stage_1_1.Stage1Baseline | None:
+    """The real-model Stage 1 measurement recorded in eval/baseline_stage1.json, or None."""
+    if not BASELINE_PATH.is_file():
+        return None
+    raw = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    return stage_1_1.baseline_for_scope(raw, stage_1_1.SCOPE_REAL_MODEL_FULL)
 
 
 def _as_mode(case: metrics.QueryCase, mode: str) -> metrics.QueryCase:
@@ -799,6 +844,7 @@ def _as_mode(case: metrics.QueryCase, mode: str) -> metrics.QueryCase:
         relevant=case.relevant,
         forbidden_version_ids=case.forbidden_version_ids,
         expect_empty=case.expect_empty,
+        equivalent_version_ids=case.equivalent_version_ids,
     )
 
 
@@ -849,6 +895,18 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     if acceptance:
         lines += ["", "## Acceptance", "", "| Check | Result |", "|---|---|"]
         lines += [f"| {key} | {value} |" for key, value in acceptance.items()]
+    stage = report.get("stage_1_1") or {}
+    if stage:
+        lines += ["", "## Stage 1.1 gates (S11-014f)", ""]
+        lines += [
+            f"- passed: {stage.get('passed')} (scored queries {stage.get('scored_query_count')})"
+        ]
+        for name, gate in (stage.get("gates") or {}).items():
+            summary = {k: v for k, v in gate.items() if k not in ("misses", "violations")}
+            lines.append(f"- {name}: {summary}")
+            for key in ("misses", "violations"):
+                if gate.get(key):
+                    lines.append(f"  - {key} (query ids): {gate[key]}")
     metric_block = report.get("metrics") or {}
     overall = metric_block.get("overall") or {}
     if overall:

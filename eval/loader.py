@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import string
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
@@ -34,9 +36,27 @@ CATEGORIES = frozenset(
         "folder_scope",
         "history",
         "isolation",
+        # Stage 1.1 (S11-014f): keyword-mode lexical cases, see docs/evaluation.md.
+        "accent",
+        "identifier_exact",
+        "identifier_partial",
+        "identifier_negative",
+        "english_regression",
     }
 )
-# category -> minimum number of labelled queries (plan MVP-031 coverage)
+# Categories added by S11-014f. They run in keyword mode only, so the integration test needs no
+# model, and their labels are checked by identifier or language rules (see _validate_lexical).
+LEXICAL_CATEGORIES = frozenset(
+    {
+        "accent",
+        "identifier_exact",
+        "identifier_partial",
+        "identifier_negative",
+        "english_regression",
+    }
+)
+IDENTIFIER_CATEGORIES = frozenset({"identifier_exact", "identifier_partial", "identifier_negative"})
+# category -> minimum number of labelled queries (plan MVP-031 coverage; S11-014f additions)
 CATEGORY_MINIMUMS: dict[str, int] = {
     "exact_id": 5,
     "semantic_en": 5,
@@ -45,8 +65,26 @@ CATEGORY_MINIMUMS: dict[str, int] = {
     "folder_scope": 3,
     "history": 2,
     "isolation": 3,
+    "accent": 8,
+    "identifier_exact": 20,
+    "identifier_partial": 4,
+    "identifier_negative": 4,
+    "english_regression": 6,
 }
 LICENCE_PREFIX = "CC0-1.0"
+_IDENTIFIER_KEEP = frozenset(string.ascii_uppercase + string.digits)
+# Same length as dkms.domain.identifiers.TRIGRAM_MIN_NORM_CHARS (partial input floor).
+PARTIAL_MIN_NORM_CHARS = 5
+
+
+def identifier_norm(value: str) -> str:
+    """Normalised identifier: NFKD, upper-case, only A-Z and 0-9 kept.
+
+    Mirrors ``dkms.domain.identifiers.normalize_identifier``. A unit test pins the two equal on
+    every label, so the labels are checked against the same rule the index uses.
+    """
+    folded = unicodedata.normalize("NFKD", value).upper()
+    return "".join(ch for ch in folded if ch in _IDENTIFIER_KEEP)
 
 
 @dataclass(frozen=True)
@@ -110,6 +148,12 @@ class Query:
     must_not_return: tuple[str, ...]
     tenant: str
     expect_empty: bool
+    # S11-014f: other documents that carry the same normalised identifier. A first result in this
+    # set (or the primary relevant document) passes an identifier_exact query (documented tie rule).
+    equivalent_doc_ids: tuple[str, ...] = ()
+    # S11-014f: identifier_negative queries without a relevant document set this to False; the
+    # identifier layer must then return no candidate (checked by the integration test).
+    expect_identifier_hit: bool | None = None
 
 
 def _require(condition: bool, message: str) -> None:
@@ -174,6 +218,8 @@ def _query_from_json(raw: dict[str, Any]) -> Query:
         must_not_return=tuple(raw.get("must_not_return", [])),
         tenant=raw["tenant"],
         expect_empty=bool(raw["expect_empty"]),
+        equivalent_doc_ids=tuple(raw.get("equivalent_doc_ids", [])),
+        expect_identifier_hit=raw.get("expect_identifier_hit"),
     )
 
 
@@ -315,7 +361,19 @@ def _validate_queries(corpus: Corpus, queries: tuple[Query, ...]) -> None:
 
         _require(q.tenant == "tenant-a", f"{where}: non-isolation queries run as tenant-a")
         _require(not q.expect_empty, f"{where}: only isolation queries may expect_empty")
-        _require(bool(q.relevant), f"{where}: needs at least one relevant entry")
+        _require(
+            q.expect_identifier_hit is None or q.category == "identifier_negative",
+            f"{where}: expect_identifier_hit is only for identifier_negative queries",
+        )
+        if not q.relevant:
+            # Only a date or version string may go without a relevant document: it must produce
+            # no identifier candidate, which the integration test checks at the identifier layer.
+            _require(
+                q.category == "identifier_negative" and q.expect_identifier_hit is False,
+                f"{where}: needs at least one relevant entry",
+            )
+            _validate_lexical(q, by_id)
+            continue
 
         for rel in q.relevant:
             _require(rel.doc_id in by_id, f"{where}: relevant unknown document {rel.doc_id!r}")
@@ -372,6 +430,72 @@ def _validate_queries(corpus: Corpus, queries: tuple[Query, ...]) -> None:
                     rel.doc_id not in q.must_not_return,
                     f"{where}: relevant document also listed in must_not_return",
                 )
+        _validate_lexical(q, by_id)
+
+
+def _validate_lexical(q: Query, by_id: dict[str, DocumentEntry]) -> None:
+    """Label rules for the S11-014f categories. Other categories must not use these fields."""
+    where = f"query {q.id!r}"
+    if q.category not in LEXICAL_CATEGORIES:
+        _require(
+            not q.equivalent_doc_ids,
+            f"{where}: equivalent_doc_ids is only for identifier_exact queries",
+        )
+        return
+    _require(q.mode == "keyword", f"{where}: {q.category} queries run in keyword mode")
+    _require(
+        not q.equivalent_doc_ids or q.category == "identifier_exact",
+        f"{where}: equivalent_doc_ids is only for identifier_exact queries",
+    )
+    for doc_id in q.equivalent_doc_ids:
+        _require(doc_id in by_id, f"{where}: equivalent unknown document {doc_id!r}")
+        _require(
+            doc_id not in {r.doc_id for r in q.relevant},
+            f"{where}: equivalent document {doc_id!r} is also the relevant document",
+        )
+
+    if q.category == "accent":
+        _require(q.language == "es", f"{where}: accent queries are Spanish")
+        for rel in q.relevant:
+            _require(by_id[rel.doc_id].language == "es", f"{where}: accent target must be Spanish")
+    if q.category == "english_regression":
+        _require(q.language == "en", f"{where}: english_regression queries are English")
+        for rel in q.relevant:
+            _require(
+                by_id[rel.doc_id].language == "en",
+                f"{where}: english_regression target must be English",
+            )
+    if q.category not in IDENTIFIER_CATEGORIES:
+        return
+
+    query_norm = identifier_norm(q.text)
+    _require(len(query_norm) >= 1, f"{where}: query has no identifier characters")
+    if not q.relevant:
+        return  # date or version negative: no label, the identifier layer must stay empty
+    primary = by_id[q.relevant[0].doc_id]
+    primary_norm = identifier_norm(primary.identifier)
+    if q.category == "identifier_partial":
+        _require(
+            len(query_norm) >= PARTIAL_MIN_NORM_CHARS
+            and len(query_norm) < len(primary_norm)
+            and primary_norm.startswith(query_norm),
+            f"{where}: partial input {query_norm!r} must be a prefix of {primary_norm!r} "
+            f"with at least {PARTIAL_MIN_NORM_CHARS} characters",
+        )
+        return
+    _require(
+        len(q.relevant) == 1,
+        f"{where}: {q.category} queries have exactly one relevant document",
+    )
+    _require(
+        query_norm == primary_norm,
+        f"{where}: query norm {query_norm!r} != labelled identifier norm {primary_norm!r}",
+    )
+    for doc_id in q.equivalent_doc_ids:
+        _require(
+            identifier_norm(by_id[doc_id].identifier) == query_norm,
+            f"{where}: equivalent {doc_id!r} does not carry the query identifier",
+        )
 
 
 def validate(

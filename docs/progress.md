@@ -578,3 +578,12 @@ ACKNOWLEDGED RISK (ADR-014 decision 6): once any REFRESH_LEXICAL job exists, mig
 Open: R4 (API vs worker DKMS_IDENTIFIER_PATTERNS drift) has no runtime guard, documented only; e3 helper _stage_legacy calls monkeypatch.undo() on the shared fixture (footgun, S11-017 cleanup with moving helpers to helpers_indexing).
 Validation: make check exit 0; make test-unit 2519 passed; make test-integration exit 0 (1011 passed); make repo-checks 8/8. Not run: make test-e2e, mutation probes.
 Next: S11-014f (golden corpus extension and gates).
+
+Issue: S11-014f — Status: ACCEPTED WITH OPEN ITEM (real-model Stage 1.1 gates NOT EVALUABLE; keyword gates enforced and passing)
+Files: eval/{corpus/build.py,corpus/manifest.json,queries.json,loader.py,metrics.py,runner.py,stage_1_1.py,baseline_stage1.json}, docs/evaluation.md, tests (integration test_eval_lexical_s11_014f, unit test_eval_stage_1_1).
+Corpus: 10 -> 35 documents (GENERATOR_VERSION mvp-031a-2), 32 -> 80 queries (Stage 1 objects unchanged, pinned by hash). Edited pins: test_eval_corpus_regen document mix, identifiers test kind map, corpus_sha256, runner SEARCH_LIMIT 10 -> 50.
+Measured (keyword, real PostgreSQL): Recall@10 1.00 (47 scored; Stage 1 reproduction 0.66), exact_id_accuracy 1.00 (20), accent_recall@10 1.00 (12), english_regression 0 violations (6), identifier_negative_clean pass. Real models (make test-ml): MVP-031 acceptance passed, Recall@10 1.00 (74), accent 1.00, exact-ID 1.00, no Stage 1 rank changed; latency p50/p95 37.8/251 ms.
+OPEN (not claimed passed): the real-model Recall@10-vs-Stage-1 gate and per-query English gate have no real-model Stage 1 baseline (MVP-031 recorded Recall@5 only), so the runner fails closed and make test-ml exits non-zero. Closing it needs a Stage 1 code run on this corpus; deferred to S11-017.
+Known: eval mypy has 16 pre-existing errors (make check covers src only); API caps version_ids at 20, history queries list the 10 Stage 1 versions; GP-form tie group rule in exact-ID gate.
+Validation: make check 0; make test-unit 2614 passed; make test-integration 0 (1012 passed); make repo-checks 8/8. Not run: make test-e2e, make verify.
+Next: S11-015a (migration 0010; backlog doc renumbering 0010/0011).

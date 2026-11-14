@@ -591,9 +591,27 @@ def _corpus_queries() -> list[dict[str, Any]]:
     return queries
 
 
+# Kind each non-permit identifier of the golden corpus is extracted as. The S11-014b pin was
+# "every corpus identifier is a permit case", true for the Stage 1 corpus. S11-014f (MVP-031 corpus
+# extension, eval/corpus/build.py _lexical_specs) adds BOE, article, cadastral and generic
+# identifiers. Every other identifier is still expected to be a permit case.
+_CORPUS_KINDS = {
+    "BOE-A-2015-10565": BOE,
+    "art. 12.3": ARTICLE,
+    "artículo 12": ARTICLE,
+    "1234567VK3413E0001JH": CADASTRAL,
+    "1234567VK3413E0001JX": CADASTRAL,
+    "EXP-7KQ-93": GENERIC,
+}
+
+
 def _corpus_identifiers() -> list[str]:
     manifest = json.loads((ROOT / "eval/corpus/manifest.json").read_text(encoding="utf-8"))
-    return sorted({document["identifier"] for document in manifest["documents"]})
+    # Documents without an identifier (accent and English cases, the date and version document)
+    # have nothing to extract.
+    return sorted(
+        {document["identifier"] for document in manifest["documents"] if document["identifier"]}
+    )
 
 
 @pytest.mark.parametrize("query", _corpus_queries(), ids=lambda q: str(q["id"]))
@@ -625,7 +643,7 @@ def test_corpus_identifiers_extract_from_text_and_query_with_the_same_norm(ident
     (in_text,) = extract_identifiers(f"Reference {identifier} is on file.")
     (in_query,) = extract_query_identifiers(identifier)
     assert in_text.norm == in_query.norm == normalize_identifier(identifier)
-    assert in_text.kind is PERMIT
+    assert in_text.kind is _CORPUS_KINDS.get(identifier, PERMIT)
 
 
 @pytest.mark.parametrize(

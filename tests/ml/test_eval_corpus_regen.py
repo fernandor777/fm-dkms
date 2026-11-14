@@ -54,9 +54,18 @@ def test_corpus_meets_document_mix(regenerated: dict[str, Any]) -> None:
     assert kinds.count("native_pdf") == 2
     assert kinds.count("scan_pdf") == 2
     assert kinds.count("docx") == 1
-    assert kinds.count("txt") == 2
-    assert kinds.count("md") >= 2
-    assert {d["folder"] for d in docs} == {"permits-en", "licencias-es", "shared"}
+    # Stage 1 (MVP-031): 2 TXT and 3 MD (two fee versions, one plan). S11-014f adds 10 TXT and
+    # 15 MD (lexical cases, eval/corpus/build.py _lexical_specs).
+    assert kinds.count("txt") == 12
+    assert kinds.count("md") == 18
+    assert {d["folder"] for d in docs} == {
+        "permits-en",
+        "licencias-es",
+        "shared",
+        "acentos-es",
+        "identificadores",
+        "english-lexical",
+    }
     assert any(d["supersedes"] for d in docs)
 
 
