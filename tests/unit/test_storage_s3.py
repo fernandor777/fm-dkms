@@ -37,6 +37,7 @@ from dkms.ports.object_store import (
     StorageError,
     StorageNotFound,
     StorageUnavailable,
+    StorageVersionsNotListable,
 )
 
 BUCKET = "unit-bucket"
@@ -735,3 +736,143 @@ def test_ping_transport_failure_is_unavailable_and_hides_endpoint() -> None:
     with pytest.raises(StorageUnavailable) as info:
         store.ping()
     assert "secret-host" not in str(info.value)
+
+
+# --- prefix listings for the purge plan (S11-016d) ----------------------------------------------
+
+PREFIX = f"originals/{'a' * 64}/"
+LISTED_AT = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
+
+
+def _contents(*items: tuple[str, int]) -> list[dict[str, Any]]:
+    return [
+        {"Key": key, "LastModified": LISTED_AT, "ETag": '"e"', "Size": size} for key, size in items
+    ]
+
+
+def test_list_objects_follows_pages_and_never_heads_an_object() -> None:
+    store, stubber = _store_with_stubber(list_page_size=2)
+    first_key = PREFIX + "one"
+    stubber.add_response(
+        "list_objects_v2",
+        {
+            "Contents": _contents((first_key, 3)),
+            "IsTruncated": True,
+            "NextContinuationToken": "tok-2",
+            "KeyCount": 1,
+        },
+        {"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 2},
+    )
+    stubber.add_response(
+        "list_objects_v2",
+        {"Contents": _contents((PREFIX + "two", 5)), "IsTruncated": False, "KeyCount": 1},
+        {"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 2, "ContinuationToken": "tok-2"},
+    )
+    with stubber:
+        listed = list(store.list_objects(PREFIX))
+    assert [(item.key, item.size_bytes) for item in listed] == [
+        (first_key, 3),
+        (PREFIX + "two", 5),
+    ]
+
+
+def test_list_objects_without_contents_is_empty() -> None:
+    store, stubber = _store_with_stubber()
+    stubber.add_response("list_objects_v2", {"IsTruncated": False, "KeyCount": 0})
+    with stubber:
+        assert list(store.list_objects(PREFIX)) == []
+
+
+def test_list_objects_truncated_page_without_token_is_a_storage_error() -> None:
+    store, stubber = _store_with_stubber()
+    stubber.add_response(
+        "list_objects_v2", {"Contents": _contents((PREFIX + "x", 1)), "IsTruncated": True}
+    )
+    with stubber, pytest.raises(StorageError):
+        list(store.list_objects(PREFIX))
+
+
+def test_list_object_versions_reports_versions_and_delete_markers_across_pages() -> None:
+    store, stubber = _store_with_stubber(list_page_size=2)
+    key = PREFIX + "gone"
+    stubber.add_response(
+        "list_object_versions",
+        {
+            "Versions": [
+                {
+                    "Key": key,
+                    "VersionId": "v-noncurrent",
+                    "IsLatest": False,
+                    "LastModified": LISTED_AT,
+                    "ETag": '"e"',
+                    "Size": 7,
+                }
+            ],
+            "IsTruncated": True,
+            "NextKeyMarker": key,
+            "NextVersionIdMarker": "v-noncurrent",
+        },
+        {"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 2},
+    )
+    stubber.add_response(
+        "list_object_versions",
+        {
+            "DeleteMarkers": [
+                {
+                    "Key": key,
+                    "VersionId": "dm-1",
+                    "IsLatest": True,
+                    "LastModified": LISTED_AT,
+                }
+            ],
+            "IsTruncated": False,
+        },
+        {
+            "Bucket": BUCKET,
+            "Prefix": PREFIX,
+            "MaxKeys": 2,
+            "KeyMarker": key,
+            "VersionIdMarker": "v-noncurrent",
+        },
+    )
+    with stubber:
+        listed = list(store.list_object_versions(PREFIX))
+    assert [
+        (v.key, v.version_id, v.is_latest, v.is_delete_marker, v.size_bytes) for v in listed
+    ] == [
+        (key, "v-noncurrent", False, False, 7),
+        (key, "dm-1", True, True, 0),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "reason"),
+    [
+        ("NotImplemented", 501, "unsupported"),
+        ("MethodNotAllowed", 405, "unsupported"),
+        ("AccessDenied", 403, "access_denied"),
+    ],
+)
+def test_versions_that_cannot_be_listed_are_reported_as_such(
+    code: str, status: int, reason: str
+) -> None:
+    store, stubber = _store_with_stubber()
+    stubber.add_client_error("list_object_versions", code, http_status_code=status)
+    with stubber, pytest.raises(StorageVersionsNotListable) as info:
+        list(store.list_object_versions(PREFIX))
+    assert info.value.reason == reason
+    assert BUCKET not in str(info.value)
+
+
+def test_version_listing_bucket_outage_is_unavailable_not_not_listable() -> None:
+    store, stubber = _store_with_stubber()
+    stubber.add_client_error("list_object_versions", "NoSuchBucket", http_status_code=404)
+    with stubber, pytest.raises(StorageUnavailable):
+        list(store.list_object_versions(PREFIX))
+
+
+def test_truncated_version_page_without_marker_is_a_storage_error() -> None:
+    store, stubber = _store_with_stubber()
+    stubber.add_response("list_object_versions", {"Versions": [], "IsTruncated": True})
+    with stubber, pytest.raises(StorageError):
+        list(store.list_object_versions(PREFIX))

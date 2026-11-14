@@ -2354,3 +2354,96 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
 - **Not in this section.** Purge execution, the tombstone, the purge role and DELETE grants, the
   `idempotency_keys` decision, owner and creator pseudonymisation, the `legal_hold` refusal, retention (all
   Stage 2, ADR-015), and the `dkms purge-plan` command (S11-016d).
+
+## Purge plan (S11-016d, ADR-014 addendum)
+
+Modules: `src/dkms/application/purge_plan.py` (the verdict mapping `DATABASE_RULES`, `OBJECT_ROOT_RULES`,
+`EXTERNAL_RULES`; `read_only_session`; `list_bucket`; the pure `build_report`; `PurgePlanService`),
+`src/dkms/adapters/db/repositories/purge_plan.py` (the SELECT statements and `PurgePlanRepository`),
+`src/dkms/cli/purge_plan.py` (the command). Runbook: `docs/runbooks/purge-plan.md`. No migration, route, DTO or
+OpenAPI change.
+
+- **Command.** `python -m dkms.cli purge-plan --tenant-id T --document-id UUID`. Both options are required.
+  `--tenant-id` 1..128 characters, no control characters (the refresh-lexical rule). `--document-id` a UUID
+  (any case, printed canonically). There is no `--apply` flag and no `--json-only` flag: no sibling command has
+  one, and stdout is always the JSON report. The runtime DSN (`DKMS_DATABASE_URL`) only; the migrator DSN is never
+  read. The object store is `build_object_store(settings)`, the worker's factory.
+- **Exit codes.** 0 plan produced (also under legal hold). 1 document not found in the tenant (stderr
+  `error: document not found in this tenant`, the same text for another tenant or no document, no plan printed) or
+  an operational failure (stderr names the exception class only, no plan printed). 2 usage or configuration
+  (argparse, missing or invalid `DKMS_DATABASE_URL`, non-psycopg driver, invalid settings, `WiringError`).
+- **Transactions.** Database facts: one transaction, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`
+  as its first statement, committed (no write) before any object IO. Object IO: no transaction. Every statement
+  is a `SELECT` (the `*_SQL` constants are checked by `tests/unit/test_purge_plan_s11_016d.py`), filtered by
+  `tenant_id` and the document ID.
+- **Columns read.** Key columns only: IDs, `status`, `state`, `purge_state`, `legal_hold`, `action`,
+  `identifier_kind`, and object keys (`object_key`, `structured_json_object_key`, `extracted_text_object_key`). No
+  title, filename, description, metadata, chunk text, identifier text (`identifier_raw`, `identifier_norm`), embedding,
+  digest (`sha256`, `content_hash`, `request_hash`, `request_body_sha256`, `content_sha256`), external reference ID
+  (`ref_id`), error text, or user identifier is selected.
+- **Verdicts.** `DELETE`, `REDACT`, `KEEP`, `UNLOCATABLE`, copied from `docs/data-inventory.md`. A unit test
+  (`tests/unit/test_purge_plan_s11_016d.py`) checks the mapping against section 2.1 (every table, exactly; the
+  audit row for UNLOCATABLE), section 3.1 (both roots), and sections 2.1, 4, 5, 7 and 8 (the external rows). The
+  repository's place names equal the mapping's place names.
+- **Report (stdout, `schema_version` 1, sorted keys, indent 2, UTF-8, one trailing newline).** Top-level keys, exact:
+  `blocked_by_legal_hold`, `command` (`purge-plan`), `consistency`, `database_transaction` (`READ ONLY, REPEATABLE
+  READ`), `document_id`, `legal_hold`, `mode` (`dry-run`), `not_enumerable`, `objects`, `places`, `purge_state`,
+  `schema_version`, `summary`, `tenant_id`, `tenant_purge_states`.
+  - `places`: one entry per inventory table (17, including `alembic_version`) and one `audit_events (document_id IS
+    NULL)` UNLOCATABLE entry. Keys, exact: `count` (integer, or null for a place with no document locator),
+    `details` (object), `inventory` (section), `key_columns` (array), `keys` (array of arrays of strings, key columns
+    only), `keys_withheld` (string or null), `locator`, `place`, `reason` (string or null), `verdict`.
+    `details` holds `by_status` (`index_generations`, `upload_operations`), `by_action` (`audit_events`, the
+    unattributed count), `by_identifier_kind` (`chunk_identifiers`), `as_source` and `as_target`
+    (`document_relations`). `document_references` lists no keys (`keys_withheld` set). `chunk_identifiers` lists the
+    chunk IDs with `keys_withheld` set for the text. The unattributed count is tenant-wide.
+  - `objects`: keys `found`, `missing`, `orphans`, `prefixes`, `versions`. `prefixes`: one entry per root
+    (`originals`, `derived`) with `inventory`, `prefix`, `root`, `verdict`. `found` and `missing` entries: `root`
+    (`originals`, `derived` or `outside`), `referenced_by` (sorted column names), `canonical`, `key` (string or
+    null), `key_withheld` (only when `key` is null), and `size_bytes` (`found` only). `orphans`: `root`, `canonical`,
+    `key`, `key_withheld`, `size_bytes`.
+  - `objects.versions`: `status` (`enumerated` or `not enumerated`), `reason` (null, or `unsupported` or
+    `access_denied`), `noncurrent` (entries: `root`, `canonical`, `key`, `key_withheld`, `version_id`,
+    `size_bytes`), `delete_markers` (entries: `root`, `canonical`, `key`, `key_withheld`, `version_id`, `is_latest`).
+  - `not_enumerable`: one entry per external category: `category`, `enumerable` (false), `inventory` (section and row),
+    `reason`, `verdict`.
+  - `summary`: `delete_markers`, `noncurrent_versions`, `objects_found`, `objects_missing`, `orphans`,
+    `versions_status`.
+  - `tenant_purge_states`: `[{document_id, purge_state}]` for the tenant's documents in `PURGE_REQUESTED` or
+    `PURGED` (IDs only).
+- **Printed keys.** A key is printed in full only when it equals the builder output of
+  `dkms.adapters.storage.keys` for this tenant and document (`original_object_key` for originals,
+  `derived_artifact_key` for extraction artifacts). These contain only the tenant SHA-256 and UUIDs (keys.py
+  docstring). Any other key is withheld (`key: null`, `canonical: false`, `key_withheld`): it was not written by DKMS
+  and may hold arbitrary text.
+- **Listing.** Roots `object_key_prefix_for_cleanup(tenant, document_id)` (`originals/`) and
+  `derived_document_prefix(tenant, document_id)` (`derived/`, new in S11-016d, F-08). Every database key is compared
+  with the listing. A key outside both roots is checked with a HEAD request (`found` as `outside` if it exists).
+- **Port additions (additive).** `ObjectStore.list_objects(prefix)` yields `ListedObject(key, size_bytes)` for every
+  current object (ListObjectsV2; no HEAD, no age filter, objects without DKMS metadata included). `ObjectStore.list_object_versions(prefix)`
+  yields `ListedVersion(key, version_id, is_latest, is_delete_marker, size_bytes)` for every version and delete marker
+  (ListObjectVersions, all pages). `StorageVersionsNotListable(reason)`, a `StorageError`, is raised when the store
+  answers `NotImplemented`, `MethodNotAllowed` or HTTP 501 (`unsupported`), or `AccessDenied` or HTTP 403
+  (`access_denied`); the plan reports `not enumerated` with that reason. Other failures map as usual (`StorageUnavailable`
+  exits 1).
+- **Key builder (new).** `derived_document_prefix(tenant_id, document_id)` returns
+  `derived/<sha256(tenant)>/<document_id>/` (trailing slash). Listed in the data inventory keys block.
+- **Consistency.** The database read ends before the bucket is listed; the listing is not atomic with it. The report
+  carries this note (`consistency`). An object written or deleted in between can be an orphan or missing.
+- **Legal hold and purge state.** The plan reads `legal_hold` and `purge_state` and does not depend on them: a held or
+  purge-requested document still gets a full plan. `blocked_by_legal_hold` is true when `legal_hold` is true.
+- **Logs.** Stderr: one `purge-plan: starting` line, one `purge-plan: done` line with counts, and a warning line under
+  legal hold. JSON log lines through `configure_logging`. No identifier, key, title or content is logged by the command.
+- **Tests.** `tests/unit/test_purge_plan_s11_016d.py` (argument parsing and exit codes through `main`, the migrator DSN
+  is not read, the inventory cross-check, report shape, canonical and withheld keys, orphans, missing keys, versions,
+  noncurrent versions and delete markers, legal hold, the marker scan, the SQL column and write-keyword guards, the
+  read-only statement and session, the not-found path that touches no bucket). `tests/unit/test_storage_s3.py`
+  (`list_objects` and `list_object_versions` over Stubber: pages, markers, the two not-listable reasons, outage, a
+  truncated page). `tests/unit/test_storage_keys.py` (`derived_document_prefix`). `tests/integration/test_purge_plan_s11_016d.py`
+  (real PostgreSQL as `dkms_runtime` and the S3 emulator with a versioned bucket: a completed idempotent upload, a refreshed
+  generation, collections, relations both ways, an external reference, a search audit row, an orphan derived object, an
+  orphan original, a missing derived object with a noncurrent version and a delete marker; counts and key sets against an
+  owner-level scan and a raw boto3 listing; the write refusal in the read-only transaction; every statement a read;
+  byte-identical database digests and bucket state before and after; the not-found paths; legal hold and purge state;
+  an unversioned bucket). `tests/integration/test_data_inventory_s11_016a.py` (the keys block now declares
+  `derived_document_prefix`).

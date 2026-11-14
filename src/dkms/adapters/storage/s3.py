@@ -38,16 +38,21 @@ from urllib3.exceptions import HTTPError as Urllib3HTTPError
 from dkms.adapters.storage.errors import (
     StorageIntegrityError,
     StorageObjectError,
+    error_code,
+    http_status,
     is_precondition_failed,
     map_error,
 )
 from dkms.config import MiB, Settings
 from dkms.ports.object_store import (
+    ListedObject,
+    ListedVersion,
     ObjectStore,
     StorageConflict,
     StorageError,
     StorageNotFound,
     StorageUnavailable,
+    StorageVersionsNotListable,
     StoredObject,
 )
 
@@ -63,6 +68,10 @@ MAX_KEY_BYTES = 1024
 META_SHA256 = "sha256"
 META_SIZE = "size"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+# ListObjectVersions answers: the store does not implement it, or the credential may not list
+# versions. Both are reported as "versions not enumerated" by the purge plan (S11-016d).
+VERSIONS_UNSUPPORTED_CODES = frozenset({"NotImplemented", "MethodNotAllowed"})
+VERSIONS_DENIED_CODES = frozenset({"AccessDenied"})
 
 
 class HashingReader:
@@ -405,6 +414,84 @@ class S3ObjectStore(ObjectStore):
             token = page.get("NextContinuationToken")
             if not token:
                 raise StorageError("object listing returned a truncated page without a token")
+
+    def list_objects(self, prefix: str) -> Iterator[ListedObject]:
+        """Current objects under ``prefix`` (ListObjectsV2, S11-016d). No HEAD, no age filter."""
+        return self._list_objects(prefix)
+
+    def _list_objects(self, prefix: str) -> Iterator[ListedObject]:
+        token: str | None = None
+        while True:
+            params: dict[str, Any] = {
+                "Bucket": self._bucket,
+                "Prefix": prefix,
+                "MaxKeys": self._list_page_size,
+            }
+            if token is not None:
+                params["ContinuationToken"] = token
+            page = self._call("list-objects", None, "list_objects_v2", **params)
+            for item in page.get("Contents", []):
+                yield ListedObject(key=str(item["Key"]), size_bytes=int(item["Size"]))
+            if not page.get("IsTruncated"):
+                return
+            token = page.get("NextContinuationToken")
+            if not token:
+                raise StorageError("object listing returned a truncated page without a token")
+
+    def list_object_versions(self, prefix: str) -> Iterator[ListedVersion]:
+        """Every version and delete marker under ``prefix`` (S11-016d, ListObjectVersions).
+
+        A store that does not implement the call (HTTP 501, or NotImplemented or
+        MethodNotAllowed) and a credential without the version-listing right raise
+        ``StorageVersionsNotListable``. Other failures map as usual.
+        """
+        return self._list_versions(prefix)
+
+    def _list_versions(self, prefix: str) -> Iterator[ListedVersion]:
+        key_marker: str | None = None
+        version_marker: str | None = None
+        while True:
+            params: dict[str, Any] = {
+                "Bucket": self._bucket,
+                "Prefix": prefix,
+                "MaxKeys": self._list_page_size,
+            }
+            if key_marker is not None:
+                params["KeyMarker"] = key_marker
+            if version_marker is not None:
+                params["VersionIdMarker"] = version_marker
+            try:
+                page = self._s3().list_object_versions(**params)
+            except ClientError as exc:
+                if error_code(exc) in VERSIONS_UNSUPPORTED_CODES or http_status(exc) == 501:
+                    raise StorageVersionsNotListable("unsupported") from None
+                if error_code(exc) in VERSIONS_DENIED_CODES or http_status(exc) == 403:
+                    raise StorageVersionsNotListable("access_denied") from None
+                raise map_error(exc, operation="list-versions", key_ref=None) from None
+            except BotoCoreError as exc:
+                raise map_error(exc, operation="list-versions", key_ref=None) from None
+            for item in page.get("Versions", []):
+                yield ListedVersion(
+                    key=str(item["Key"]),
+                    version_id=str(item["VersionId"]),
+                    is_latest=bool(item.get("IsLatest", False)),
+                    is_delete_marker=False,
+                    size_bytes=int(item["Size"]),
+                )
+            for item in page.get("DeleteMarkers", []):
+                yield ListedVersion(
+                    key=str(item["Key"]),
+                    version_id=str(item["VersionId"]),
+                    is_latest=bool(item.get("IsLatest", False)),
+                    is_delete_marker=True,
+                    size_bytes=0,
+                )
+            if not page.get("IsTruncated"):
+                return
+            key_marker = page.get("NextKeyMarker")
+            version_marker = page.get("NextVersionIdMarker")
+            if not key_marker:
+                raise StorageError("version listing returned a truncated page without a marker")
 
     def delete(self, key: str) -> None:
         _validate_key(key)

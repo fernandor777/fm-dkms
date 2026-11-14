@@ -391,6 +391,27 @@ Verification: integration tests `tests/integration/test_reconcile_cli.py` (dry r
 apply, both kinds) and the unit tests in `tests/unit/test_cli_reconcile.py`. The uploads and generations
 sweeps also have their own integration suites (`test_reconcile_uploads.py`, `test_reconcile_generations.py`).
 
+## Purge plan (S11-016d)
+
+`python -m dkms.cli purge-plan --tenant-id T --document-id UUID` prints the read-only plan of one document:
+every database row and object key it holds, the verdict per inventory place, the orphans and the missing keys.
+It deletes nothing and has no `--apply` flag. Runbook: `docs/runbooks/purge-plan.md`. Report schema:
+`docs/contracts.md`, "Purge plan (S11-016d)".
+
+```bash
+python -m dkms.cli purge-plan --tenant-id <tenant> --document-id <document-uuid> > plan.json
+```
+
+- The runtime DSN (`DKMS_DATABASE_URL`) only. The migrator DSN is never read. The database work runs in one
+  `REPEATABLE READ, READ ONLY` transaction.
+- The object store is the worker's (`DKMS_STORAGE_BACKEND=s3`, `DKMS_S3_*`). The plan lists both roots of the
+  document. `DKMS_S3_*` must name the bucket that holds the document.
+- Exit codes: 0 plan produced (also under legal hold), 1 document not found in the tenant or an operational
+  failure (no plan is printed), 2 usage or configuration error.
+- Versions: the plan lists noncurrent versions and deletion markers when the store answers `ListObjectVersions`.
+  Otherwise it reports `versions.status: not enumerated`. The production bucket's versioning state is not
+  recorded in this repository yet (F-10); record it here before a purge relies on the plan.
+
 ## Release gate: `make verify` (MVP-030)
 
 `make verify` runs `scripts/verify.sh`: `make check`, `make test-unit`, `make test-integration`, then `make test-e2e`

@@ -883,3 +883,79 @@ INSERT-privilege observation above (ADR-015), and the cache retention of F-12 (S
 - **Not in this addendum.** Log and backup retention windows, the `log_min_error_statement` decision, the purge's
   cache invalidation call and time to live, and the owner and creator pseudonymisation (ADR-015, S11-016e); the
   per-document purge plan (S11-016d); the derived-object key builder (F-08, S11-016d).
+
+## Addendum (S11-016d): `dkms purge-plan`, a read-only plan per document (no migration, no API change)
+
+Context: design 5.5 step 3 and DKMS-016 ask for a dry-run command that lists every artifact a purge would delete,
+for one document, without deleting anything. The data inventory (`docs/data-inventory.md`) is the list of places
+and verdicts. Contract: `docs/contracts.md`, "Purge plan (S11-016d)". Runbook: `docs/runbooks/purge-plan.md`.
+
+Decisions.
+
+1. **Read only, no apply.** `python -m dkms.cli purge-plan --tenant-id T --document-id UUID`. There is no `--apply`
+   flag. The database facts are read in one `REPEATABLE READ, READ ONLY` transaction, the first statement of which is
+   `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`. Every statement is a `SELECT` and selects key columns
+   only (the list is in the contract). The transaction ends before the bucket is listed (AGENTS.md: no transaction
+   across object IO). The runtime DSN only.
+2. **Tenant required, document never trusted alone.** Every statement filters by `tenant_id` and the document ID. A
+   document that is not in the tenant gives exit 1 with one generic message and no plan, the same whether it exists in
+   another tenant or nowhere.
+3. **Verdicts copied from the inventory, checked by a test.** One mapping in `application/purge_plan.py`
+   (`DATABASE_RULES`, `OBJECT_ROOT_RULES`, `EXTERNAL_RULES`). Each rule names the inventory row it is copied from.
+   `tests/unit/test_purge_plan_s11_016d.py` requires equal sets for the tables (section 2.1) and an equal first word of
+   the verdict cell for every rule. The secondary verdict `UNLOCATABLE` for the search and unattributed audit rows is
+   checked to occur in the audit row's verdict cell.
+4. **Listing under two roots, and the port extended additively.** `ObjectStore` gains `list_objects` (current objects,
+   no HEAD, no age filter) and `list_object_versions` (every version and delete marker, all pages). The existing
+   `iter_objects` filters by age and HEADs each object, so it would hide an object without DKMS metadata; it is not
+   changed. `StorageVersionsNotListable(reason)` carries `unsupported` (NotImplemented, MethodNotAllowed, HTTP 501) and
+   `access_denied` (AccessDenied, HTTP 403). The plan reports `versions.status: not enumerated` with the reason. It
+   never reads a refusal as "no versions".
+5. **`derived_document_prefix` (F-08).** Added to `keys.py`: `derived/<sha256(tenant)>/<document_id>/`. The plan lists
+   both roots, so a derived object written before its generation row (the crash window) is reported as an orphan.
+   The keys block of the inventory declares the symbol.
+6. **Keys printed only when they are builder output.** A key is printed in full only when it equals
+   `original_object_key` or `derived_artifact_key` for the tenant and document. These keys hold the tenant SHA-256 and
+   UUIDs only (`keys.py` docstring). Any other key is withheld (`key: null`, `canonical: false`). Decision beyond the
+   packet: a short hash of a withheld key is not printed either, because a short hash of a guessable string is
+   guessable.
+7. **Identifiers only, and the places that cannot be listed by key.** `document_references` lists no keys (the primary
+   key holds the external reference ID, EXTREF); its count is reported. `chunk_identifiers` lists the chunk IDs and
+   the identifier kinds (the primary key holds the identifier text, CONTENT). `audit_events` rows with
+   `document_id` NULL are counted tenant-wide as UNLOCATABLE with the reason (F-13); they are never attributed.
+8. **The tenant ID is printed.** The report is scoped to one tenant, and the tenant ID is an opaque identifier (the
+   inventory class TENANT, not personal data). It is the only place the tenant appears in the output. The object keys
+   carry only its hash.
+9. **Legal hold does not stop the plan.** A held document, or one in `PURGE_REQUESTED`/`PURGED`, gets a full plan. The
+   report puts `blocked_by_legal_hold` at the top. The 409 `LEGAL_HOLD` refusal is the Stage 2 purge's, not the plan's.
+10. **Not in the plan (named, not hidden).** The `not_enumerable` array names the categories the plan cannot read:
+    application, uvicorn and gateway logs; the PostgreSQL server log; the CI logs; the API artifact cache (process
+    memory, F-12); HTTP caches outside DKMS (F-20); backups, WAL and replicas (F-17); object-store replicas (F-10); the
+    audit retention (F-13); local temporary files (F-07); the dev volume.
+11. **Consistency is stated, not solved.** The database read and the bucket listing are not atomic. The report says so
+    (`consistency`), and the runbook asks for two runs in a quiet period before a purge list is used.
+12. **Exit codes follow the siblings.** 0 plan produced; 1 not found in the tenant or an operational failure (no plan
+    printed); 2 usage or configuration. No `--json-only` flag: no sibling has one.
+
+What the plan does not prove (open, recorded).
+
+- The production bucket's versioning, lifecycle and object-lock state is not in the repository (F-10). Until it is
+  recorded in `docs/environment.md`, a `not enumerated` result or an empty `noncurrent` list cannot be relied on for
+  that bucket.
+- The plan is not the independent verification scan. That comparison (plan against a full database and bucket scan,
+  100% coverage) is S11-016f. The integration test counts and lists through the owner connection and a raw boto3
+  listing, with the tenant hash computed in the test, for the fixture document only.
+- The audit retention and the pseudonymisation of user identifiers are ADR-015 (S11-016e, F-13, F-14). The plan
+  reports `actor_user_id` nowhere; it reports the audit row IDs and the action names.
+- No purge is executed. DELETE of READY generations (F-02), the title and filename tombstone (F-03), the
+  `upload_operations` deletion (F-04) and the backup residue (F-17) remain Stage 2 obstacles, as recorded in the
+  inventory. The plan lists those places; it does not make them deletable.
+
+Changes to the data inventory (`docs/data-inventory.md`): an update paragraph at the top; the keys block gains
+`derived_document_prefix`; section 3.1 names it; status lines (`S11-016d status`) for F-08 (FIXED), F-10 (PARTLY
+FIXED), F-13 (LOCATABLE COUNT ONLY), F-15 (LISTED) and F-19 (JOIN USED). No verdict, finding severity or schema row
+changed. The schema block is unchanged.
+
+Changes outside this addendum: `src/dkms/cli/main.py` (parser and dispatch), `README.md` and `docs/runbooks/README.md`
+(index), `docs/environment.md` ("Purge plan (S11-016d)"), `docs/contracts.md` (the section above). No migration,
+API route, DTO, OpenAPI snapshot or worker behaviour changed.

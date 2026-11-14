@@ -12,6 +12,11 @@ Update S11-016c: findings F-01, F-05, F-06, F-07, F-11, F-12, F-16, F-18 and F-2
 NOT FIXED with a reason. Each has a `S11-016c status` line in section 9 with the test or check that
 pins it. No schema, migration, object-key builder or API DTO changed, so sections 2, 3 and 11 are
 unchanged. Sections 4 and 5 keep the audited verdicts; section 9 is the current state.
+Update S11-016d: `dkms.adapters.storage.keys.derived_document_prefix` is added (F-08), so the keys
+block gains one symbol. The purge plan (`python -m dkms.cli purge-plan`, design 5.5 step 3) reads
+this file for its verdicts: the mapping in `src/dkms/application/purge_plan.py` is checked against
+sections 2.1, 3.1, 4, 5, 7 and 8 by `tests/unit/test_purge_plan_s11_016d.py`. No verdict and no
+schema row changed; the schema block is unchanged.
 Design baseline: `docs/design/DKMS_Technical_Design_v0.3.0.md` section 5.4 (invariant 18) and
 section 5.5 (purge design), DKMS-016.
 
@@ -487,8 +492,8 @@ Keys are built only in `src/dkms/adapters/storage/keys.py`. The S3 adapter
 
 Symbols of `keys.py` that name a root or a key shape (checked by the test in section 11):
 constants `ORIGINALS_PREFIX` (`originals/`) and `DERIVED_PREFIX` (`derived/`); builders
-`object_key_prefix_for_cleanup`, `original_object_key`, `derived_generation_prefix` and
-`derived_artifact_key`. The parsers `parse_original_key` and `original_key_matches` do not build keys.
+`object_key_prefix_for_cleanup`, `original_object_key`, `derived_document_prefix`,
+`derived_generation_prefix` and `derived_artifact_key`. The parsers `parse_original_key` and `original_key_matches` do not build keys.
 
 Builder outputs (executed, section 10): `object_key_prefix_for_cleanup("tenant-a")` gives
 `originals/<64 hex>/`; with a document ID it gives `originals/<64 hex>/<document_id>/`. The
@@ -699,6 +704,11 @@ crash in between leaves an object that no database row can locate, and no listin
 `document_id`. Fix: add `derived_document_prefix(tenant_id, document_id)` and list both roots in the
 purge plan. Owner: S11-016b and S11-016d (shared module: the completeness test in S11-016a will
 flag the new symbol).
+S11-016d status: FIXED. `derived_document_prefix` is in `keys.py` (`derived/<sha256(tenant)>/<id>/`,
+trailing slash). The purge plan lists both roots (`originals/` and `derived/`) for the document, so
+a derived object written before its generation row is reported as an orphan. Tests:
+`tests/unit/test_storage_keys.py::test_derived_document_prefix_covers_every_generation_of_a_document`
+and `tests/integration/test_purge_plan_s11_016d.py` (the orphan written under the derived prefix).
 
 **F-09 Medium (design versus as-built).** Design 5.5 step 3a says `tenants/<t>/documents/<id>/`; the
 code writes `originals/<sha256(t)>/<id>/` and `derived/<sha256(t)>/<id>/` (`keys.py:1-16`). Step 3c
@@ -711,6 +721,10 @@ configured or documented (`infra/storage_init.py:62`; `docs/s3-provider-smoke.md
 never names a version (`s3.py:412`). Fix: record the production bucket state in
 `docs/environment.md`; the purge lists versions when versioning is on (`ListObjectVersions`).
 Owner: S11-016e and S11-016d.
+S11-016d status: PARTLY FIXED. `S3ObjectStore.list_object_versions` lists every version and delete
+marker under a prefix. The purge plan reports them in `objects.versions`; when the store or the
+credential refuses the call it reports `versions.status: not enumerated` with the reason. The
+production bucket state is still not recorded in the repository (S11-016e).
 
 **F-11 Medium (leak, database server log).** PostgreSQL's `ERROR` lines carry `DETAIL: Key (...)=(...)`
 with key values: `tenant_id`, `actor_user_id` and `idempotency_key` for
@@ -746,6 +760,9 @@ cannot reach them (UNLOCATABLE). `query_hash` exists only when `DKMS_AUDIT_HASH_
 (`config.py:101`; production requires it at `config.py:172`; development warns at
 `search_service.py:327`). Fix: decide the audit retention and pseudonymisation in ADR-015; no code
 change for the purge. Owner: S11-016e.
+S11-016d status: LOCATABLE COUNT ONLY. The purge plan reports the tenant-wide count of audit rows
+with `document_id` NULL, by action, as UNLOCATABLE (`places`, `audit_events (document_id IS NULL)`).
+It never attributes them to a document.
 
 **F-14 Medium (personal data kept without a decision).** Owner and creator IDs are kept in
 `documents.owner_user_id`, `documents.created_by`, `document_versions.created_by`,
@@ -761,6 +778,9 @@ a `TITLE` row and each external reference as a `DOCUMENT_REF` row, once per gene
 ordinal-0 chunk (`repositories/indexing.py:111-146`, rows at `:133` and `:140`). `chunks.section_path`
 stores heading texts (`adapters/parsing/docling.py:245`). The purge must delete these per
 generation; this is blocked by F-02. Fix: list them explicitly in the purge plan. Owner: S11-016d.
+S11-016d status: LISTED. The plan reports `chunk_identifiers` as the chunk IDs and the counts per
+identifier kind (TITLE and DOCUMENT_REF included; the primary key holds the identifier text, so the text
+is never read or printed). The plan does not read `chunks.section_path`. Deletion stays blocked by F-02.
 
 **F-16 Medium (latent leak, debug level).** The parse child's stderr is logged at DEBUG with no
 content filter (`worker/subprocess_parser.py:293`). The worker runs at INFO (`worker/main.py:198`),
@@ -789,6 +809,8 @@ error lines are no longer written; the access log keeps status and `auth=`. Test
 `chunk_identifiers` have no `document_id`; they reach it through `index_generation_id` or `chunk_id`.
 Invariant 18 holds, but the purge must join. Optional fix in 0011: add `document_id` with a composite
 foreign key. Owner: S11-016b (optional) and S11-016d.
+S11-016d status: JOIN USED. The plan reaches `chunk_embeddings`, `chunk_identifiers` and
+`generation_embedding_status` through `chunks` and `index_generations`, always with `tenant_id`.
 S11-016b status: the optional column is NOT added (0011 has no `document_id` on these tables). The
 purge joins through the chunk and generation keys, as the design allows.
 
@@ -896,6 +918,7 @@ ORIGINALS_PREFIX
 DERIVED_PREFIX
 object_key_prefix_for_cleanup
 original_object_key
+derived_document_prefix
 derived_generation_prefix
 derived_artifact_key
 ```

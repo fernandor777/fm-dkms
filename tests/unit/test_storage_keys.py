@@ -223,3 +223,29 @@ def test_generation_prefix_does_not_match_a_longer_sibling_generation() -> None:
     sibling = uuid.UUID(int=GEN.int + 1)
     sibling_key = derived_artifact_key(TENANT, DOC, VER, sibling)
     assert not sibling_key.startswith(derived_generation_prefix(TENANT, DOC, VER, GEN))
+
+
+def test_derived_document_prefix_covers_every_generation_of_a_document() -> None:
+    """S11-016d (F-08): one document-level prefix over all versions and generations."""
+    from dkms.adapters.storage.keys import derived_document_prefix
+
+    prefix = derived_document_prefix(TENANT, DOC)
+    assert prefix == f"derived/{_digest(TENANT)}/{DOC}/"
+    other_version = uuid.UUID("e0000000-0000-4000-8000-000000000009")
+    other_generation = uuid.UUID("f0000000-0000-4000-8000-00000000000a")
+    key = derived_artifact_key(TENANT, DOC, other_version, other_generation)
+    assert key.startswith(prefix)
+    assert derived_generation_prefix(TENANT, DOC, VER, other_generation).startswith(prefix)
+    # The trailing slash keeps a longer sibling document ID from matching.
+    sibling = uuid.UUID(str(DOC)[:-1] + "0")
+    assert not derived_artifact_key(TENANT, sibling, VER, other_generation).startswith(prefix)
+    assert TENANT not in prefix
+
+
+def test_derived_document_prefix_rejects_non_uuid_document_id() -> None:
+    from dkms.adapters.storage.keys import derived_document_prefix
+
+    with pytest.raises(ValueError):
+        derived_document_prefix(TENANT, "../etc")
+    with pytest.raises(ValueError):
+        derived_document_prefix("", DOC)

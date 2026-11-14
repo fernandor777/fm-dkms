@@ -59,6 +59,18 @@ def original_object_key(tenant_id: str, document_id: UUID | str, version_id: UUI
     )
 
 
+def derived_document_prefix(tenant_id: str, document_id: UUID | str) -> str:
+    """Return the prefix covering every derived object of one document (S11-016d, F-08).
+
+    ``derived/<sha256(tenant)>/<document_id>/``. It spans all versions and generations, so a
+    listing under it finds derived objects that no database row locates (for example an object
+    written before a crash, before its generation row). The trailing slash is part of the prefix.
+    """
+    return (
+        f"{DERIVED_PREFIX}{_tenant_segment(tenant_id)}/{_uuid_segment(document_id, 'document_id')}/"
+    )
+
+
 def derived_generation_prefix(
     tenant_id: str,
     document_id: UUID | str,

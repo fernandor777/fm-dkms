@@ -13,8 +13,12 @@ Commands:
   refresh-lexical status
       REFRESH_LEXICAL backfill (S11-014e4). Runtime DSN; dry run unless --apply; see
       dkms.cli.refresh_lexical and docs/runbooks/refresh-lexical-backfill.md.
+  purge-plan --tenant-id T --document-id UUID
+      Read-only purge plan for one document (S11-016d). No apply mode; runtime DSN; see
+      dkms.cli.purge_plan and docs/runbooks/purge-plan.md.
 Exit codes: 0 success or no-op, 1 conflict, database, verification or download error,
-2 usage or configuration error. For `reconcile`: 1 also when the report has row errors.
+2 usage or configuration error. For `reconcile`: 1 also when the report has row errors. For
+`purge-plan`: 1 also when the document is not found in the tenant.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from sqlalchemy.pool import NullPool
 
 from dkms.cli.artifacts import add_models_parser, run_models_command
 from dkms.cli.models import ProfileConflictError, seed_profile
+from dkms.cli.purge_plan import add_purge_plan_parser, run_purge_plan_command
 from dkms.cli.reconcile import add_reconcile_parser, run_reconcile_command
 from dkms.cli.refresh_lexical import add_refresh_lexical_parser, run_refresh_lexical_command
 from dkms.config import Settings
@@ -45,6 +50,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_models_parser(commands)
     add_reconcile_parser(commands)
     add_refresh_lexical_parser(commands)
+    add_purge_plan_parser(commands)
     seed = commands.add_parser(
         "seed-profile", help="insert the initial embedding profile for one tenant (idempotent)"
     )
@@ -65,6 +71,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_reconcile_command(args)
     if args.command == "refresh-lexical":
         return run_refresh_lexical_command(args)
+    if args.command == "purge-plan":
+        return run_purge_plan_command(args)
     url = os.environ.get(MIGRATION_URL_ENV, "").strip()
     if not url.startswith(REQUIRED_DRIVER_PREFIX):
         print(

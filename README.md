@@ -106,7 +106,9 @@ scripts/         preflight, ci.sh, migration checksum tool
 docs/            plan, design, ADRs, API and contract docs, progress ledger
 ```
 
-Operator runbooks are in `docs/runbooks/` (index: `docs/runbooks/README.md`).
+Operator runbooks are in `docs/runbooks/` (index: `docs/runbooks/README.md`). The read-only
+erasure plan of one document is `python -m dkms.cli purge-plan --tenant-id T --document-id UUID`
+(runbook `docs/runbooks/purge-plan.md`; it deletes nothing).
 
 ## Conventions
 
