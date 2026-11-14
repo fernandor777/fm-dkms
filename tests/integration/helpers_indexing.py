@@ -133,16 +133,18 @@ class Env:
 
     # -- seeding ---------------------------------------------------------------------------
 
-    def new_document(self, *, tenant: str | None = None, owner: str = "alice") -> Doc:
+    def new_document(
+        self, *, tenant: str | None = None, owner: str = "alice", title: str = "Permit"
+    ) -> Doc:
         tenant = tenant or f"tenant-{uuid4().hex[:12]}"
         doc = Doc(tenant, uuid4(), uuid4(), [])
         with self.engine.begin() as conn:
             conn.execute(
                 text(
                     "INSERT INTO documents (id, tenant_id, owner_user_id, title, language, "
-                    "created_by) VALUES (:id, :t, :o, 'Permit', 'es', :o)"
+                    "created_by) VALUES (:id, :t, :o, :title, 'es', :o)"
                 ),
-                {"id": doc.document_id, "t": tenant, "o": owner},
+                {"id": doc.document_id, "t": tenant, "o": owner, "title": title},
             )
             existing = conn.execute(
                 text("SELECT id FROM embedding_profiles WHERE tenant_id = :t AND active"),

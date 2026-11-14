@@ -533,3 +533,9 @@ Accepted false positives: 'art. 12.3' and 'art. 123' share a norm; 'Fecha:12-05-
 For S11-014c: include the enabled identifier kinds and pattern_set_fingerprint() in pipeline_fingerprint.
 Validation: make check exit 0; make test-unit 2246 passed; make repo-checks 8/8.
 Next: S11-014c (indexing write path and fingerprint).
+
+Issue: S11-014c — Status: ACCEPTED with a recorded transitional regression (fixed by S11-014d, the next task)
+Files: repositories/indexing.py (lexical_config_for en->dkms_en, es->dkms_es, und->dkms_simple; search_vector_simple; chunk_identifiers rows incl. TITLE/DOCUMENT_REF on ordinal 0 only, in the fenced staging transaction), application/{indexing_service,pipeline}.py (PIPELINE_SCHEMA_VERSION 3, 'lexical' block with kinds and pattern fingerprint), docs/{contracts,adr/014}, tests (unit 37 new, integration 10 new, existing pins/signatures updated).
+Driver decisions: (1) the pinned und accent expectation and the contracts.md accent note were updated by the driver (dkms_simple folds accents, design 7.6); (2) TRANSITIONAL REGRESSION: the lexical query still uses each chunk's own legacy config, so an accented query can miss FTS recall on chunks indexed with dkms_es until S11-014d switches the query side (the identifier_vector branch masks single literal words). Accepted only because Stage 1.1 is pre-release and S11-014d follows immediately; do not release between 014c and 014d.
+Validation: make check exit 0; make test-unit 2283 passed; make test-integration exit 0 (899 passed after the pin fix; first run had that one failure); make repo-checks 8/8; make test-e2e exit 0 (3 of 3, 535 passed each, worker run).
+Next: S11-014d (query side: both language configs, simple vector, identifier branch exact then trigram >= 0.6, three-branch RRF w_id=2.0; Haiku high; driver reviews SQL). Legacy chunks (search_vector_simple IS NULL) must keep matching on their own legacy config until refreshed.

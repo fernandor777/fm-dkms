@@ -14,7 +14,7 @@ import io
 import json
 import logging
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -175,6 +175,9 @@ class _Db:
         self.embeddings: dict[UUID, dict[str, Any]] = {}
         self.failed_marks: list[UUID] = []
         self.mark_error: Exception | None = None
+        # S11-014c: reference IDs of the document, and the identifier inputs of every batch.
+        self.reference_ids: tuple[str, ...] = ()
+        self.batch_identifier_calls: list[dict[str, Any]] = []
 
 
 class FakeUnitOfWork:
@@ -213,6 +216,9 @@ class FakeRepo:
 
     def load_source_version(self, lease: JobLease) -> dict[str, Any] | None:
         return self._db.versions.get((lease.tenant_id, lease.document_id, lease.version_id))
+
+    def load_reference_ids(self, lease: JobLease) -> tuple[str, ...]:
+        return self._db.reference_ids
 
     def load_active_embedding_profile(self, tenant_id: str) -> dict[str, Any] | None:
         for row in self._db.profiles:
@@ -277,8 +283,19 @@ class FakeRepo:
         version_id: UUID,
         language: str,
         chunks: Sequence[Any],
+        identifier_kinds: Collection[Any],
+        document_title: str,
+        reference_ids: Sequence[str],
     ) -> int:
         self._owned_building(lease, generation_id)
+        self._db.batch_identifier_calls.append(
+            {
+                "kinds": frozenset(str(kind) for kind in identifier_kinds),
+                "document_title": document_title,
+                "reference_ids": tuple(reference_ids),
+                "ordinals": [chunk.ordinal for chunk in chunks],
+            }
+        )
         for chunk in chunks:
             assert chunk.id not in self._db.chunks, "duplicate chunk id"
             self._db.chunks[chunk.id] = {
@@ -394,6 +411,7 @@ class Harness:
             "size_bytes": len(TEXT_BYTES),
             "mime_type": "text/markdown",
             "language": "es",
+            "title": "Permiso de construcción",
         }
         self.db.profiles.append(
             {
@@ -796,3 +814,22 @@ def test_handler_is_not_a_success_path() -> None:
     assert not any("succeed" in name.lower() for name in public)
     assert not any("succeed" in name.lower() for name in dir(IndexingPipelineHandler))
     assert not any("succeed" in name.lower() for name in dir(IndexingService))
+
+
+def test_every_batch_gets_enabled_kinds_title_and_references_from_settings(h: Harness) -> None:
+    """S11-014c: the service passes the settings' kinds, the title and the references per batch."""
+    h.settings = Settings(
+        _env_file=None,
+        environment="test",
+        max_chunks=5000,
+        identifier_patterns="BOE_ID,PERMIT_CASE",
+    )
+    h.db.reference_ids = ("GP-2026-0142",)
+    h.stage()
+    calls = h.db.batch_identifier_calls
+    assert len(calls) >= 2  # the fixture yields more than one staging group (STAGE_BATCH_SIZE)
+    assert all(call["kinds"] == frozenset({"BOE_ID", "PERMIT_CASE"}) for call in calls)
+    assert all(call["document_title"] == "Permiso de construcción" for call in calls)
+    assert all(call["reference_ids"] == ("GP-2026-0142",) for call in calls)
+    assert calls[0]["ordinals"][0] == 0
+    assert all(0 not in call["ordinals"] for call in calls[1:])

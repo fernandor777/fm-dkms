@@ -371,9 +371,11 @@ Protocol and rationale: `docs/adr/004-upload-acceptance.md`. No HTTP route yet (
   `ensure_ascii=False`). Covers the body fields, sorted unique references and collection IDs, and the
   file `{sha256, size_bytes, mime_type, filename}`. Identity is not hashed.
 - **Pipeline fingerprint:** `dkms.application.pipeline.compute_pipeline_fingerprint(settings)`
-  (64 lowercase hex, `schema` 2). Covers the parser backend, the `parsers` block (text
+  (64 lowercase hex, `schema` 3). Covers the parser backend, the `parsers` block (text
   `id`/`version`; Docling `id`/`version`/`options_hash`), six limits, chunking 512/64, embedding
-  model ID, revision, dimension 1024 and `preprocessing_hash`. Parser identity comes from static pins
+  model ID, revision, dimension 1024, `preprocessing_hash` and the `lexical` block (S11-014c:
+  `version`, `configs` `dkms_es`/`dkms_en`/`dkms_simple`, sorted `identifier_kinds` from
+  `DKMS_IDENTIFIER_PATTERNS`, and `pattern_set_fingerprint()`). Parser identity comes from static pins
   only (ADR 010). Model ID comes from `settings.embedding_model_id`.
 - **Repositories** (`dkms.adapters.db.repositories`): `UploadOperationRepository`,
   `DocumentRepository`, `CollectionRepository`, `JobRepository`, `AuditRepository`. They take an
@@ -1520,8 +1522,9 @@ Module: `src/dkms/adapters/db/postgres_search.py`. Function `keyword_candidates(
   chunk containing `camión`; `depósito` and `deposito` match likewise. No `unaccent` dictionary or custom
   text search configuration is defined in `migrations/` (grep found none), so this comes from the built-in
   spanish configuration. Accent-insensitive matching is therefore NOT a guarantee of the contract; on the
-  `und` (simple) config accents are NOT folded: `camión` and `depósito` match, `camion` and `deposito` do
-  not. Do not rely on accent folding for `und` documents.
+  `und` config accents were NOT folded in Stage 1. From S11-014c, newly indexed `und` chunks use
+  `dkms_simple` (accent-folding), so `camion` and `deposito` match too. Chunks indexed before S11-014c keep
+  the old vectors until `REFRESH_LEXICAL` (S11-014e).
 - **Empty or stopword-only queries.** Punctuation-only or stopword-only input produces no FTS match
   and an empty list, not a SQL error. Exact title/filename/reference equality can still produce
   results for such a query.

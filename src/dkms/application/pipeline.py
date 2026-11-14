@@ -17,12 +17,20 @@ from dkms.adapters.parsing import text as text_parser
 from dkms.adapters.parsing.docling import docling_parser_identity
 from dkms.config import Settings
 from dkms.domain.embedding_spec import preprocessing_hash
+from dkms.domain.identifiers import parse_identifier_kinds, pattern_set_fingerprint
 from dkms.domain.indexing import CHUNK_SPECIAL_TOKEN_OVERHEAD, CHUNKER_ALGORITHM_VERSION
 from dkms.model_artifacts.manifest import find_manifest_file, load_manifest
 
 # Version 2 added the ``parsers`` block (text and Docling identity). Every job fingerprint changes
 # with it; there is no deployed data to migrate (pre-release).
-PIPELINE_SCHEMA_VERSION: Final = 2
+# Version 3 added the ``lexical`` block (S11-014c): the accent-folding configurations, the enabled
+# identifier kinds and the identifier pattern set. Every job fingerprint changes with it.
+# Pre-release, so there is no deployed data to migrate. Existing READY generations are refreshed
+# by REFRESH_LEXICAL (S11-014e), which rebuilds their lexical artifacts without re-embedding.
+PIPELINE_SCHEMA_VERSION: Final = 3
+LEXICAL_VERSION: Final = "lexical-v1"
+# The text search configurations of migration 0008 (design 7.6), in the order they are hashed.
+LEXICAL_CONFIGS: Final = ("dkms_es", "dkms_en", "dkms_simple")
 CHUNK_MAX_TOKENS: Final = 512
 CHUNK_OVERLAP_TOKENS: Final = 64
 CHUNK_TOKENIZER_FILE: Final = "tokenizer.json"
@@ -76,6 +84,14 @@ def pipeline_identity(settings: Settings) -> dict[str, Any]:
             "revision": settings.embedding_model_revision,
             "dimensions": EMBEDDING_DIMENSIONS,
             "preprocessing_hash": preprocessing_hash(),
+        },
+        "lexical": {
+            "version": LEXICAL_VERSION,
+            "configs": list(LEXICAL_CONFIGS),
+            "identifier_kinds": sorted(
+                kind.value for kind in parse_identifier_kinds(settings.identifier_patterns)
+            ),
+            "patterns": pattern_set_fingerprint(),
         },
     }
 

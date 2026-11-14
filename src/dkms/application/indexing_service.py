@@ -21,8 +21,9 @@ Stages, in order (each step names its ``JobStep``):
    BUILDING and unpublished, so writing after the row is safe.
 5. EMBED/STAGE: chunks are processed in groups of at most ``STAGE_BATCH_SIZE`` (100). Each group is
    embedded in batches of ``embed_batch_size`` (default 4) with no transaction open, and then
-   staged in one short fenced transaction (chunks and vectors together). Before each embedding
-   batch the lease is renewed; a failed renewal (lease lost) stops further staging.
+   staged in one short fenced transaction (chunks, their identifier rows and vectors together;
+   S11-014c). Before each embedding batch the lease is renewed; a failed renewal (lease lost)
+   stops further staging.
 6. STAGE verification: a final short transaction checks that the chunk and embedding counts equal
    the number of chunks produced.
 
@@ -59,6 +60,7 @@ from dkms.application.pipeline import CHUNK_MAX_TOKENS, CHUNK_OVERLAP_TOKENS
 from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
 from dkms.domain import JsonValue
+from dkms.domain.identifiers import IdentifierKind, parse_identifier_kinds
 from dkms.domain.indexing import (
     CHUNK_SPECIAL_TOKEN_OVERHEAD,
     CHUNKER_ALGORITHM_VERSION,
@@ -142,6 +144,8 @@ class _Source:
     size_bytes: int
     mime_type: str
     language: str
+    title: str
+    reference_ids: tuple[str, ...]
 
 
 class IndexingService:
@@ -179,6 +183,11 @@ class IndexingService:
         self._repository_factory = repository_factory
         self._temp_root = temp_root
         self._pause: PauseHook = pause if pause is not None else NoPause()
+        # Enabled identifier kinds (DKMS_IDENTIFIER_PATTERNS). Settings validation has already
+        # parsed the same value, so this cannot fail here.
+        self._identifier_kinds: frozenset[IdentifierKind] = parse_identifier_kinds(
+            settings.identifier_patterns
+        )
 
     # -- public surface --------------------------------------------------------------
 
@@ -218,6 +227,7 @@ class IndexingService:
             repo = self._repository_factory(session)
             version = repo.load_source_version(lease)
             profile_row = repo.load_active_embedding_profile(lease.tenant_id)
+            reference_ids = repo.load_reference_ids(lease) if version is not None else ()
         if version is None:
             raise TerminalJobError("SOURCE_UNAVAILABLE")
         if profile_row is None:
@@ -235,6 +245,8 @@ class IndexingService:
             size_bytes=int(version["size_bytes"]),
             mime_type=version["mime_type"],
             language=version["language"],
+            title=version["title"],
+            reference_ids=reference_ids,
         )
         return source, _ProfileRecord(id=profile_row["id"], values=values)
 
@@ -529,6 +541,9 @@ class IndexingService:
                 version_id=source.version_id,
                 language=source.language,
                 chunks=group,
+                identifier_kinds=self._identifier_kinds,
+                document_title=source.title,
+                reference_ids=source.reference_ids,
             )
             try:
                 repo.insert_embeddings_batch(

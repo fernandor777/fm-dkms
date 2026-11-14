@@ -151,3 +151,36 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
 - **Downgrade (decision 6).** `0008` refuses only while a `REFRESH_LEXICAL` job row exists. It then drops
   derived data only: the `chunk_identifiers` table, `chunks.search_vector_simple` with its index, the three
   configurations, and the REFRESH_LEXICAL CHECK value. It keeps the `unaccent` and `pg_trgm` extensions.
+
+## Addendum (S11-014c): index write path and pipeline fingerprint schema 3
+
+- **Vectors on new chunks.** `search_vector` is built with `dkms_es` (`es`), `dkms_en` (`en`) or
+  `dkms_simple` (`und`), from `lexical_config_for`. `search_vector_simple` is always built with
+  `dkms_simple`. `identifier_vector` is unchanged (`to_tsvector('simple')`). `chunks.language_config`
+  keeps `english`, `spanish` and `simple` (its CHECK is unchanged). The three config names are constants.
+- **Identifier rows, same fenced transaction.** `insert_chunks_batch` writes the chunk rows and then the
+  `chunk_identifiers` rows (`executemany`, `ON CONFLICT DO NOTHING`), after the same fence and
+  BUILDING check. Pattern rows come from `extract_identifiers` with the enabled kinds. `TITLE` and
+  `DOCUMENT_REF` rows are written for the ordinal-0 chunk only, so each generation holds one set. Empty
+  norms, values over 512 characters and values with control characters are skipped. Values are never
+  logged. A stale claim gets `LeaseLost` and writes nothing.
+- **Inputs read once per job.** `documents.title` is added to the existing source-version read. The
+  reference IDs are one `document_references` read, in the same DOWNLOAD read transaction. No object IO or
+  model call is inside a transaction.
+- **Settings wiring.** `IndexingService` parses `Settings.identifier_patterns` with `parse_identifier_kinds`
+  at construction. `insert_chunks_batch` takes `identifier_kinds`, `document_title` and `reference_ids` as
+  required keyword arguments, so no caller can drop identifiers silently.
+- **Fingerprint schema 3 (version change).** `PIPELINE_SCHEMA_VERSION` 2 becomes 3, and
+  `pipeline_identity()["lexical"]` holds `version` (`lexical-v1`), `configs` (`dkms_es`, `dkms_en`,
+  `dkms_simple`), the sorted enabled `identifier_kinds`, and `pattern_set_fingerprint()`. Every job
+  fingerprint changes. The project is pre-release and has no deployed data. Existing READY generations
+  keep their old fingerprint and are refreshed by `REFRESH_LEXICAL` (S11-014e). Reindex dedup does not
+  use the fingerprint. It is the one-active-job-per-version index (see "Recorded deltas" above), so a
+  reindex of an unchanged version is accepted or refused with `REINDEX_ALREADY_RUNNING` as before.
+- **Transitional query behaviour (open until S11-014d).** The lexical branch still queries each chunk's
+  own configuration (`spanish`, `english`, `simple`) through `postgres_search.py`. A new chunk's
+  `search_vector` is built with `dkms_*`, which unaccents. An accented query term therefore does not
+  match the FTS vector until S11-014d switches the query side. Verified on PostgreSQL 16:
+  `websearch_to_tsquery('spanish','edificación') @@ to_tsvector('dkms_es','...edificación...')` is false,
+  and the unaccented `edificacion` is true. Exact identifiers still match through `identifier_vector`.
+  Generations built before S11-014c keep their old vectors until refreshed.

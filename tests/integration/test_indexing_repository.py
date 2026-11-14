@@ -28,6 +28,7 @@ from dkms.adapters.db.repositories.indexing import (
 from dkms.adapters.db.session import build_sessionmaker
 from dkms.application.job_queue import JobQueue, LeaseLost
 from dkms.application.unit_of_work import UnitOfWork
+from dkms.domain.identifiers import EXTRACTION_KINDS
 from dkms.domain.indexing import IndexedChunk
 from dkms.domain.jobs import JobLease, JobStep
 
@@ -211,6 +212,9 @@ def _insert_chunks(
             version_id=seed.version_id,
             language=language,
             chunks=chunks,
+            identifier_kinds=EXTRACTION_KINDS,
+            document_title="Permit",
+            reference_ids=(),
         )
 
 
@@ -400,6 +404,9 @@ def test_chunk_with_a_different_document_is_rejected_by_composite_fk(h: Harness)
             version_id=seed.version_id,
             language="es",
             chunks=_chunks(CONTENT_ES),
+            identifier_kinds=EXTRACTION_KINDS,
+            document_title="Permit",
+            reference_ids=(),
         )
     assert h.scalar("SELECT count(*) FROM chunks WHERE index_generation_id = :g", {"g": gen}) == 0
 
@@ -417,6 +424,9 @@ def test_chunk_with_a_different_version_is_rejected_by_composite_fk(h: Harness) 
             version_id=uuid4(),
             language="es",
             chunks=_chunks(CONTENT_ES),
+            identifier_kinds=EXTRACTION_KINDS,
+            document_title="Permit",
+            reference_ids=(),
         )
     assert h.scalar("SELECT count(*) FROM chunks WHERE index_generation_id = :g", {"g": gen}) == 0
 

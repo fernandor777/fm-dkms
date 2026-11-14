@@ -11,6 +11,7 @@ import pytest
 import dkms.adapters.parsing.docling as docling_module
 import dkms.adapters.parsing.tesseract as tesseract_module
 import dkms.adapters.parsing.text as text_module
+import dkms.domain.identifiers as identifiers_module
 from dkms.adapters.parsing.docling import DOCLING_VERSION, DoclingDocumentParser
 from dkms.application.pipeline import (
     CHUNK_MAX_TOKENS,
@@ -21,6 +22,7 @@ from dkms.application.pipeline import (
 )
 from dkms.cli.models import preprocessing_hash
 from dkms.config import Settings
+from dkms.domain.identifiers import pattern_set_fingerprint
 from dkms.model_artifacts.manifest import ManifestError, ModelArtifactError, load_manifest
 
 
@@ -38,7 +40,7 @@ def test_fingerprint_is_64_lowercase_hex_and_deterministic() -> None:
 
 def test_identity_has_the_planned_shape_and_pins() -> None:
     identity = pipeline_identity(_settings())
-    assert identity["schema"] == 2
+    assert identity["schema"] == 3
     assert identity["parsers"]["text"] == {"id": "dkms-text", "version": "1"}
     assert identity["parsers"]["docling"]["id"] == "docling"
     assert identity["parsers"]["docling"]["version"] == DOCLING_VERSION
@@ -56,6 +58,18 @@ def test_identity_has_the_planned_shape_and_pins() -> None:
     assert identity["embedding"]["model_id"] == "BAAI/bge-m3"
     assert identity["embedding"]["dimensions"] == 1024
     assert identity["embedding"]["preprocessing_hash"] == preprocessing_hash()
+    assert identity["lexical"] == {
+        "version": "lexical-v1",
+        "configs": ["dkms_es", "dkms_en", "dkms_simple"],
+        "identifier_kinds": [
+            "ARTICLE_REF",
+            "BOE_ID",
+            "CADASTRAL_REF",
+            "GENERIC_CODE",
+            "PERMIT_CASE",
+        ],
+        "patterns": pattern_set_fingerprint(),
+    }
     assert (CHUNK_MAX_TOKENS, CHUNK_OVERLAP_TOKENS, EMBEDDING_DIMENSIONS) == (512, 64, 1024)
 
 
@@ -231,3 +245,64 @@ def test_unreadable_or_incomplete_manifest_fails_loudly(tmp_path: Path) -> None:
     path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
     with pytest.raises(ManifestError):
         compute_pipeline_fingerprint(_settings(embedding_manifest_path=path))
+
+
+# -- S11-014c: the lexical block -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "patterns",
+    ["BOE_ID", "PERMIT_CASE", "BOE_ID,PERMIT_CASE", "BOE_ID,PERMIT_CASE,GENERIC_CODE"],
+)
+def test_fingerprint_changes_when_the_enabled_identifier_kinds_change(patterns: str) -> None:
+    default = compute_pipeline_fingerprint(_settings())
+    assert compute_pipeline_fingerprint(_settings(identifier_patterns=patterns)) != default
+
+
+def test_fingerprint_ignores_the_order_of_the_identifier_kinds() -> None:
+    forward = compute_pipeline_fingerprint(_settings(identifier_patterns="BOE_ID,PERMIT_CASE"))
+    reverse = compute_pipeline_fingerprint(_settings(identifier_patterns="PERMIT_CASE,BOE_ID"))
+    spaced = compute_pipeline_fingerprint(_settings(identifier_patterns=" PERMIT_CASE , BOE_ID "))
+    assert forward == reverse == spaced
+
+
+def test_identifier_kinds_in_the_identity_are_sorted_and_enabled_only() -> None:
+    identity = pipeline_identity(_settings(identifier_patterns="PERMIT_CASE, BOE_ID"))
+    assert identity["lexical"]["identifier_kinds"] == ["BOE_ID", "PERMIT_CASE"]
+
+
+def test_fingerprint_changes_when_the_identifier_pattern_version_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(identifiers_module, "PATTERN_SET_VERSION", "identifiers-v2")
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_fingerprint_changes_when_the_normalization_rule_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(identifiers_module, "NORMALIZATION_RULE", "normalize: other rule")
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_lexical_configs_are_part_of_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dkms.application.pipeline as pipeline
+
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(pipeline, "LEXICAL_CONFIGS", ("dkms_es", "dkms_en"))
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_lexical_version_is_part_of_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dkms.application.pipeline as pipeline
+
+    baseline = compute_pipeline_fingerprint(_settings())
+    monkeypatch.setattr(pipeline, "LEXICAL_VERSION", "lexical-v2")
+    assert compute_pipeline_fingerprint(_settings()) != baseline
+
+
+def test_identifier_kinds_that_are_not_extracted_are_refused_before_any_fingerprint() -> None:
+    with pytest.raises(ValueError, match="identifier_patterns|DKMS_IDENTIFIER_PATTERNS|TITLE"):
+        _settings(identifier_patterns="TITLE")

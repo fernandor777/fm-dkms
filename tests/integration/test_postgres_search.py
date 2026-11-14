@@ -1078,12 +1078,13 @@ EXPECTED_ES_ACCENTS: dict[str, bool] = {
     "depósito": True,
     "deposito": True,
 }
-# Observed (run 2): the simple config does not fold accents.
+# S11-014c: und chunks are indexed with dkms_simple, which folds accents (design 7.6). The Stage 1
+# observation (plain simple config, no folding) no longer applies to newly indexed chunks.
 EXPECTED_UND_ACCENTS: dict[str, bool] = {
     "camión": True,
-    "camion": False,
+    "camion": True,
     "depósito": True,
-    "deposito": False,
+    "deposito": True,
 }
 
 

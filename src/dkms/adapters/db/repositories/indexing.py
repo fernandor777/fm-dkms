@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Final
 
 from sqlalchemy import insert, text
@@ -29,15 +30,19 @@ from sqlalchemy.orm import Session
 from dkms.adapters.db.models.indexing import EMBEDDING_DIMENSIONS, ChunkEmbeddingRow
 from dkms.adapters.db.repositories.jobs import JobRepository
 from dkms.application.job_queue import LeaseLost
+from dkms.domain.identifiers import IdentifierKind, extract_identifiers, normalize_identifier
 from dkms.domain.indexing import IndexedChunk
 from dkms.domain.jobs import JobLease
 
 __all__ = [
     "MAX_BATCH_ROWS",
+    "MAX_IDENTIFIER_CHARS",
     "NORM_TOLERANCE",
     "GenerationAlreadyStaged",
     "IndexingRepository",
+    "identifier_rows_for_batch",
     "language_config_for",
+    "lexical_config_for",
     "validate_embedding_vector",
 ]
 
@@ -45,10 +50,17 @@ __all__ = [
 MAX_BATCH_ROWS: Final = 200
 # Same tolerance as the embedding provider output contract (adapters/embeddings/bge_m3.py).
 NORM_TOLERANCE: Final = 1e-3
+# chunk_identifiers.identifier_raw and identifier_norm bound (migration 0008; titles are 512 long).
+MAX_IDENTIFIER_CHARS: Final = 512
 
 # Fixed allowlist: the regconfig name is a constant from this table, never client text.
+# chunks.language_config keeps these values (CHECK in migration 0003).
 _LANGUAGE_CONFIG: Final = {"en": "english", "es": "spanish", "und": "simple"}
 _EXTRACTION_LANGUAGES: Final = frozenset(_LANGUAGE_CONFIG)
+# search_vector is built with the accent-folding configurations of migration 0008 (design 7.6).
+# search_vector_simple uses the literal 'dkms_simple' in the SQL text (never interpolated).
+_LEXICAL_CONFIG: Final = {"en": "dkms_en", "es": "dkms_es", "und": "dkms_simple"}
+_CONTROL_CHARS: Final = re.compile(r"[\x01-\x1f\x7f]")
 
 
 class GenerationAlreadyStaged(RuntimeError):
@@ -69,6 +81,65 @@ def language_config_for(language: str) -> str:
     if not isinstance(language, str) or language not in _LANGUAGE_CONFIG:
         raise ValueError("language must be one of en, es, und")
     return _LANGUAGE_CONFIG[language]
+
+
+def lexical_config_for(language: str) -> str:
+    """Map an extraction language to the text search configuration of ``search_vector``.
+
+    ``en`` -> ``dkms_en``, ``es`` -> ``dkms_es``, ``und`` -> ``dkms_simple`` (design 7.6). These are
+    the accent-folding configurations of migration 0008. Anything else raises ``ValueError``; the
+    result is always one of the three allowlisted constants.
+    """
+    if not isinstance(language, str) or language not in _LEXICAL_CONFIG:
+        raise ValueError("language must be one of en, es, und")
+    return _LEXICAL_CONFIG[language]
+
+
+def identifier_rows_for_batch(
+    *,
+    chunks: Sequence[IndexedChunk],
+    kinds: Collection[IdentifierKind],
+    document_title: str,
+    reference_ids: Sequence[str],
+) -> list[tuple[uuid.UUID, str, str, str]]:
+    """``(chunk_id, identifier_kind, identifier_raw, identifier_norm)`` rows for one chunk batch.
+
+    Pure: no database and no logging (identifier values never leave this function except as rows).
+    Every pattern match of an enabled kind in each chunk's content becomes a row of that chunk.
+    The document title (``TITLE``) and each ``document_references.ref_id`` (``DOCUMENT_REF``) are
+    attached to the ordinal-0 chunk only, so each generation holds them once. A batch without the
+    ordinal-0 chunk yields no title or reference rows. Empty norms are skipped, and so is any value
+    whose raw or norm exceeds ``MAX_IDENTIFIER_CHARS`` or contains a control character. Duplicate
+    ``(chunk, kind, norm)`` keys keep their first raw value.
+    """
+    found: dict[tuple[uuid.UUID, str, str], str] = {}
+
+    def add(chunk_id: uuid.UUID, kind: str, raw: str, norm: str) -> None:
+        if not norm or len(raw) > MAX_IDENTIFIER_CHARS or len(norm) > MAX_IDENTIFIER_CHARS:
+            return
+        if _CONTROL_CHARS.search(raw) is not None:
+            return
+        found.setdefault((chunk_id, kind, norm), raw)
+
+    for chunk in chunks:
+        for match in extract_identifiers(chunk.content, kinds=kinds):
+            add(chunk.id, match.kind.value, match.raw, match.norm)
+    anchor = next((chunk for chunk in chunks if chunk.ordinal == 0), None)
+    if anchor is not None:
+        add(
+            anchor.id,
+            IdentifierKind.TITLE.value,
+            document_title,
+            normalize_identifier(document_title),
+        )
+        for ref_id in reference_ids:
+            add(
+                anchor.id,
+                IdentifierKind.DOCUMENT_REF.value,
+                ref_id,
+                normalize_identifier(ref_id),
+            )
+    return [(chunk_id, kind, raw, norm) for (chunk_id, kind, norm), raw in found.items()]
 
 
 def validate_embedding_vector(vector: Sequence[float], *, index: int = 0) -> list[float]:
@@ -131,7 +202,8 @@ SELECT v.id AS version_id,
        v.sha256,
        v.size_bytes,
        v.mime_type,
-       d.language
+       d.language,
+       d.title
 FROM document_versions v
 JOIN documents d
   ON d.tenant_id = v.tenant_id
@@ -139,6 +211,15 @@ JOIN documents d
 WHERE v.tenant_id = :tenant_id
   AND v.document_id = :document_id
   AND v.id = :version_id
+"""
+
+# Reference IDs are per document (document_references has no version column).
+_LOAD_REFERENCE_IDS_SQL: Final = """
+SELECT DISTINCT ref_id
+FROM document_references
+WHERE tenant_id = :tenant_id
+  AND document_id = :document_id
+ORDER BY ref_id
 """
 
 _LOAD_ACTIVE_PROFILE_SQL: Final = """
@@ -173,15 +254,27 @@ INSERT INTO chunks (
     id, tenant_id, document_id, document_version_id, index_generation_id, extraction_id,
     ordinal, content, content_hash, page_start, page_end, section_path,
     char_start, char_end, token_count, source_locator, language_config,
-    search_vector, identifier_vector
+    search_vector, identifier_vector, search_vector_simple
 ) VALUES (
     :id, :tenant_id, :document_id, :version_id, :generation_id, :extraction_id,
     :ordinal, :content, :content_hash, :page_start, :page_end,
     CAST(:section_path AS jsonb),
     :char_start, :char_end, :token_count, CAST(:source_locator AS jsonb), :language_config,
     to_tsvector(CAST(:search_config AS regconfig), :content),
-    to_tsvector('simple', :content)
+    to_tsvector('simple', :content),
+    to_tsvector(CAST('dkms_simple' AS regconfig), :content)
 )
+"""
+
+# Identifier rows of this batch's chunks (design 5.2). Immutable. The trigger accepts rows only for
+# a BUILDING generation, and the composite foreign key ties each row to its chunk's tenant.
+_INSERT_IDENTIFIER_SQL: Final = """
+INSERT INTO chunk_identifiers (
+    tenant_id, chunk_id, identifier_kind, identifier_raw, identifier_norm
+) VALUES (
+    :tenant_id, :chunk_id, :kind, :raw, :norm
+)
+ON CONFLICT DO NOTHING
 """
 
 # Chunks of this attempt's BUILDING generation only. The join keeps a worker from attaching a
@@ -348,10 +441,27 @@ class IndexingRepository:
         version_id: uuid.UUID,
         language: str,
         chunks: Sequence[IndexedChunk],
+        identifier_kinds: Collection[IdentifierKind],
+        document_title: str,
+        reference_ids: Sequence[str],
     ) -> int:
-        """Stage one batch of chunks with both tsvectors computed in SQL. Returns the count."""
+        """Stage one batch of chunks, their identifier rows and their vectors.
+
+        Returns the chunk count. The three tsvectors are computed in SQL. ``identifier_kinds`` are
+        the enabled pattern kinds (``DKMS_IDENTIFIER_PATTERNS``). ``document_title`` and
+        ``reference_ids`` are attached to the ordinal-0 chunk when this batch contains it. The
+        identifier rows are written in the same fenced transaction as the chunks, after the chunk
+        rows.
+        """
         _check_batch_size(len(chunks))
         language_config = language_config_for(language)
+        lexical_config = lexical_config_for(language)
+        identifiers = identifier_rows_for_batch(
+            chunks=chunks,
+            kinds=identifier_kinds,
+            document_title=document_title,
+            reference_ids=reference_ids,
+        )
         self._lock_fence(lease)
         if not chunks:
             return 0
@@ -375,11 +485,25 @@ class IndexingRepository:
                 "token_count": chunk.token_count,
                 "source_locator": json.dumps(chunk.source_locator, allow_nan=False),
                 "language_config": language_config,
-                "search_config": language_config,
+                "search_config": lexical_config,
             }
             for chunk in chunks
         ]
         self._session.execute(text(_INSERT_CHUNK_SQL), payload)
+        if identifiers:
+            self._session.execute(
+                text(_INSERT_IDENTIFIER_SQL),
+                [
+                    {
+                        "tenant_id": lease.tenant_id,
+                        "chunk_id": chunk_id,
+                        "kind": kind,
+                        "raw": raw,
+                        "norm": norm,
+                    }
+                    for chunk_id, kind, raw, norm in identifiers
+                ],
+            )
         return len(payload)
 
     def insert_embeddings_batch(
@@ -489,6 +613,18 @@ class IndexingRepository:
             .mappings()
             .first()
         )
+
+    def load_reference_ids(self, lease: JobLease) -> tuple[str, ...]:
+        """Distinct ``document_references.ref_id`` of the leased job's document, sorted."""
+        rows = (
+            self._session.execute(
+                text(_LOAD_REFERENCE_IDS_SQL),
+                {"tenant_id": lease.tenant_id, "document_id": lease.document_id},
+            )
+            .scalars()
+            .all()
+        )
+        return tuple(str(row) for row in rows)
 
     # -- observation -----------------------------------------------------------------
 

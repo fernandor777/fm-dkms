@@ -19,6 +19,7 @@ from dkms.adapters.db.repositories.indexing import (
     language_config_for,
     validate_embedding_vector,
 )
+from dkms.domain.identifiers import EXTRACTION_KINDS
 
 DIM = 1024
 
@@ -107,6 +108,9 @@ def test_chunk_batch_over_the_cap_is_rejected_before_any_sql() -> None:
             version_id=uuid.uuid4(),
             language="en",
             chunks=chunks,
+            identifier_kinds=EXTRACTION_KINDS,
+            document_title="Permit",
+            reference_ids=(),
         )
 
 
@@ -130,6 +134,9 @@ def test_unknown_language_is_rejected_before_any_sql() -> None:
             version_id=uuid.uuid4(),
             language="fr",
             chunks=[factories.make_indexed_chunk()],
+            identifier_kinds=EXTRACTION_KINDS,
+            document_title="Permit",
+            reference_ids=(),
         )
 
 
