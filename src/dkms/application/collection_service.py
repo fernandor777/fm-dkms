@@ -50,6 +50,7 @@ from dkms.adapters.db.repositories.collections import CollectionLifecycleReposit
 from dkms.adapters.db.repositories.reads import DocumentPageRow, ReadRepository
 from dkms.application.audit_recorder import AuditRecorder
 from dkms.application.read_service import DocumentRecord, PageResult, ReadService
+from dkms.application.tenant_calendar import TenantCalendar
 from dkms.domain import ValidationError as DomainValidationError
 from dkms.domain import audit
 from dkms.domain.collections import (
@@ -194,11 +195,13 @@ class CollectionService:
         *,
         hooks: CollectionHooks | None = None,
         sharing: TenantSharingPolicy | None = None,
+        calendar: TenantCalendar | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._hooks = hooks or CollectionHooks()
         self._recorder = AuditRecorder(session_factory)
         self._sharing = sharing or TenantSharingPolicy()
+        self._calendar = calendar if calendar is not None else TenantCalendar.utc()
 
     # ------------------------------------------------------------------ helpers
 
@@ -506,6 +509,7 @@ class CollectionService:
         in the same query, and hidden members are simply absent. No count of hidden documents is
         returned. Archived collections stay listable by ID.
         """
+        as_of = self._calendar.today()  # list items carry no validity_status on the wire
         with self._session_factory.begin() as session:
             session.execute(_read_only())
             repo = CollectionLifecycleRepository(session)
@@ -529,7 +533,9 @@ class CollectionService:
                     tenant_id=identity.tenant_id, document_ids=[r.document.id for r in page]
                 )
                 items = tuple(
-                    ReadService._document_record(row, tuple(refs.get(row.document.id, ())))
+                    ReadService._document_record(
+                        row, tuple(refs.get(row.document.id, ())), as_of=as_of
+                    )
                     for row in page
                 )
         if not manageable:

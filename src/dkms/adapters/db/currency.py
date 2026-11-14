@@ -141,8 +141,11 @@ def add_currency(stmt: Select[Any], identity: IdentityContext) -> Select[Any]:
     return join_current_version(stmt).add_columns(*currency_columns(identity))
 
 
-def currency_from_mapping(version_id: UUID, row: RowMapping) -> CurrencyBlock:
-    """The domain block of one hit, from its row (``version_id`` is the chunk's own version)."""
+def currency_from_mapping(version_id: UUID, row: RowMapping, *, as_of: date) -> CurrencyBlock:
+    """The domain block of one hit, from its row (``version_id`` is the chunk's own version).
+
+    ``as_of`` is the request's effective date (S11-015e): ``validity_status`` is computed for it.
+    """
     current_number: int | None = row[LABEL_CURRENT_VERSION_NUMBER]
     current_status: str | None = row[LABEL_CURRENT_INDEX_STATUS]
     valid_from: date | None = row[LABEL_VALID_FROM]
@@ -155,5 +158,6 @@ def currency_from_mapping(version_id: UUID, row: RowMapping) -> CurrencyBlock:
         current_index_status=current_status,
         valid_from=valid_from,
         valid_to=valid_to,
+        as_of=as_of,
         legally_superseded=superseded,
     )

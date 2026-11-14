@@ -8,7 +8,8 @@ false or null, so a superseding document the caller cannot read is indistinguish
 The design example shows false; the acceptance and the ADR-014 addendum decide omission.
 
 The other fields are always present: ``is_latest_version``, ``current_version_number`` and the two
-validity dates may be null. ``validity_status`` is not here yet (S11-015e).
+validity dates may be null. ``validity_status`` (S11-015e) is always present, an enum string, and
+is computed for the request's ``as_of`` date (never omitted, never null).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Self
 from pydantic import Field
 
 from dkms.api.schemas.common import StrictModel
-from dkms.domain.currency import CurrencyBlock, NewerVersionStatus
+from dkms.domain.currency import CurrencyBlock, NewerVersionStatus, ValidityStatus
 
 __all__ = ["CurrencyView"]
 
@@ -33,6 +34,8 @@ class CurrencyView(StrictModel):
     )
     valid_from: date | None
     valid_to: date | None
+    # S11-015e: the status on the request date. Always sent, never omitted.
+    validity_status: ValidityStatus
     # S11-015d: omitted from the JSON when False (never sent as false), like newer_version_status.
     legally_superseded: bool = Field(default=False, exclude_if=lambda value: value is False)
 
@@ -44,5 +47,6 @@ class CurrencyView(StrictModel):
             newer_version_status=block.newer_version_status,
             valid_from=block.valid_from,
             valid_to=block.valid_to,
+            validity_status=block.validity_status,
             legally_superseded=block.legally_superseded,
         )

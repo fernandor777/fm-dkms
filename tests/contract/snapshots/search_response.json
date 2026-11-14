@@ -58,13 +58,17 @@
             }
           ],
           "title": "Valid To"
+        },
+        "validity_status": {
+          "$ref": "#/$defs/ValidityStatus"
         }
       },
       "required": [
         "is_latest_version",
         "current_version_number",
         "valid_from",
-        "valid_to"
+        "valid_to",
+        "validity_status"
       ],
       "title": "CurrencyView",
       "type": "object"
@@ -256,10 +260,26 @@
       ],
       "title": "SearchSource",
       "type": "object"
+    },
+    "ValidityStatus": {
+      "description": "Legal validity of a document on one date (design 6.5). Always sent on the wire.",
+      "enum": [
+        "IN_FORCE",
+        "NOT_YET_IN_FORCE",
+        "EXPIRED",
+        "UNKNOWN"
+      ],
+      "title": "ValidityStatus",
+      "type": "string"
     }
   },
   "additionalProperties": false,
   "properties": {
+    "as_of": {
+      "format": "date",
+      "title": "As Of",
+      "type": "string"
+    },
     "index_note": {
       "anyOf": [
         {
@@ -302,7 +322,8 @@
     "query",
     "mode",
     "results",
-    "stale_result_count"
+    "stale_result_count",
+    "as_of"
   ],
   "title": "SearchResponse",
   "type": "object"

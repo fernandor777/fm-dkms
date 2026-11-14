@@ -311,6 +311,7 @@ def test_older_hit_names_the_state_of_the_newer_revision(
         "newer_version_status": expected,
         "valid_from": None,
         "valid_to": None,
+        "validity_status": "UNKNOWN",
     }
     assert body["stale_result_count"] == 1
 
@@ -334,6 +335,7 @@ def test_after_the_newer_revision_is_published_the_hit_is_latest_without_a_newer
         "current_version_number": 2,
         "valid_from": None,
         "valid_to": None,
+        "validity_status": "UNKNOWN",
     }
     assert "newer_version_status" not in hit["currency"]
     assert body["stale_result_count"] == 0
@@ -461,6 +463,7 @@ def test_document_get_carries_the_current_version_block_and_list_items_do_not(h:
         "current_version_number": 2,
         "valid_from": "2024-03-01",
         "valid_to": None,
+        "validity_status": "IN_FORCE",
     }
     listed = client.get("/v1/documents", headers=headers)
     assert listed.status_code == 200, listed.text
@@ -537,6 +540,7 @@ def test_a_hit_is_kept_when_the_current_pointer_is_absent(h: Harness) -> None:
         "current_version_number": None,
         "valid_from": None,
         "valid_to": None,
+        "validity_status": "UNKNOWN",
     }
     assert body["stale_result_count"] == 1
 

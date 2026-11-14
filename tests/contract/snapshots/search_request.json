@@ -55,6 +55,19 @@
           "default": null,
           "title": "Reference Type"
         },
+        "valid_on": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Valid On"
+        },
         "version_ids": {
           "items": {
             "format": "uuid",
@@ -89,6 +102,19 @@
   "additionalProperties": false,
   "description": "``POST /v1/knowledge/search`` body.",
   "properties": {
+    "as_of": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "As Of"
+    },
     "filters": {
       "$ref": "#/$defs/SearchFiltersRequest"
     },

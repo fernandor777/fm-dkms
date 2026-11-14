@@ -28,6 +28,7 @@ from uuid import UUID
 
 from dkms.application.audit_recorder import AuditRecorder
 from dkms.application.read_service import ReadService
+from dkms.application.tenant_calendar import TenantCalendar
 from dkms.application.upload_protocol import AcceptedUpload
 from dkms.config import Settings
 from dkms.domain.documents import CreateDocumentCommand, NewVersionCommand, ValidatedUpload
@@ -172,8 +173,16 @@ class ServiceContainer:
         document_relation_service: DocumentRelationService | None = None,
         reindex_service: Reindexer | None = None,
         search_service: Searcher | None = None,
+        tenant_calendar: TenantCalendar | None = None,
     ) -> None:
         self._settings = settings
+        # One calendar for every service of this container: "today" in DKMS_TENANT_TIMEZONE
+        # (S11-015e).
+        self._calendar = (
+            tenant_calendar
+            if tenant_calendar is not None
+            else TenantCalendar.from_settings(settings)
+        )
         self._documents: DocumentAcceptor | None = document_service
         self._versions: VersionAppender | None = version_service
         self._reads: ReadService | None = read_service
@@ -190,6 +199,10 @@ class ServiceContainer:
     @property
     def settings(self) -> Settings:
         return self._settings
+
+    def tenant_calendar(self) -> TenantCalendar:
+        """The calendar behind ``as_of`` defaults and the echoed search date (no I/O)."""
+        return self._calendar
 
     def documents(self) -> DocumentAcceptor:
         if self._documents is None:
@@ -214,7 +227,9 @@ class ServiceContainer:
             with self._lock:
                 if self._reads is None:
                     self._reads = self._build(
-                        lambda: _build_read_service(self._settings, self._get_backend)
+                        lambda: _build_read_service(
+                            self._settings, self._get_backend, self._calendar
+                        )
                     )
         return self._reads
 
@@ -223,7 +238,9 @@ class ServiceContainer:
             with self._lock:
                 if self._collections is None:
                     self._collections = self._build(
-                        lambda: _build_collection_service(self._settings, self._get_backend)
+                        lambda: _build_collection_service(
+                            self._settings, self._get_backend, self._calendar
+                        )
                     )
         return self._collections
 
@@ -233,7 +250,7 @@ class ServiceContainer:
                 if self._document_visibility is None:
                     self._document_visibility = self._build(
                         lambda: _build_document_visibility_service(
-                            self._settings, self._get_backend
+                            self._settings, self._get_backend, self._calendar
                         )
                     )
         return self._document_visibility
@@ -261,7 +278,9 @@ class ServiceContainer:
             with self._lock:
                 if self._search is None:
                     self._search = self._build(
-                        lambda: _build_search_service(self._settings, self._get_backend)
+                        lambda: _build_search_service(
+                            self._settings, self._get_backend, self._calendar
+                        )
                     )
         return self._search
 
@@ -340,10 +359,13 @@ def _build_version_service(
 
 
 def _build_read_service(
-    settings: Settings, get_backend: Callable[[], _UploadBackend]
+    settings: Settings,
+    get_backend: Callable[[], _UploadBackend],
+    calendar: TenantCalendar | None = None,
 ) -> ReadService:
     backend = get_backend()
-    return ReadService(backend.session_factory, backend.store, settings)
+    resolved = calendar if calendar is not None else TenantCalendar.from_settings(settings)
+    return ReadService(backend.session_factory, backend.store, settings, calendar=resolved)
 
 
 def _build_reindex_service(
@@ -356,22 +378,32 @@ def _build_reindex_service(
 
 
 def _build_collection_service(
-    settings: Settings, get_backend: Callable[[], _UploadBackend]
+    settings: Settings,
+    get_backend: Callable[[], _UploadBackend],
+    calendar: TenantCalendar | None = None,
 ) -> CollectionService:
     from dkms.application.collection_service import CollectionService
 
     backend = get_backend()
-    return CollectionService(backend.session_factory, sharing=settings.tenant_sharing_policy())
+    return CollectionService(
+        backend.session_factory,
+        sharing=settings.tenant_sharing_policy(),
+        calendar=calendar if calendar is not None else TenantCalendar.from_settings(settings),
+    )
 
 
 def _build_document_visibility_service(
-    settings: Settings, get_backend: Callable[[], _UploadBackend]
+    settings: Settings,
+    get_backend: Callable[[], _UploadBackend],
+    calendar: TenantCalendar | None = None,
 ) -> DocumentVisibilityService:
     from dkms.application.document_visibility_service import DocumentVisibilityService
 
     backend = get_backend()
     return DocumentVisibilityService(
-        backend.session_factory, sharing=settings.tenant_sharing_policy()
+        backend.session_factory,
+        sharing=settings.tenant_sharing_policy(),
+        calendar=calendar if calendar is not None else TenantCalendar.from_settings(settings),
     )
 
 
@@ -416,7 +448,9 @@ def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:
 
 
 def _build_search_service(
-    settings: Settings, get_backend: Callable[[], _UploadBackend]
+    settings: Settings,
+    get_backend: Callable[[], _UploadBackend],
+    calendar: TenantCalendar | None = None,
 ) -> Searcher:
     from dkms.application.search_service import SearchService, service_embedding_timeout
     from dkms.domain.identifiers import parse_identifier_kinds
@@ -439,4 +473,5 @@ def _build_search_service(
         # S11-014d: the same enabled kinds as indexing (DKMS_IDENTIFIER_PATTERNS) and w_id.
         identifier_kinds=parse_identifier_kinds(settings.identifier_patterns),
         identifier_weight=settings.search_identifier_weight,
+        calendar=calendar if calendar is not None else TenantCalendar.from_settings(settings),
     )

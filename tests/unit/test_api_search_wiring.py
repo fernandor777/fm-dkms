@@ -24,7 +24,7 @@ from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
 from dkms.api.services import ServiceContainer, build_query_embedder
 from dkms.application.search_service import CitedChunk, SearchService
 from dkms.config import Settings
-from dkms.domain.currency import CurrencyBlock, NewerVersionStatus
+from dkms.domain.currency import CurrencyBlock, NewerVersionStatus, ValidityStatus
 from dkms.domain.search import ScoreType, SearchCommand
 from dkms.main import create_app
 from dkms.ports.embeddings import EmbeddingInputError, EmbeddingUnavailable, ProfileMismatchError
@@ -82,6 +82,7 @@ def _item(**overrides: Any) -> CitedChunk:
             newer_version_status=None,
             valid_from=None,
             valid_to=None,
+            validity_status=ValidityStatus.UNKNOWN,
         ),
     }
     values.update(overrides)
@@ -110,6 +111,7 @@ def test_defaults_and_success_shape() -> None:
     assert set(body) == {
         "query",
         "mode",
+        "as_of",
         "results",
         "next_cursor",
         "stale_result_count",
@@ -141,6 +143,7 @@ def test_defaults_and_success_shape() -> None:
         "current_version_number": 2,
         "valid_from": None,
         "valid_to": None,
+        "validity_status": "UNKNOWN",
     }
 
 
@@ -154,6 +157,7 @@ def test_non_latest_hit_carries_newer_status_and_is_counted_as_stale() -> None:
             newer_version_status=NewerVersionStatus.PROCESSING,
             valid_from=date(2024, 3, 1),
             valid_to=None,
+            validity_status=ValidityStatus.IN_FORCE,
         ),
         version_number=1,
     )
@@ -168,6 +172,7 @@ def test_non_latest_hit_carries_newer_status_and_is_counted_as_stale() -> None:
         "newer_version_status": "PROCESSING",
         "valid_from": "2024-03-01",
         "valid_to": None,
+        "validity_status": "IN_FORCE",
     }
 
 

@@ -36,7 +36,7 @@ from dkms.application.read_service import (
     VersionRecord,
 )
 from dkms.config import Settings
-from dkms.domain.currency import CurrencyBlock
+from dkms.domain.currency import CurrencyBlock, ValidityStatus
 from dkms.domain.documents import (
     DocumentLifecycleStatus,
     DocumentView,
@@ -91,6 +91,7 @@ def _document(created_at: datetime = STAMP, doc_id: UUID | None = None) -> Docum
             newer_version_status=None,
             valid_from=None,
             valid_to=None,
+            validity_status=ValidityStatus.UNKNOWN,
         ),
     )
 
@@ -162,7 +163,9 @@ class FakeReads:
             raise self.list_error
         return self.page
 
-    def get_document(self, identity: Any, document_id: UUID) -> DocumentRecord | None:
+    def get_document(
+        self, identity: Any, document_id: UUID, *, as_of: Any = None
+    ) -> DocumentRecord | None:
         self.calls.append("get_document")
         return None
 

@@ -230,6 +230,18 @@ Ordering and credentials (MVP-006 review round 2):
 The gate changes who may set `TENANT`. It never grants read or write: `TENANT` readers still need the
 read predicates, and owner or admin still governs writes. Changes take effect on the next request.
 
+## Tenant time zone and validity date (S11-015e)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DKMS_TENANT_TIMEZONE` | `UTC` | One IANA time zone name (for example `America/Mexico_City` or `Europe/Madrid`) for the whole deployment. It sets "today" when a request gives no `as_of`: the `validity_status` of search hits and of `GET /v1/documents/{id}` is judged on that calendar date. Validated at startup with the IANA database (`zoneinfo`): an unknown, empty or malformed name fails startup. `UTC` is accepted without reading the tz database. |
+
+This is ONE zone for the deployment. There is no per-tenant zone table yet: a deployment that serves tenants in
+different zones must pick one value, and the statuses for a day near midnight follow it. Non-Linux hosts and slim
+images need the IANA database (system `tzdata`) for any name other than `UTC`; without it startup fails with the
+same message. The clock is injected in the application layer (`dkms.application.tenant_calendar`); production reads
+the system clock, and tests inject a fixed instant.
+
 ## Identifier patterns (S11-014b)
 
 | Variable | Default | Meaning |

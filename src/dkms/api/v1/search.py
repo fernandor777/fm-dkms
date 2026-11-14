@@ -21,6 +21,7 @@ Query text is never logged. No answer is generated; ``snippet`` is plain text cu
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from functools import partial
 from typing import Annotated, Any, Final
 
@@ -37,7 +38,7 @@ from dkms.api.schemas.search import SearchRequest, SearchResponse, SearchResult,
 from dkms.api.services import Searcher, ServiceContainer, ServicesNotConfiguredError
 from dkms.application.search_service import CitedChunk
 from dkms.domain import ValidationError
-from dkms.domain.currency import count_stale
+from dkms.domain.currency import count_stale, effective_as_of
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import MAX_SEARCH_SNIPPET_CHARS, SearchMode
 from dkms.ports.embeddings import EmbeddingError, EmbeddingInputError
@@ -166,6 +167,12 @@ async def search_knowledge(
         raise ProblemError(ErrorCode.INTERNAL_ERROR) from None
     command = body.to_domain()
     try:
+        # The date of every validity_status: as_of, else valid_on, else today (tenant zone).
+        # Resolved here, once, so the response echoes the same date the hits were judged on.
+        as_of = effective_as_of(
+            command.as_of, command.filters.valid_on, services.tenant_calendar().today()
+        )
+        command = replace(command, as_of=as_of)
         items = await run_in_threadpool(partial(searcher.search_cited, identity, command))
     except ScopeNotFound:
         raise ProblemError(ErrorCode.NOT_FOUND, SCOPE_NOT_FOUND_DETAIL) from None
@@ -183,4 +190,5 @@ async def search_knowledge(
         next_cursor=None,
         stale_result_count=count_stale(item.currency for item in items),
         index_note=INDEX_NOTE,
+        as_of=as_of,
     )

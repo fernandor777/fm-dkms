@@ -15,6 +15,7 @@ from typing import Any, Literal, Self
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dkms.domain.currency import parse_tenant_timezone
 from dkms.domain.identifiers import parse_identifier_kinds
 from dkms.domain.visibility import TenantSharingPolicy, parse_sharing_roles
 
@@ -79,6 +80,11 @@ class Settings(BaseSettings):
     # and from queries. Default: all five extraction kinds. TITLE and DOCUMENT_REF are not
     # extracted from text, so naming them fails startup. Wiring into indexing is S11-014c.
     identifier_patterns: str = "PERMIT_CASE,ARTICLE_REF,BOE_ID,CADASTRAL_REF,GENERIC_CODE"
+
+    # Tenant time zone (S11-015e): one IANA name for the whole deployment (there is no per-tenant
+    # zone table yet). It sets "today" for validity_status when a request gives no as_of. Checked
+    # at startup: an unknown name fails here. ``UTC`` needs no tz database.
+    tenant_timezone: str = "UTC"
 
     # Search limits -------------------------------------------------------
     search_max_query_chars: int = Field(default=2000, gt=0)
@@ -184,6 +190,7 @@ class Settings(BaseSettings):
                 "DKMS_PARSER_TIMEOUT_SECONDS must be less than DKMS_WORKER_LEASE_SECONDS"
             )
         parse_identifier_kinds(self.identifier_patterns)
+        parse_tenant_timezone(self.tenant_timezone)
         roles = parse_sharing_roles(self.tenant_sharing_roles)
         if self.tenant_visibility_requires_role and not roles:
             raise ValueError(

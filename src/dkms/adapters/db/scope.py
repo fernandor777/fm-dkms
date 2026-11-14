@@ -26,6 +26,7 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Final, Literal
 from uuid import UUID
 
@@ -91,6 +92,7 @@ __all__ = [
     "readable_version_stmt",
     "resolve_scope",
     "search_read_transaction",
+    "valid_on_predicate",
 ]
 
 
@@ -347,7 +349,12 @@ class ScopeNotFound(Exception):
 
 @dataclass(frozen=True)
 class SearchScope:
-    """Resolved, authorized search filters. Constructed ONLY by ``resolve_scope``."""
+    """Resolved, authorized search filters. Constructed ONLY by ``resolve_scope``.
+
+    ``valid_on`` (S11-015e) is a filter, not an authorization term: it is applied in
+    ``_constrain`` next to the other filters, so every branch that reads the eligible statement
+    applies it before ranking.
+    """
 
     identity: IdentityContext
     collection_ids: tuple[UUID, ...] | None
@@ -355,6 +362,7 @@ class SearchScope:
     reference: tuple[str, str] | None
     version_scope: Literal["published", "explicit"]
     version_ids: tuple[UUID, ...]
+    valid_on: date | None = None
     _resolved: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -449,7 +457,27 @@ def resolve_scope(
         reference=reference,
         version_scope=version_scope,
         version_ids=version_ids,
+        valid_on=filters.valid_on,
         _resolved=_RESOLVED,
+    )
+
+
+def valid_on_predicate(
+    valid_on: date,
+    document: type[DocumentRow] | AliasedClass[DocumentRow] = DocumentRow,
+) -> ColumnElement[bool]:
+    """Keep a document whose legal validity is not NOT_YET_IN_FORCE and not EXPIRED on ``valid_on``.
+
+    That is IN_FORCE or UNKNOWN (design 6.5, S11-015e): a missing ``valid_from`` never excludes,
+    a missing ``valid_to`` never excludes, and both missing (undated) is kept. ``valid_to`` is
+    inclusive (``valid_on == valid_to`` is kept). The terms are NULL-safe: a NULL date passes the
+    ``IS NULL`` branch, so three-valued logic cannot drop an undated document. The function
+    applies to the documents entity given (the table by default). It is not an authorization term
+    and it is never part of ``document_read_predicate``.
+    """
+    return and_(
+        or_(document.valid_from.is_(None), document.valid_from <= valid_on),
+        or_(document.valid_to.is_(None), document.valid_to >= valid_on),
     )
 
 
@@ -525,6 +553,10 @@ def _constrain[S: Select[Any]](scope: SearchScope, stmt: S) -> S:
         stmt = stmt.where(
             collection_membership_exists(identity, scope.collection_ids, active_only=True)
         )
+    if scope.valid_on is not None:
+        # Filter term (S11-015e), not an authorization term: documents dated outside the day are
+        # dropped before ranking, in the same statement as the other filters.
+        stmt = stmt.where(valid_on_predicate(scope.valid_on, DocumentRow))
     return stmt
 
 

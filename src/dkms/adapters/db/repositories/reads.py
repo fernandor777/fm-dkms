@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import Row, and_, exists, or_, select
@@ -39,6 +39,7 @@ from dkms.adapters.db.scope import (
     get_readable_document_stmt,
     readable_documents_stmt,
     readable_version_stmt,
+    valid_on_predicate,
 )
 from dkms.domain.documents import ExternalReference
 from dkms.domain.identity import IdentityContext
@@ -128,10 +129,12 @@ class ReadRepository:
         collection_ids: Sequence[uuid.UUID],
         after: tuple[datetime, uuid.UUID] | None,
         limit: int,
+        valid_on: date | None = None,
     ) -> list[DocumentPageRow]:
         """ACTIVE readable documents, newest first, at most ``limit`` rows.
 
-        The caller passes ``limit + 1`` to learn whether another page exists.
+        The caller passes ``limit + 1`` to learn whether another page exists. ``valid_on``
+        (S11-015e) keeps documents that are IN_FORCE or UNKNOWN on that date (a filter term).
         """
         stmt = join_current_version(readable_documents_stmt(identity)).add_columns(
             _current_index_status().label("current_index_status"),
@@ -150,6 +153,8 @@ class ReadRepository:
                     DocumentReferenceRow.ref_id == ref_id,
                 )
             )
+        if valid_on is not None:
+            stmt = stmt.where(valid_on_predicate(valid_on))
         if collection_ids:
             # OR across the requested collections; EXISTS yields one row per document. The
             # collection must be readable by the caller (scope.py); the document predicate above

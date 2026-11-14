@@ -36,6 +36,7 @@ from dkms.api.schemas.currency import CurrencyView
 from dkms.domain.currency import (
     CurrencyBlock,
     NewerVersionStatus,
+    ValidityStatus,
     count_stale,
     derive_currency,
     document_currency,
@@ -49,6 +50,10 @@ pytestmark = pytest.mark.security  # the SQL checks below are part of the author
 TENANT = "tenant-one"
 V1 = uuid.UUID("11111111-1111-4111-8111-111111111111")
 V2 = uuid.UUID("22222222-2222-4222-8222-222222222222")
+# S11-015e: the as_of every block below is judged on (inside the 2024-03-01..2030-12-31 window).
+AS_OF = date(2026, 6, 15)
+UNKNOWN = ValidityStatus.UNKNOWN
+IN_FORCE = ValidityStatus.IN_FORCE
 
 # Every VersionIndexStatus member has an explicit expectation. A new member fails the first test
 # below until someone decides how it reads to a client.
@@ -95,6 +100,7 @@ def test_an_unmapped_status_is_omitted_and_logs_nothing(caplog: pytest.LogCaptur
             current_index_status="SUPERSEDED",
             valid_from=None,
             valid_to=None,
+            as_of=AS_OF,
         )
     assert block.newer_version_status is None
     assert caplog.records == []
@@ -113,6 +119,7 @@ def test_the_current_version_is_latest_and_never_reports_a_newer_status() -> Non
         current_index_status="FAILED",
         valid_from=None,
         valid_to=None,
+        as_of=AS_OF,
     )
     assert block == CurrencyBlock(
         is_latest_version=True,
@@ -120,6 +127,7 @@ def test_the_current_version_is_latest_and_never_reports_a_newer_status() -> Non
         newer_version_status=None,
         valid_from=None,
         valid_to=None,
+        validity_status=UNKNOWN,
     )
 
 
@@ -144,6 +152,7 @@ def test_an_older_version_reports_the_state_of_the_current_revision(
         current_index_status=status,
         valid_from=date(2024, 3, 1),
         valid_to=date(2030, 12, 31),
+        as_of=AS_OF,
     )
     assert block == CurrencyBlock(
         is_latest_version=False,
@@ -151,6 +160,7 @@ def test_an_older_version_reports_the_state_of_the_current_revision(
         newer_version_status=expected,
         valid_from=date(2024, 3, 1),
         valid_to=date(2030, 12, 31),
+        validity_status=IN_FORCE,
     )
 
 
@@ -162,8 +172,9 @@ def test_no_current_pointer_means_no_latest_version_and_no_newer_status() -> Non
         current_index_status=None,
         valid_from=None,
         valid_to=None,
+        as_of=AS_OF,
     )
-    assert block == CurrencyBlock(False, None, None, None, None)
+    assert block == CurrencyBlock(False, None, None, None, None, UNKNOWN)
 
 
 def test_an_older_version_without_a_current_status_has_no_newer_status() -> None:
@@ -174,6 +185,7 @@ def test_an_older_version_without_a_current_status_has_no_newer_status() -> None
         current_index_status=None,
         valid_from=None,
         valid_to=None,
+        as_of=AS_OF,
     )
     assert block.is_latest_version is False
     assert block.newer_version_status is None
@@ -185,28 +197,32 @@ def test_document_currency_describes_the_current_version() -> None:
         current_version_number=2,
         valid_from=date(2024, 3, 1),
         valid_to=None,
-    ) == CurrencyBlock(True, 2, None, date(2024, 3, 1), None)
+        as_of=AS_OF,
+    ) == CurrencyBlock(True, 2, None, date(2024, 3, 1), None, IN_FORCE)
     assert document_currency(
         current_version_id=None,
         current_version_number=None,
         valid_from=None,
         valid_to=None,
-    ) == CurrencyBlock(False, None, None, None, None)
+        as_of=AS_OF,
+    ) == CurrencyBlock(False, None, None, None, None, UNKNOWN)
 
 
 def test_stale_count_counts_non_latest_blocks_only() -> None:
-    latest = CurrencyBlock(True, 2, None, None, None)
-    stale = CurrencyBlock(False, 2, NewerVersionStatus.QUEUED, None, None)
+    latest = CurrencyBlock(True, 2, None, None, None, UNKNOWN)
+    stale = CurrencyBlock(False, 2, NewerVersionStatus.QUEUED, None, None, UNKNOWN)
     assert count_stale([latest, stale, stale]) == 2
     assert count_stale([latest]) == 0
     assert count_stale([]) == 0
 
 
 def test_stale_count_adds_legally_superseded_results_and_counts_each_once() -> None:
-    latest = CurrencyBlock(True, 2, None, None, None)
-    superseded_latest = CurrencyBlock(True, 2, None, None, None, legally_superseded=True)
-    stale = CurrencyBlock(False, 2, NewerVersionStatus.QUEUED, None, None)
-    stale_and_superseded = CurrencyBlock(False, 1, None, None, None, legally_superseded=True)
+    latest = CurrencyBlock(True, 2, None, None, None, UNKNOWN)
+    superseded_latest = CurrencyBlock(True, 2, None, None, None, UNKNOWN, legally_superseded=True)
+    stale = CurrencyBlock(False, 2, NewerVersionStatus.QUEUED, None, None, UNKNOWN)
+    stale_and_superseded = CurrencyBlock(
+        False, 1, None, None, None, UNKNOWN, legally_superseded=True
+    )
     assert count_stale([latest, superseded_latest]) == 1
     assert count_stale([stale, stale_and_superseded]) == 2
     assert count_stale([latest, superseded_latest, stale, stale_and_superseded]) == 3
@@ -226,12 +242,13 @@ def test_currency_from_mapping_reads_the_labelled_columns() -> None:
         LABEL_VALID_TO: None,
         LABEL_LEGALLY_SUPERSEDED: True,
     }
-    assert currency_from_mapping(V1, row) == CurrencyBlock(  # type: ignore[arg-type]
+    assert currency_from_mapping(V1, row, as_of=AS_OF) == CurrencyBlock(  # type: ignore[arg-type]
         is_latest_version=False,
         current_version_number=2,
         newer_version_status=NewerVersionStatus.PROCESSING,
         valid_from=date(2024, 3, 1),
         valid_to=None,
+        validity_status=IN_FORCE,
         legally_superseded=True,
     )
 
@@ -242,18 +259,21 @@ def test_currency_from_mapping_reads_the_labelled_columns() -> None:
 
 
 def test_latest_block_serializes_without_a_newer_status_key() -> None:
-    view = CurrencyView.from_domain(CurrencyBlock(True, 2, None, None, None))
+    view = CurrencyView.from_domain(CurrencyBlock(True, 2, None, None, None, UNKNOWN))
     assert view.model_dump(mode="json") == {
         "is_latest_version": True,
         "current_version_number": 2,
         "valid_from": None,
         "valid_to": None,
+        "validity_status": "UNKNOWN",
     }
 
 
 def test_non_latest_block_names_the_status_and_dates_are_iso_strings() -> None:
     view = CurrencyView.from_domain(
-        CurrencyBlock(False, 3, NewerVersionStatus.RETRY_WAIT, date(2024, 3, 1), date(2030, 12, 31))
+        CurrencyBlock(
+            False, 3, NewerVersionStatus.RETRY_WAIT, date(2024, 3, 1), date(2030, 12, 31), IN_FORCE
+        )
     )
     assert view.model_dump(mode="json") == {
         "is_latest_version": False,
@@ -261,26 +281,29 @@ def test_non_latest_block_names_the_status_and_dates_are_iso_strings() -> None:
         "newer_version_status": "RETRY_WAIT",
         "valid_from": "2024-03-01",
         "valid_to": "2030-12-31",
+        "validity_status": "IN_FORCE",
     }
 
 
 def test_legally_superseded_is_omitted_when_false_and_present_when_true() -> None:
     """S11-015d: false is never sent (a hidden superseder looks like none); true is sent."""
-    latest = CurrencyView.from_domain(CurrencyBlock(True, 1, None, None, None))
+    latest = CurrencyView.from_domain(CurrencyBlock(True, 1, None, None, None, UNKNOWN))
     assert "legally_superseded" not in latest.model_dump(mode="json")
     superseded = CurrencyView.from_domain(
-        CurrencyBlock(True, 1, None, None, None, legally_superseded=True)
+        CurrencyBlock(True, 1, None, None, None, UNKNOWN, legally_superseded=True)
     )
     assert superseded.model_dump(mode="json") == {
         "is_latest_version": True,
         "current_version_number": 1,
         "valid_from": None,
         "valid_to": None,
+        "validity_status": "UNKNOWN",
         "legally_superseded": True,
     }
 
 
-def test_validity_status_is_not_accepted_in_stage_1_1() -> None:
+def test_validity_status_is_required_and_must_be_one_of_the_four_values() -> None:
+    """S11-015e: validity_status is always on the wire: required, never null, one of four values."""
     base: dict[str, Any] = {
         "is_latest_version": True,
         "current_version_number": 1,
@@ -288,7 +311,20 @@ def test_validity_status_is_not_accepted_in_stage_1_1() -> None:
         "valid_to": None,
     }
     with pytest.raises(PydanticValidationError):
-        CurrencyView.model_validate({**base, "validity_status": "IN_FORCE"})
+        CurrencyView.model_validate(base)
+    assert {member.value for member in ValidityStatus} == {
+        "IN_FORCE",
+        "NOT_YET_IN_FORCE",
+        "EXPIRED",
+        "UNKNOWN",
+    }
+    for member in ValidityStatus:
+        view = CurrencyView.model_validate({**base, "validity_status": member.value})
+        assert view.model_dump(mode="json")["validity_status"] == member.value
+    with pytest.raises(PydanticValidationError):
+        CurrencyView.model_validate({**base, "validity_status": "MAYBE"})
+    with pytest.raises(PydanticValidationError):
+        CurrencyView.model_validate({**base, "validity_status": None})
 
 
 # ---------------------------------------------------------------------------------------------

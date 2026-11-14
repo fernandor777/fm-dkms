@@ -1,8 +1,11 @@
 """Authorized read routes (plan 7.1-7.2, MVP-014).
 
 - ``GET /v1/documents``: cursor list of readable ACTIVE documents (filters: ``doc_type``, a paired
-  ``reference_type``/``reference_id``, up to 20 ``collection_id`` values with OR semantics).
-- ``GET /v1/documents/{id}``: one readable document, archived included.
+  ``reference_type``/``reference_id``, up to 20 ``collection_id`` values with OR semantics, and
+  ``valid_on`` (S11-015e): keep documents IN_FORCE or UNKNOWN on that ISO date).
+- ``GET /v1/documents/{id}``: one readable document, archived included. ``as_of`` (S11-015e, ISO
+  date, optional) is the date of the currency block's ``validity_status``; default today in the
+  tenant time zone.
 - ``GET /v1/documents/{id}/versions``: cursor list of the version history, newest first.
 - ``GET /v1/documents/{id}/versions/{vid}/content``: the original, streamed as an attachment.
 
@@ -35,6 +38,7 @@ from dkms.api.schemas.common import (
     CURSOR_MAX_CHARS,
     DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,
+    IsoDate,
     Page,
     decode_created_cursor,
     decode_version_cursor,
@@ -395,6 +399,7 @@ async def list_documents(
     ] = None,
     reference_id: Annotated[str | None, Query(min_length=1, max_length=MAX_REF_ID_CHARS)] = None,
     collection_id: Annotated[list[UUID] | None, Query(max_length=MAX_COLLECTION_IDS)] = None,
+    valid_on: Annotated[IsoDate | None, Query()] = None,
 ) -> Page[DocumentDetailView]:
     query = _validated(
         DocumentListQuery,
@@ -415,6 +420,7 @@ async def list_documents(
         doc_type=query.doc_type,
         reference=reference,
         collection_ids=tuple(sorted(set(query.collection_ids))),
+        valid_on=valid_on,
     )
     reads = await _reads(services)
     page = await _call(reads.list_documents, identity, filters, after=after, limit=query.limit)
@@ -438,9 +444,10 @@ async def get_document(
     document_id: UUID,
     identity: Annotated[IdentityContext, Depends(get_identity)],
     services: Annotated[ServiceContainer, Depends(get_services)],
+    as_of: Annotated[IsoDate | None, Query()] = None,
 ) -> DocumentCurrencyDetailView:
     reads = await _reads(services)
-    record = await _call(reads.get_document, identity, document_id)
+    record = await _call(reads.get_document, identity, document_id, as_of=as_of)
     found = require_found(record, ErrorCode.DOCUMENT_NOT_FOUND)
     return _document_currency_view(found)
 

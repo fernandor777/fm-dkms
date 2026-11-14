@@ -460,13 +460,17 @@
               }
             ],
             "title": "Valid To"
+          },
+          "validity_status": {
+            "$ref": "#/components/schemas/ValidityStatus"
           }
         },
         "required": [
           "is_latest_version",
           "current_version_number",
           "valid_from",
-          "valid_to"
+          "valid_to",
+          "validity_status"
         ],
         "title": "CurrencyView",
         "type": "object"
@@ -1869,6 +1873,18 @@
             ],
             "title": "Reference Type"
           },
+          "valid_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid On"
+          },
           "version_ids": {
             "items": {
               "format": "uuid",
@@ -1895,6 +1911,18 @@
         "additionalProperties": false,
         "description": "``POST /v1/knowledge/search`` body.",
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
           "filters": {
             "$ref": "#/components/schemas/SearchFiltersRequest"
           },
@@ -1929,6 +1957,11 @@
       "SearchResponse": {
         "additionalProperties": false,
         "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
           "index_note": {
             "anyOf": [
               {
@@ -1968,7 +2001,8 @@
           "query",
           "mode",
           "results",
-          "stale_result_count"
+          "stale_result_count",
+          "as_of"
         ],
         "title": "SearchResponse",
         "type": "object"
@@ -2201,6 +2235,17 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "ValidityStatus": {
+        "description": "Legal validity of a document on one date (design 6.5). Always sent on the wire.",
+        "enum": [
+          "IN_FORCE",
+          "NOT_YET_IN_FORCE",
+          "EXPIRED",
+          "UNKNOWN"
+        ],
+        "title": "ValidityStatus",
+        "type": "string"
       },
       "VersionHistoryView": {
         "additionalProperties": false,
@@ -3372,6 +3417,23 @@
               ],
               "title": "Collection Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "valid_on",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Valid On"
+            }
           }
         ],
         "responses": {
@@ -3639,6 +3701,23 @@
               "format": "uuid",
               "title": "Document Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of"
             }
           }
         ],

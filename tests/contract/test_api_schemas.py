@@ -357,6 +357,7 @@ def test_search_response_shape_snippet_limit_and_null_cursor() -> None:
             "current_version_number": 1,
             "valid_from": None,
             "valid_to": None,
+            "validity_status": "UNKNOWN",
         },
     }
     response = SearchResponse.model_validate(
@@ -366,6 +367,7 @@ def test_search_response_shape_snippet_limit_and_null_cursor() -> None:
             "results": [result],
             "stale_result_count": 0,
             "index_note": None,
+            "as_of": "2026-06-15",
         }
     )
     assert response.next_cursor is None

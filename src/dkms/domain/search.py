@@ -1,11 +1,13 @@
 """Search vocabulary, command and candidates (plan sections 7.3, 8.4)."""
 
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 from typing import Final, Literal
 from uuid import UUID
 
 from dkms.domain import ValidationError, validate_opaque_id, validate_text
+from dkms.domain.currency import check_as_of_pair
 
 MAX_SEARCH_QUERY_CHARS: Final = 2000
 MAX_SEARCH_LIMIT: Final = 50
@@ -42,6 +44,8 @@ class SearchFilters:
     reference_type: str | None
     reference_id: str | None
     version_ids: tuple[UUID, ...]  # only allowed with explicit scope
+    # S11-015e: keep documents that are IN_FORCE or UNKNOWN on this date (off when None).
+    valid_on: date | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,9 @@ class SearchCommand:
     filters: SearchFilters
     version_scope: Literal["published", "explicit"]
     limit: int
+    # S11-015e: the date the validity statuses are computed for. None until resolved: the API
+    # resolves it (``effective_as_of``) before the search, so the response can echo it.
+    as_of: date | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +101,9 @@ def validate_search_command(
         validate_opaque_id(
             filters.reference_id, field="reference_id", max_chars=MAX_REFERENCE_ID_CHARS
         )
+
+    # Both dates given and different is an inconsistent request (S11-015e): refused, not resolved.
+    check_as_of_pair(command.as_of, filters.valid_on)
 
     if command.version_scope == "published":
         if filters.version_ids:

@@ -38,7 +38,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, fields, is_dataclass
 from dataclasses import field as dataclass_field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, BinaryIO, Final
 from uuid import UUID
 
@@ -51,6 +51,7 @@ from dkms.adapters.db.repositories.processing import ActiveEvidence, ProcessingR
 from dkms.adapters.db.repositories.reads import DocumentPageRow, ReadRepository, VersionPageRow
 from dkms.adapters.parsing.artifact import ArtifactError, CanonicalArtifact, load_artifact
 from dkms.application.audit_recorder import AuditRecorder
+from dkms.application.tenant_calendar import TenantCalendar
 from dkms.config import Settings
 from dkms.domain import audit
 from dkms.domain.collections import CollectionStatus
@@ -143,6 +144,8 @@ class DocumentFilters:
     doc_type: str | None = None
     reference: tuple[str, str] | None = None
     collection_ids: tuple[UUID, ...] = ()
+    # S11-015e: keep documents IN_FORCE or UNKNOWN on this date (off when None).
+    valid_on: date | None = None
 
 
 @dataclass(frozen=True)
@@ -260,13 +263,21 @@ class ChunkRecord:
 
 class ReadService:
     def __init__(
-        self, session_factory: sessionmaker[Session], store: ObjectStore, settings: Settings
+        self,
+        session_factory: sessionmaker[Session],
+        store: ObjectStore,
+        settings: Settings,
+        *,
+        calendar: TenantCalendar | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._store = store
         self._settings = settings
         self._artifact_cache = _ArtifactCache()
         self._recorder = AuditRecorder(session_factory)
+        # "Today" for validity_status when a read gives no as_of (DKMS_TENANT_TIMEZONE).
+        # The container always injects the settings calendar (DKMS_TENANT_TIMEZONE); UTC otherwise.
+        self._calendar = calendar if calendar is not None else TenantCalendar.utc()
 
     # ------------------------------------------------------------------ helpers
 
@@ -326,7 +337,7 @@ class ReadService:
 
     @staticmethod
     def _document_record(
-        row: DocumentPageRow, references: tuple[ExternalReference, ...]
+        row: DocumentPageRow, references: tuple[ExternalReference, ...], *, as_of: date
     ) -> DocumentRecord:
         doc = row.document
         current = row.current_index_status
@@ -360,6 +371,7 @@ class ReadService:
             current_version_number=row.current_version_number,
             valid_from=doc.valid_from,
             valid_to=doc.valid_to,
+            as_of=as_of,
             legally_superseded=row.legally_superseded,
         )
         return DocumentRecord(view=view, references=references, currency=currency)
@@ -375,6 +387,7 @@ class ReadService:
         limit: int,
     ) -> PageResult[DocumentRecord]:
         """Readable ACTIVE documents, newest first. ``limit`` is 1..100 (validated by the route)."""
+        as_of = self._calendar.today()  # list items carry no validity_status on the wire
         with self._read_transaction() as session:
             repo = ReadRepository(session)
             self._check_collections(repo, identity, filters.collection_ids)
@@ -385,6 +398,7 @@ class ReadService:
                 collection_ids=filters.collection_ids,
                 after=after,
                 limit=limit + 1,
+                valid_on=filters.valid_on,
             )
             has_more = len(rows) > limit
             page = rows[:limit]
@@ -392,7 +406,8 @@ class ReadService:
                 tenant_id=identity.tenant_id, document_ids=[r.document.id for r in page]
             )
             items = tuple(
-                self._document_record(row, tuple(refs.get(row.document.id, ()))) for row in page
+                self._document_record(row, tuple(refs.get(row.document.id, ())), as_of=as_of)
+                for row in page
             )
         self._recorder.record_read(
             identity,
@@ -401,8 +416,15 @@ class ReadService:
         )
         return PageResult(items=items, has_more=has_more)
 
-    def get_document(self, identity: IdentityContext, document_id: UUID) -> DocumentRecord | None:
-        """One readable document (archived included). None when missing or not readable."""
+    def get_document(
+        self, identity: IdentityContext, document_id: UUID, *, as_of: date | None = None
+    ) -> DocumentRecord | None:
+        """One readable document (archived included). None when missing or not readable.
+
+        ``as_of`` (S11-015e) is the date of ``validity_status``. None means today in the tenant
+        zone (``DKMS_TENANT_TIMEZONE``).
+        """
+        resolved = as_of if as_of is not None else self._calendar.today()
         with self._read_transaction() as session:
             repo = ReadRepository(session)
             row = repo.document_detail(identity, document_id)
@@ -411,7 +433,9 @@ class ReadService:
             else:
                 denied = False
                 refs = repo.references_for(tenant_id=identity.tenant_id, document_ids=[document_id])
-                record = self._document_record(row, tuple(refs.get(document_id, ())))
+                record = self._document_record(
+                    row, tuple(refs.get(document_id, ())), as_of=resolved
+                )
         if denied:
             self._record_denied(identity, document_id, None, action="document_read")
             return None

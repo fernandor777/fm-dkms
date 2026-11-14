@@ -2258,3 +2258,56 @@ by `UploadReconciler.sweep_uploads` and `GenerationReconciler.sweep_generations`
   the two date fields (regenerated with `UPDATE_SNAPSHOTS=1`, reviewed as additive).
 - **Not in this section.** `validity_status` or `filters.valid_on` (S11-015e). The flag itself is in the
   S11-015d section above. Relations grant nothing, so none of them is read here.
+
+## Validity status, as_of and valid_on (S11-015e, ADR-014 addendum)
+
+- **Pure rules.** `dkms.domain.currency`: `ValidityStatus` (`IN_FORCE`, `NOT_YET_IN_FORCE`, `EXPIRED`, `UNKNOWN`),
+  `validity_status(as_of, valid_from, valid_to)`. Both dates absent is `UNKNOWN`. Before `valid_from` is
+  `NOT_YET_IN_FORCE`. After `valid_to` is `EXPIRED`. Otherwise `IN_FORCE`. `valid_to` is INCLUSIVE.
+  `check_as_of_pair(as_of, valid_on)` raises `ValidationError(field="as_of")` when both are given and differ.
+  `effective_as_of(as_of, valid_on, today)` returns `as_of`, else `valid_on`, else `today`.
+  `parse_tenant_timezone(name)` returns `datetime.UTC` for `UTC` (no tz database) and a `ZoneInfo` for any other
+  IANA name, or raises `ValueError` with a fixed message. `tenant_today(instant, zone)` refuses a naive instant.
+- **Currency block.** `CurrencyBlock.validity_status` is a required field (before the defaulted
+  `legally_superseded`). `derive_currency(...)` and `document_currency(...)` take a required keyword `as_of: date`.
+  `currency_from_mapping(version_id, row, *, as_of)` (`adapters/db/currency.py`) passes it through. The DTO
+  `CurrencyView.validity_status` is required, is an enum string, and is never omitted and never null.
+- **Clock and calendar (application).** `dkms.application.tenant_calendar`: `Clock = Callable[[], datetime]`,
+  `utc_now()`, and `TenantCalendar(zone, clock).today()`. There was no wall-clock date abstraction in `src/`
+  before this ticket. The injectable callable follows `job_gauges` and `subprocess_parser`. `from_settings(settings)`
+  reads `DKMS_TENANT_TIMEZONE`. `utc()` is the default when a service is constructed directly. The container
+  owns one calendar (`ServiceContainer.tenant_calendar()`, `tenant_calendar=` injection) and passes it to
+  `ReadService`, `SearchService`, `DocumentVisibilityService` and `CollectionService`.
+- **Config.** `DKMS_TENANT_TIMEZONE` (default `UTC`). `Settings._check_production_safety` calls
+  `parse_tenant_timezone`, so an unknown name fails `Settings(...)` at startup in every environment.
+- **Filter term (SQL).** `adapters/db/scope.py`: `valid_on_predicate(valid_on, document)` is
+  `(valid_from IS NULL OR valid_from <= :d) AND (valid_to IS NULL OR valid_to >= :d)`. It is NULL-safe and inclusive.
+  `SearchScope.valid_on` (set by `resolve_scope` from `filters.valid_on`) adds the term in `_constrain`, next to the
+  other filters. Every candidate statement is built on `eligible_chunks_stmt` (keyword lexical and anchor, identifier,
+  vector, hydration), so each branch filters before ranking. `document_read_predicate` and the authorization terms
+  are unchanged. The list uses the same term through `ReadRepository.document_page(valid_on=...)`.
+- **Search DTOs.** `SearchRequest.as_of` and `SearchFiltersRequest.valid_on` are `IsoDate` (`YYYY-MM-DD` text only,
+  `date` values validated by the calendar). `SearchRequest` refuses differing dates through `validate_search_command`.
+  `SearchResponse.as_of` is required and always set. The route resolves the date once with
+  `services.tenant_calendar().today()` and passes it to `search_cited`, so the echo and the hits use the same date.
+  `SearchService.search_cited` resolves the date itself for direct callers. The `SearchCommand.as_of` field is
+  `None` until resolved. `SearchFilters.valid_on` defaults to `None`.
+- **Read routes.** `GET /v1/documents/{id}` takes `as_of` (query, `IsoDate`). `ReadService.get_document(identity, id,
+  *, as_of=None)` resolves `None` to today in the tenant zone. `GET /v1/documents` takes `valid_on` (query,
+  `IsoDate`), carried by `DocumentFilters.valid_on`. The FastAPI query validation maps a bad date to 422
+  `VALIDATION_ERROR` through the existing handler.
+- **Audit.** No change. `SEARCH_EXECUTED` filter counts keep their four keys: `valid_on` is not counted (an
+  open choice, recorded in the ADR addendum).
+- **Errors.** No `ErrorCode` added. Inconsistent or impossible dates are `422 VALIDATION_ERROR`.
+- **OpenAPI (additive).** `SearchRequest.as_of`, `SearchFiltersRequest.valid_on`, `SearchResponse.as_of` (required),
+  `CurrencyView.validity_status` (required; enum `ValidityStatus`), `GET /v1/documents/{document_id}?as_of`,
+  `GET /v1/documents?valid_on`. Regenerated `docs/openapi.json` (`scripts/repo_checks.py --write-openapi`) and
+  `tests/contract/snapshots/{search_request,search_response,search_operation}.json` (`UPDATE_SNAPSHOTS=1`). The
+  only removed lines are two `required` entries re-emitted with a trailing comma.
+- **Tests.** `tests/unit/test_validity_status_s11_015e.py` (status matrix and reference grid, timezone today at
+  Mexico City and Madrid midnight, config validation, `as_of` rules, DTO rules, SQL shape of the term, HTTP wiring
+  through fakes). `tests/integration/test_validity_status_s11_015e.py` (real PostgreSQL: statuses on hits and on
+  GET, `as_of` changes the status, `valid_on` in the keyword, identifier, lexical, vector and hybrid branches,
+  inclusive boundaries, filter before the limit, hidden and cross-tenant documents, the list filter, the default
+  date from the tenant zone over HTTP).
+- **Not in this section.** `valid_on` in audit metadata, per-tenant zones, the p95 measurement (S11-015f).

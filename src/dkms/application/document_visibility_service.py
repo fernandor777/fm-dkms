@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from dkms.adapters.db.repositories import AuditRepository, DocumentRepository
 from dkms.adapters.db.repositories.reads import ReadRepository
 from dkms.application.read_service import DocumentRecord, ReadService
+from dkms.application.tenant_calendar import TenantCalendar
 from dkms.domain import ValidationError, audit
 from dkms.domain.documents import DocumentPatchCommand
 from dkms.domain.identity import IdentityContext
@@ -95,9 +96,11 @@ class DocumentVisibilityService:
         session_factory: sessionmaker[Session],
         *,
         sharing: TenantSharingPolicy | None = None,
+        calendar: TenantCalendar | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._sharing = sharing or TenantSharingPolicy()
+        self._calendar = calendar if calendar is not None else TenantCalendar.utc()
 
     def update(
         self,
@@ -155,7 +158,7 @@ class DocumentVisibilityService:
                     visibility=(current_visibility, new_visibility) if visibility_changed else None,
                     validity=(old_dates, _dates(new_from, new_to)) if validity_changed else None,
                 )
-            return _record(session, identity, document_id)
+            return _record(session, identity, document_id, self._calendar.today())
 
     @staticmethod
     def _named(command: DocumentPatchCommand, field: str, stored: _T) -> _T:
@@ -205,14 +208,17 @@ class DocumentVisibilityService:
             )
 
 
-def _record(session: Session, identity: IdentityContext, document_id: UUID) -> DocumentRecord:
+def _record(
+    session: Session, identity: IdentityContext, document_id: UUID, as_of: date
+) -> DocumentRecord:
     """The same view ``GET /v1/documents/{id}`` returns, read inside the caller's transaction.
 
-    No read audit is written here: the change itself is the audited event.
+    No read audit is written here: the change itself is the audited event. ``as_of`` is the date of
+    the currency block, which this PATCH response does not send.
     """
     reads = ReadRepository(session)
     page_row = reads.document_detail(identity, document_id)
     if page_row is None:  # pragma: no cover - the locked row is writable, hence readable
         raise _not_found()
     refs = reads.references_for(tenant_id=identity.tenant_id, document_ids=[document_id])
-    return ReadService._document_record(page_row, tuple(refs.get(document_id, ())))
+    return ReadService._document_record(page_row, tuple(refs.get(document_id, ())), as_of=as_of)

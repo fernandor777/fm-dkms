@@ -5,12 +5,13 @@ Defaults: mode=hybrid, filters empty, version_scope=published, limit=10.
 ``SearchRequest`` is the API form of the domain ``SearchCommand``.
 """
 
+from datetime import date
 from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from dkms.api.schemas.common import StrictModel, domain_validation
+from dkms.api.schemas.common import IsoDate, StrictModel, domain_validation
 from dkms.api.schemas.currency import CurrencyView
 from dkms.domain import JsonValue
 from dkms.domain.search import (
@@ -47,6 +48,8 @@ class SearchFiltersRequest(StrictModel):
     )
     reference_id: str | None = Field(default=None, min_length=1, max_length=MAX_REFERENCE_ID_CHARS)
     version_ids: list[UUID] = Field(default_factory=list, max_length=MAX_SEARCH_VERSION_IDS)
+    # S11-015e: keep documents IN_FORCE or UNKNOWN on this ISO date. Off when omitted.
+    valid_on: IsoDate | None = None
 
     def to_domain(self) -> SearchFilters:
         return SearchFilters(
@@ -55,6 +58,7 @@ class SearchFiltersRequest(StrictModel):
             reference_type=self.reference_type,
             reference_id=self.reference_id,
             version_ids=tuple(self.version_ids),
+            valid_on=self.valid_on,
         )
 
 
@@ -66,6 +70,8 @@ class SearchRequest(StrictModel):
     filters: SearchFiltersRequest = Field(default_factory=SearchFiltersRequest)
     version_scope: VersionScope = VersionScope.PUBLISHED
     limit: int = Field(default=DEFAULT_SEARCH_LIMIT, ge=1, le=MAX_SEARCH_LIMIT)
+    # S11-015e: the date of validity_status. Omitted: filters.valid_on, else today (tenant zone).
+    as_of: IsoDate | None = None
 
     def to_domain(self) -> SearchCommand:
         return SearchCommand(
@@ -74,6 +80,7 @@ class SearchRequest(StrictModel):
             filters=self.filters.to_domain(),
             version_scope=_scope_literal(self.version_scope),
             limit=self.limit,
+            as_of=self.as_of,
         )
 
     @model_validator(mode="after")
@@ -122,6 +129,8 @@ class SearchResponse(StrictModel):
     # S11-015b: results whose version is not the document's latest (is_latest_version false).
     stale_result_count: int = Field(ge=0)
     index_note: str | None = None
+    # S11-015e: the date every validity_status was computed for (as_of, else valid_on, else today).
+    as_of: date
 
 
 def _mode_literal(value: SearchMode) -> Literal["keyword", "semantic", "hybrid"]:

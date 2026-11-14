@@ -619,3 +619,11 @@ Planner note for S11-015f: for tenant-wide search the planner hashes the tenant'
 Edited existing tests (forced): test_currency.py (mapping, split rejection test, add_currency signature, where-clause comparison), search_response snapshot (+1 optional property).
 Validation: make check 0; make test-unit 2706 passed; make test-integration 0 (1100 passed); make repo-checks 8/8; make test-e2e 3 of 3 (703 each).
 Next: S11-015e (validity_status, as_of, filters.valid_on).
+
+Issue: S11-015e — Status: ACCEPTED (driver reviewed valid_on_predicate: NULL-safe, inclusive valid_to, applied in _constrain, not in document_read_predicate)
+Files: domain/currency.py (pure validity_status), application/tenant_calendar.py (injectable clock, DKMS_TENANT_TIMEZONE, default UTC, validated at Settings construction), scope.py (valid_on_predicate, SearchScope.valid_on), search/read services, api schemas and routes (SearchRequest.as_of, filters.valid_on, response as_of, GET /v1/documents/{id}?as_of=, GET /v1/documents?valid_on=), docs (api, contracts, environment, ADR-014, openapi additive, .env.example), tests (unit 58, integration 23).
+Behaviour: currency.validity_status always present (IN_FORCE, NOT_YET_IN_FORCE, EXPIRED, UNKNOWN); valid_on keeps IN_FORCE and UNKNOWN; as_of and valid_on both given and different is 422; one deployment-wide time zone, not per tenant.
+Open choice: SEARCH_EXECUTED audit filter_counts does not count valid_on (recorded in ADR-014).
+Edited existing tests (forced): test_currency, test_api_search_wiring, test_api_reads_wiring, contract schema tests, three snapshots (additive), test_currency_s11_015b exact dict pins (+validity_status). test_validity_status_is_not_accepted_in_stage_1_1 became a required-enum test.
+Validation: make check 0; make test-unit 2764 passed; make test-integration 0 (1123 passed); make repo-checks 8/8; make test-e2e 3 of 3 (703 each). Not run: mutation probes of valid_on and the status function.
+Next: S11-015f (acceptance tests, p95 overhead < 10%).

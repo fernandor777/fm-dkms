@@ -391,6 +391,7 @@ def _search_result(**overrides: object) -> dict[str, object]:
             "current_version_number": 1,
             "valid_from": None,
             "valid_to": None,
+            "validity_status": "UNKNOWN",
         },
     }
     base.update(overrides)

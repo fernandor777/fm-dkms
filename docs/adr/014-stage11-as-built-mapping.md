@@ -597,3 +597,56 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   regenerated with `UPDATE_SNAPSHOTS=1` and `scripts/repo_checks.py --write-openapi`).
 - **Not in this addendum.** `validity_status` and `filters.valid_on` (S11-015e). The p95 overhead and the tenant-wide
   plan measurement (S11-015f). Exposing the flag on the list endpoints (a DTO change only, if ever wanted).
+
+## Addendum (S11-015e): validity_status, as_of and filters.valid_on (additive API, no migration)
+
+- **Scope.** Every search hit and `GET /v1/documents/{id}` carry `currency.validity_status`. The search request takes
+  `as_of` and `filters.valid_on`. The search response echoes `as_of`. `GET /v1/documents/{id}` takes `as_of`, and
+  `GET /v1/documents` takes `valid_on`. No migration, no new `ErrorCode`, no change to any authorization term.
+- **Status rule (pure, `dkms.domain.currency.validity_status`).** Both dates absent: `UNKNOWN`. `as_of` before
+  `valid_from`: `NOT_YET_IN_FORCE`. `valid_to` present and `as_of` after it: `EXPIRED`. Otherwise `IN_FORCE`.
+  `valid_to` is INCLUSIVE: `as_of == valid_to` is `IN_FORCE`. `valid_from` is inclusive for the same reason.
+- **Date of the statuses.** The request `as_of`, else `filters.valid_on`, else today in the tenant time zone. When
+  both `as_of` and `valid_on` are given they must be equal, otherwise 422 `VALIDATION_ERROR`. An impossible date is
+  422 (`IsoDate` accepts `YYYY-MM-DD` text only). The search echoes the effective date in `as_of` (always present).
+- **Tenant time zone.** `DKMS_TENANT_TIMEZONE` (default `UTC`) is ONE IANA zone for the whole deployment. There is no
+  per-tenant zone table, and that is a recorded limitation. It is validated at startup (`zoneinfo`; `UTC` needs no
+  tz database). "Today" comes from an injected clock (`dkms.application.tenant_calendar`). No wall-clock date
+  clock existed in `src/` before this ticket. The injectable callable follows `job_gauges` and `subprocess_parser`.
+  The container owns one calendar and passes it to every service that reads documents, so a request and its echo
+  use one date.
+- **Filter, not ranking.** `filters.valid_on` keeps the documents that are `IN_FORCE` or `UNKNOWN` on that date. It drops
+  `EXPIRED` and `NOT_YET_IN_FORCE` documents. Undated documents are kept, by design: they are not judged. The filter
+  is a term of the eligible statement (`adapters/db/scope.py`, `valid_on_predicate`, `_constrain`). Every branch
+  reads that statement: keyword lexical and anchor, identifier, vector and hydration. So the filter applies before
+  ranking and before the LIMIT. It is NOT a term of `document_read_predicate` and it edits no authorization term. The
+  list uses the same term. Without `valid_on`, results are never re-ranked or hidden by validity.
+- **Decisions taken by the driver and kept.** Validity is per document (every revision carries the same status for one
+  date). The validity fields are judged on the request date only. Results are not re-ranked. `validity_status` is
+  always present on the wire (never omitted and never null). `legally_superseded` keeps its omit-when-false rule.
+- **Shape.** `CurrencyBlock.validity_status` is required. `derive_currency` and `document_currency` take a required
+  `as_of`, and `currency_from_mapping` takes it too. Test constructions were updated (see the report). `SearchCommand`
+  gets `as_of: date | None = None`, and `SearchFilters` gets `valid_on: date | None = None` (both defaulted, so the
+  existing positional constructions keep working). `SearchResponse.as_of` is a required response field (additive).
+- **Open choice (recorded, not changed).** `SEARCH_EXECUTED` filter counts keep their four keys. `valid_on` is not
+  counted, because the audit metadata shape is pinned and the driver did not ask for a new key. A later audit change
+  would be additive.
+- **Planner.** The filter adds two NULL-safe comparisons on `documents` to the eligible statement, on a row already
+  joined by primary key. It adds no join and no extra statement per result. Its cost is measured with the S11-015f
+  p95 test, not here.
+- **Mutation and tests.** `tests/unit/test_validity_status_s11_015e.py` (pure matrix and reference grid, timezone,
+  config, DTO rules, SQL shape, HTTP wiring through fakes). `tests/integration/test_validity_status_s11_015e.py` (real
+  PostgreSQL: statuses on hits and GET, `as_of` changes the status, `valid_on` in the keyword, identifier, lexical,
+  vector and hybrid branches, inclusive boundaries, filter before the LIMIT, hidden and cross-tenant documents, list
+  filter, default date from the zone over HTTP). No mutation probe was run for this addendum.
+- **Existing pins edited (forced by the required fields or the new response field).** `tests/unit/test_currency.py`:
+  positional `CurrencyBlock(...)` calls gained the status (`UNKNOWN` or `IN_FORCE`); `derive_currency`,
+  `document_currency` and `currency_from_mapping` calls gained `as_of=`; the DTO expectations gained `validity_status`;
+  `test_validity_status_is_not_accepted_in_stage_1_1` became `test_validity_status_is_required_and_must_be_one_of_the_four_values`
+  (old: rejected; new: required and one of four values). `tests/unit/test_api_search_wiring.py`: `CurrencyBlock` gained
+  `validity_status`; the body key set gained `as_of`; two exact currency dicts gained `validity_status`.
+  `tests/unit/test_api_reads_wiring.py`: `CurrencyBlock` gained `validity_status`; `FakeReads.get_document` takes the
+  `as_of` keyword. `tests/contract/test_api_schemas.py` and `test_contract_regressions.py`: currency dicts gained
+  `validity_status`; the search response gained `as_of`. Snapshots `search_request`, `search_response` and
+  `search_operation` were regenerated (additive). `docs/openapi.json` was regenerated (additive).
+- **Not in this addendum.** Per-tenant zones, `valid_on` in audit metadata, and the p95 overhead measurement (S11-015f).

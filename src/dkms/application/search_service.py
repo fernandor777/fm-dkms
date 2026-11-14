@@ -24,7 +24,8 @@ import threading
 import time
 from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Final, cast
 from uuid import UUID
 
@@ -56,9 +57,10 @@ from dkms.adapters.db.scope import (
 )
 from dkms.adapters.embeddings.bge_m3 import EMBEDDING_DIMENSIONS, NORM_TOLERANCE
 from dkms.application.audit_recorder import AuditRecorder
+from dkms.application.tenant_calendar import TenantCalendar
 from dkms.domain import JsonValue, ValidationError, audit
 from dkms.domain.audit import query_hash
-from dkms.domain.currency import CurrencyBlock
+from dkms.domain.currency import CurrencyBlock, effective_as_of
 from dkms.domain.fusion import (
     DEFAULT_IDENTIFIER_WEIGHT,
     DEFAULT_KEYWORD_WEIGHT,
@@ -442,6 +444,7 @@ class SearchService:
         audit_hash_key: bytes | None = None,
         identifier_kinds: Collection[IdentifierKind] = EXTRACTION_KINDS,
         identifier_weight: float = DEFAULT_IDENTIFIER_WEIGHT,
+        calendar: TenantCalendar | None = None,
     ) -> None:
         """``embedding_timeout_seconds`` is the SERVICE wait; build it with
         :func:`service_embedding_timeout` from the provider's query timeout so it always exceeds it.
@@ -457,6 +460,8 @@ class SearchService:
             raise ValueError("embedding_timeout_seconds must be positive")
         self._identifier_weight = validate_branch_weight("identifier", identifier_weight)
         self._identifier_kinds = frozenset(identifier_kinds)
+        # "Today" when a search gives no as_of (S11-015e). The API resolves it first (echoed).
+        self._calendar = calendar if calendar is not None else TenantCalendar.utc()
         self._sessions = session_factory
         self._embedder = embedder
         self._timeout = embedding_timeout_seconds
@@ -517,10 +522,14 @@ class SearchService:
 
         Every call ends with one SEARCH_EXECUTED audit (its own short transaction, never raising),
         a latency observation and, on failure, a failure count. The reply is never changed by them.
+
+        ``as_of`` is resolved first (``effective_as_of``: the request date, else ``valid_on``, else
+        today in the tenant zone) and is the date of every hit's ``validity_status``.
         """
         started = time.perf_counter()
         try:
-            cited = self._search_cited(identity, command)
+            as_of = effective_as_of(command.as_of, command.filters.valid_on, self._calendar.today())
+            cited = self._search_cited(identity, replace(command, as_of=as_of), as_of)
         except Exception as exc:
             outcome, code, reason = _failure_class(exc)
             self._finish(identity, command, started, outcome, code, reason, result_count=0)
@@ -612,7 +621,9 @@ class SearchService:
             filter_counts=counts,
         )
 
-    def _search_cited(self, identity: IdentityContext, command: SearchCommand) -> list[CitedChunk]:
+    def _search_cited(
+        self, identity: IdentityContext, command: SearchCommand, as_of: date
+    ) -> list[CitedChunk]:
         with self._ranked_snapshot(identity, command) as (session, candidates, hits):
             if not hits:
                 return []
@@ -647,7 +658,9 @@ class SearchService:
                         page_end=chunk.page_end,
                         section_path=tuple(chunk.section_path),
                         source_locator=cast("dict[str, JsonValue]", dict(chunk.source_locator)),
-                        currency=currency_from_mapping(chunk.document_version_id, row._mapping),
+                        currency=currency_from_mapping(
+                            chunk.document_version_id, row._mapping, as_of=as_of
+                        ),
                     )
                 )
             return cited

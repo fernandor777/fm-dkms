@@ -123,11 +123,13 @@ same-tenant admin). ACTIVE documents only. Newest first, with ties ordered by ID
 
 Query: `limit` (1..100, default 20), `cursor` (opaque, from `next_cursor`), `doc_type`,
 `reference_type` and `reference_id` (both or neither), `collection_id` (repeat up to 20 times; a
-document matches when it is in any of them).
+document matches when it is in any of them), and `valid_on` (S11-015e, ISO `YYYY-MM-DD`, optional): keep the
+documents whose legal validity is IN_FORCE or UNKNOWN on that date. Undated documents are kept; EXPIRED and
+NOT_YET_IN_FORCE documents are dropped. `valid_on` is off when omitted.
 
 Response: `{"items": [DocumentDetailView], "next_cursor": string | null}`. There are no totals or
 counts. `next_cursor` is null on the last page. Each item has the document fields, `references` and
-`processing` (`current_version_index_status`, `active_job_status`).
+`processing` (`current_version_index_status`, `active_job_status`). List items carry no `currency` block.
 
 - `404 COLLECTION_NOT_FOUND`: a requested collection is missing or not manageable by the caller.
 - `409 COLLECTION_ARCHIVED`: a requested collection is archived.
@@ -139,6 +141,8 @@ One readable document, archived documents included. Response: `DocumentCurrencyD
 `DocumentDetailView` fields plus `currency`, the currency block of the document's current version (see
 "Currency block" under `POST /v1/knowledge/search`). The list endpoints do not carry `currency`.
 `DocumentDetailView` carries `valid_from` and `valid_to` (ISO dates or `null`, S11-015c).
+Query: `as_of` (S11-015e, ISO `YYYY-MM-DD`, optional) is the date the `currency.validity_status` is judged on.
+Omitted means today in the tenant time zone (`DKMS_TENANT_TIMEZONE`). An impossible date is `422 VALIDATION_ERROR`.
 `404 DOCUMENT_NOT_FOUND` when the document is missing, belongs to another tenant or is not readable.
 This response carries no `ETag` header; use the body's `row_revision` for `If-Match` (see below).
 
@@ -300,11 +304,17 @@ Request (`application/json`, unknown fields are 422):
 | `filters.version_ids` | `[]` | Only with `version_scope=explicit`, 1 to 20, no repeats |
 | `version_scope` | `published` | `published` or `explicit`. Explicit requires `version_ids`. |
 | `limit` | `10` | 1 to 50 |
+| `as_of` | omitted | S11-015e. ISO `YYYY-MM-DD`. The date every `validity_status` is judged on. Omitted: `filters.valid_on` if given, else today in the tenant time zone (`DKMS_TENANT_TIMEZONE`). Not a filter: results are not hidden by it. |
+| `filters.valid_on` | omitted | S11-015e. ISO `YYYY-MM-DD`. Keeps documents IN_FORCE or UNKNOWN on that date; drops EXPIRED and NOT_YET_IN_FORCE before ranking. A filter, so it changes the result set. |
+
+`as_of` and `filters.valid_on` may both be given only when equal. A different pair is `422 VALIDATION_ERROR`. An
+impossible date (for example `2026-02-30`) or a timestamp instead of a date is `422`.
 
 Responses:
 
-- `200`: `{query, mode, results, next_cursor: null, stale_result_count, index_note}`. An empty match is
-  `results: []` and `stale_result_count: 0`.
+- `200`: `{query, mode, results, next_cursor: null, stale_result_count, index_note, as_of}`. An empty match is
+  `results: []` and `stale_result_count: 0`. `as_of` (S11-015e) is the effective date the statuses were judged on,
+  always present (`YYYY-MM-DD`): the request `as_of`, else `filters.valid_on`, else today in the tenant zone.
   Each result has `document_id`, `version_id`, `version_number`, `extraction_id`, `chunk_id`,
   `title`, `snippet` (plain text, at most 600 Unicode characters taken from the chunk),
   `page_start`, `page_end` (PDF pages, 1-based; `null` for TXT, MD and DOCX), `section_path`,
@@ -315,11 +325,16 @@ Responses:
   hit is not the latest; `QUEUED`, `PROCESSING`, `RETRY_WAIT` or `FAILED`, the processing state of the current
   revision; `FAILED` means the newer revision may never become searchable; the key is absent otherwise),
   `valid_from` and `valid_to` (`YYYY-MM-DD` or `null`).
+- **`validity_status` (S11-015e).** Always present, one of `IN_FORCE`, `NOT_YET_IN_FORCE`, `EXPIRED` or `UNKNOWN`,
+  judged on the response's `as_of` date. `UNKNOWN` means neither date is recorded (not judged, so it is never
+  excluded by `valid_on`). `valid_from` is inclusive and `valid_to` is inclusive: a date equal to `valid_to` is
+  still `IN_FORCE`. The status is per document, so every revision of a document carries the same status for one
+  date. Results are not re-ranked or hidden by it unless `filters.valid_on` is given.
 - **`legally_superseded` (S11-015d).** `true` when a `SUPERSEDES` or `REPEALS` relation targets the hit's document
   and its SOURCE document is readable by you (the same read rule as every document). The key is OMITTED when the
   value would be false: a superseding document you cannot read is indistinguishable from no relation, so the key is
   never sent as `false` or `null`. `AMENDS` and `RELATED` never set it. The flag is a fact of the document, so an
-  older hit of a superseded document carries it too. `validity_status` is not in this version of the block (S11-015e).
+  older hit of a superseded document carries it too.
 - `stale_result_count` is the number of results whose `is_latest_version` is false OR whose `legally_superseded` is
   true. A result counts once. Results are not re-ranked or hidden because of these fields.
 - `score_type` is `keyword_rank` (keyword), `cosine_similarity` (semantic) or `rrf` (hybrid). Scores are
