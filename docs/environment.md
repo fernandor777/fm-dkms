@@ -235,6 +235,7 @@ read predicates, and owner or admin still governs writes. Changes take effect on
 | Variable | Default | Meaning |
 |---|---|---|
 | `DKMS_IDENTIFIER_PATTERNS` | `PERMIT_CASE,ARTICLE_REF,BOE_ID,CADASTRAL_REF,GENERIC_CODE` | Comma list of the identifier kinds extracted from text and queries (`domain/identifiers.py`). Each name must be one of those five; `TITLE` and `DOCUMENT_REF` are not extracted from text, and an unknown name fails startup. Blanks around names are ignored. Must name at least one kind. |
+| `DKMS_SEARCH_IDENTIFIER_WEIGHT` | `2.0` | RRF weight `w_id` of the identifier branch (S11-014d, design 7.6) in keyword and hybrid search. Must be finite and greater than zero (startup fails otherwise). Larger values put identifier matches ahead of lexical and vector matches; `1.0` makes them tie with a rank-1 lexical hit. |
 
 The pattern-set version (`identifiers-v1`) and a fingerprint of the patterns are part of
 `pipeline_fingerprint` from S11-014c. Changing this list or a pattern means running `REFRESH_LEXICAL`

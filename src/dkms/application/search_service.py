@@ -6,9 +6,10 @@ Flow for ``SearchService.search``:
 2. For semantic/hybrid only: embed the query OUTSIDE any DB transaction, with a bounded wait and a
    validated result (dimensions, finite values, unit norm). Keyword mode never calls the provider.
 3. One ``search_read_transaction`` (REPEATABLE READ, READ ONLY): ``resolve_scope``, lexical
-   candidates (keyword/hybrid), then the active-profile check and exact cosine candidates
-   (semantic/hybrid). Both branches share the same snapshot and the same scope.
-4. Pure ranking outside the transaction: keyword order, cosine order, or RRF (hybrid).
+   candidates and identifier candidates (keyword/hybrid), then the active-profile check and exact
+   cosine candidates (semantic/hybrid). All branches share the same snapshot and the same scope.
+4. Pure ranking outside the transaction: keyword order (identifier and lexical branches fused by
+   RRF with ``w_id``), cosine order, or three-branch RRF (hybrid, S11-014d).
 
 ``select_candidates`` takes an OPEN session so MVP-027 can hydrate under the same snapshot. There is
 no hidden fallback between modes, no cache and no fake vector in this module.
@@ -21,7 +22,7 @@ import math
 import queue
 import threading
 import time
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Final, cast
@@ -31,8 +32,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from dkms.adapters.db.models import ChunkRow, DocumentRow, DocumentVersionRow
 from dkms.adapters.db.postgres_search import (
+    IDENTIFIER_CANDIDATE_LIMIT,
     KEYWORD_CANDIDATE_LIMIT,
+    IdentifierCandidate,
     KeywordCandidate,
+    identifier_candidates,
     keyword_candidates,
 )
 from dkms.adapters.db.postgres_vector import (
@@ -53,7 +57,14 @@ from dkms.adapters.embeddings.bge_m3 import EMBEDDING_DIMENSIONS, NORM_TOLERANCE
 from dkms.application.audit_recorder import AuditRecorder
 from dkms.domain import JsonValue, ValidationError, audit
 from dkms.domain.audit import query_hash
-from dkms.domain.fusion import fuse_rrf
+from dkms.domain.fusion import (
+    DEFAULT_IDENTIFIER_WEIGHT,
+    DEFAULT_KEYWORD_WEIGHT,
+    DEFAULT_VECTOR_WEIGHT,
+    fuse_rrf,
+    validate_branch_weight,
+)
+from dkms.domain.identifiers import EXTRACTION_KINDS, IdentifierKind
 from dkms.domain.identity import IdentityContext
 from dkms.domain.search import ScoreType, SearchCommand, SearchMode, validate_search_command
 from dkms.ports.embeddings import (
@@ -116,11 +127,15 @@ class SearchHit:
 
 @dataclass(frozen=True)
 class CandidateSet:
-    """Candidates from one snapshot. Both lists are already ordered and scope-filtered."""
+    """Candidates from one snapshot. Every list is already ordered and scope-filtered.
+
+    ``identifier`` (S11-014d) holds exact identifier matches first, then trigram fallbacks.
+    """
 
     scope: SearchScope
     keyword: tuple[KeywordCandidate, ...] = field(default=())
     vector: tuple[VectorCandidate, ...] = field(default=())
+    identifier: tuple[IdentifierCandidate, ...] = field(default=())
 
 
 @dataclass(frozen=True)
@@ -174,20 +189,33 @@ def select_candidates(
     *,
     provider: EmbeddingProvider | None,
     query_vector: Sequence[float] | None,
+    identifier_kinds: Collection[IdentifierKind] = EXTRACTION_KINDS,
 ) -> CandidateSet:
-    """Authorize and select both branches on an OPEN REPEATABLE READ READ ONLY session.
+    """Authorize and select the branches on an OPEN REPEATABLE READ READ ONLY session.
 
-    Keyword mode uses only the lexical branch and never touches ``provider``. Semantic and hybrid
-    need ``provider`` (its identity must match the tenant's active profile) and a validated
-    ``query_vector`` computed before the transaction. Mode never changes silently.
+    Keyword mode uses the lexical and identifier branches and never touches ``provider``. Semantic
+    and hybrid need ``provider`` (its identity must match the tenant's active profile) and a
+    validated ``query_vector`` computed before the transaction. Hybrid adds the identifier branch
+    to the lexical and vector branches; semantic uses the vector branch alone. Mode never changes
+    silently.
     """
     scope = resolve_scope(session, identity, command, command.version_scope)
     mode = SearchMode(command.mode)
 
     keyword: tuple[KeywordCandidate, ...] = ()
+    identifier: tuple[IdentifierCandidate, ...] = ()
     if mode in (SearchMode.KEYWORD, SearchMode.HYBRID):
         keyword = tuple(
             keyword_candidates(session, scope, command.query, limit=KEYWORD_CANDIDATE_LIMIT)
+        )
+        identifier = tuple(
+            identifier_candidates(
+                session,
+                scope,
+                command.query,
+                kinds=identifier_kinds,
+                limit=IDENTIFIER_CANDIDATE_LIMIT,
+            )
         )
 
     vector: tuple[VectorCandidate, ...] = ()
@@ -214,26 +242,59 @@ def select_candidates(
                 "embedding profile",
                 excluded,
             )
-    return CandidateSet(scope=scope, keyword=keyword, vector=vector)
+    return CandidateSet(scope=scope, keyword=keyword, vector=vector, identifier=identifier)
 
 
-def fuse_candidates(mode: str, candidates: CandidateSet, *, limit: int) -> list[SearchHit]:
-    """Rank candidates for the requested mode and apply the user limit last."""
+def fuse_candidates(
+    mode: str,
+    candidates: CandidateSet,
+    *,
+    limit: int,
+    identifier_weight: float = DEFAULT_IDENTIFIER_WEIGHT,
+) -> list[SearchHit]:
+    """Rank candidates for the requested mode and apply the user limit last.
+
+    Keyword mode orders the identifier and lexical branches by RRF (``w_id`` boosts identifiers),
+    but keeps ``keyword_rank`` as the score type. Its score is the chunk's lexical ``ts_rank_cd``,
+    or 0.0 for a chunk matched only by its identifier. Hybrid is the three-branch RRF with
+    ``score_type`` ``rrf``. Semantic is the cosine order and is not changed.
+    """
     selected = SearchMode(mode)
-    if selected is SearchMode.KEYWORD:
-        return [
-            SearchHit(c.chunk_id, rank, ScoreType.KEYWORD_RANK, c.keyword_score)
-            for rank, c in enumerate(candidates.keyword[:limit], start=1)
-        ]
     if selected is SearchMode.SEMANTIC:
         return [
             SearchHit(c.chunk_id, rank, ScoreType.COSINE_SIMILARITY, c.cosine_similarity)
             for rank, c in enumerate(candidates.vector[:limit], start=1)
         ]
+    identifier_ids = [c.chunk_id for c in candidates.identifier]
+    if selected is SearchMode.KEYWORD:
+        fused_keyword = fuse_rrf(
+            [c.chunk_id for c in candidates.keyword],
+            [],
+            limit=limit,
+            identifier_ids=identifier_ids,
+            keyword_weight=DEFAULT_KEYWORD_WEIGHT,
+            identifier_weight=identifier_weight,
+        )
+        lexical_by_id = {c.chunk_id: c for c in candidates.keyword}
+        return [
+            SearchHit(
+                item.chunk_id,
+                rank,
+                ScoreType.KEYWORD_RANK,
+                lexical_by_id[item.chunk_id].keyword_score
+                if item.chunk_id in lexical_by_id
+                else 0.0,
+            )
+            for rank, item in enumerate(fused_keyword, start=1)
+        ]
     fused = fuse_rrf(
         [c.chunk_id for c in candidates.keyword],
         [c.chunk_id for c in candidates.vector],
         limit=limit,
+        identifier_ids=identifier_ids,
+        keyword_weight=DEFAULT_KEYWORD_WEIGHT,
+        vector_weight=DEFAULT_VECTOR_WEIGHT,
+        identifier_weight=identifier_weight,
     )
     return [
         SearchHit(item.chunk_id, rank, ScoreType.RRF, item.score)
@@ -375,15 +436,23 @@ class SearchService:
         embedding_timeout_seconds: float = DEFAULT_EMBEDDING_TIMEOUT_SECONDS,
         embedding_max_inflight: int = DEFAULT_EMBEDDING_MAX_INFLIGHT,
         audit_hash_key: bytes | None = None,
+        identifier_kinds: Collection[IdentifierKind] = EXTRACTION_KINDS,
+        identifier_weight: float = DEFAULT_IDENTIFIER_WEIGHT,
     ) -> None:
         """``embedding_timeout_seconds`` is the SERVICE wait; build it with
         :func:`service_embedding_timeout` from the provider's query timeout so it always exceeds it.
 
         ``audit_hash_key`` keys the query hash in SEARCH_EXECUTED rows. Without it those rows carry
         no hash (one WARNING per process).
+
+        ``identifier_kinds`` are the enabled kinds (``DKMS_IDENTIFIER_PATTERNS``) used to read
+        identifiers from the query. ``identifier_weight`` is ``w_id`` of the RRF (setting
+        ``DKMS_SEARCH_IDENTIFIER_WEIGHT``, default 2.0). Both come from ``api/services.py``.
         """
         if embedding_timeout_seconds <= 0:
             raise ValueError("embedding_timeout_seconds must be positive")
+        self._identifier_weight = validate_branch_weight("identifier", identifier_weight)
+        self._identifier_kinds = frozenset(identifier_kinds)
         self._sessions = session_factory
         self._embedder = embedder
         self._timeout = embedding_timeout_seconds
@@ -420,8 +489,14 @@ class SearchService:
                 command,
                 provider=self._embedder,
                 query_vector=query_vector,
+                identifier_kinds=self._identifier_kinds,
             )
-            hits = fuse_candidates(command.mode, candidates, limit=command.limit)
+            hits = fuse_candidates(
+                command.mode,
+                candidates,
+                limit=command.limit,
+                identifier_weight=self._identifier_weight,
+            )
             yield session, candidates, hits
 
     def search(self, identity: IdentityContext, command: SearchCommand) -> list[SearchHit]:

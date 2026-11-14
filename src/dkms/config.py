@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     # Search limits -------------------------------------------------------
     search_max_query_chars: int = Field(default=2000, gt=0)
     search_max_limit: int = Field(default=50, gt=0)
+    # RRF weight of the identifier branch, w_id (design 7.6; S11-014d). Keyword and hybrid modes.
+    # Must be finite and greater than zero. Default 2.0 places an exact identifier hit first.
+    search_identifier_weight: float = Field(default=2.0, gt=0, allow_inf_nan=False)
     # Keyword-only mode (MVP-028c): when false, semantic/hybrid search fail at once with 503
     # EMBEDDING_UNAVAILABLE without loading any model; keyword search is unaffected. Readiness
     # reports the models check as ``disabled``. Production default stays true.

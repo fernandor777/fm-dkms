@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
 from dkms.adapters.db.models import (
+    ChunkIdentifierRow,
     ChunkRow,
     CollectionDocumentRow,
     CollectionRow,
@@ -79,6 +80,7 @@ __all__ = [
     "document_write_predicate",
     "eligible_chunk_ids_subquery",
     "eligible_chunks_stmt",
+    "eligible_identifier_chunks_stmt",
     "get_owned_collection_stmt",
     "get_readable_collection_stmt",
     "get_readable_document_stmt",
@@ -559,6 +561,28 @@ def eligible_chunks_stmt(scope: SearchScope) -> Select[tuple[ChunkRow]]:
     Callers may add ORDER BY, LIMIT, columns or joins. Run it on the scope's snapshot session.
     """
     return _constrain(scope, select(ChunkRow))
+
+
+def eligible_identifier_chunks_stmt(scope: SearchScope) -> Select[tuple[ChunkRow]]:
+    """Eligible chunks joined to their identifier rows (``chunk_identifiers``, S11-014d).
+
+    The join keeps the eligible statement intact: every chunk still passes
+    ``eligible_chunks_stmt``. The identifier rows must carry the chunk's tenant. The tenant term is
+    the first column of the B-tree ``(tenant_id, identifier_norm)``, so an identifier lookup can use
+    that index. Callers add their own ``identifier_norm`` predicate and columns. No other
+    authorization term is added here.
+    """
+    return (
+        eligible_chunks_stmt(scope)
+        .join(
+            ChunkIdentifierRow,
+            and_(
+                ChunkIdentifierRow.tenant_id == ChunkRow.tenant_id,
+                ChunkIdentifierRow.chunk_id == ChunkRow.id,
+            ),
+        )
+        .where(ChunkIdentifierRow.tenant_id == scope.identity.tenant_id)
+    )
 
 
 def eligible_chunk_ids_subquery(scope: SearchScope) -> CTE:

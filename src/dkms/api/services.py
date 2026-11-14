@@ -398,6 +398,7 @@ def _build_search_service(
     settings: Settings, get_backend: Callable[[], _UploadBackend]
 ) -> Searcher:
     from dkms.application.search_service import SearchService, service_embedding_timeout
+    from dkms.domain.identifiers import parse_identifier_kinds
 
     backend = get_backend()
     audit_key = (
@@ -414,4 +415,7 @@ def _build_search_service(
         ),
         embedding_max_inflight=settings.embedding_query_max_inflight,
         audit_hash_key=audit_key,
+        # S11-014d: the same enabled kinds as indexing (DKMS_IDENTIFIER_PATTERNS) and w_id.
+        identifier_kinds=parse_identifier_kinds(settings.identifier_patterns),
+        identifier_weight=settings.search_identifier_weight,
     )

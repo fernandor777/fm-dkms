@@ -1482,7 +1482,7 @@ Module: `src/dkms/adapters/db/postgres_search.py`. Function `keyword_candidates(
 
 - **Candidate source.** Both branches start from `eligible_chunks_stmt(scope)`. The module adds no
   tenant, owner, visibility, lifecycle, generation or collection predicate of its own.
-- **Lexical branch.** An eligible chunk matches when either holds:
+- **Lexical branch (Stage 1 text; the query side changed in S11-014d, see its section).** An eligible chunk matches when either holds:
   - FTS in its own language config: `search_vector @@ websearch_to_tsquery(cfg, query)` where
     `language_config = cfg`, for `cfg` in `english`, `spanish`, `simple` (the fixed allowlist, matching
     `language_config_for`: en->english, es->spanish, und->simple). A chunk is never matched with a
@@ -1538,6 +1538,86 @@ Module: `src/dkms/adapters/db/postgres_search.py`. Function `keyword_candidates(
   punctuation inputs, unindexed and staged exclusion, owner/tenant/admin/collection/version parity
   with scope, subset of eligible, top 50, GIN usability).
 
+## Lexical and identifier query (S11-014d, design 7.6, ADR-014 addendum)
+
+Modules: `src/dkms/adapters/db/postgres_search.py` (lexical and identifier statements),
+`src/dkms/domain/fusion.py` (three-branch RRF), `src/dkms/application/search_service.py` (candidate sets
+and ranking), `src/dkms/config.py` (`search_identifier_weight`), `src/dkms/api/services.py` (wiring). No
+route, DTO, enum value or OpenAPI change.
+
+- **Candidate source.** Every candidate of every branch comes from `eligible_chunks_stmt(scope)`. The identifier
+  branch joins `chunk_identifiers` to that statement. No predicate is added to the scope.
+- **Lexical branch, new chunks** (`search_vector_simple IS NOT NULL`, indexed by S11-014c). A chunk matches when
+  `search_vector @@ (websearch_to_tsquery('dkms_es', q) || websearch_to_tsquery('dkms_en', q))` or
+  `search_vector_simple @@ websearch_to_tsquery('dkms_simple', q)`. The query side ORs the two language configs
+  because a chunk's `search_vector` was built with one of them. Accent folding comes from the configs:
+  `edificacion` finds `edificación`, and `camion` finds `camión` in an `und` chunk.
+- **Lexical branch, legacy chunks** (`search_vector_simple IS NULL`: indexed before S11-014c, until
+  `REFRESH_LEXICAL`). The Stage 1 predicate is unchanged: FTS in the chunk's own config
+  (`language_config`, `english`, `spanish` or `simple`) or `identifier_vector @@ websearch_to_tsquery('simple', q)`.
+  The two families are decided per row, so an existing generation loses no recall before its refresh.
+- **Anchor branch.** Unchanged (title, filename or reference equal to the normalized query, lowest ordinal,
+  no lexical hit in the generation). "No lexical hit" uses the same per-row lexical predicate.
+- **Scores.** New chunks: `greatest(ts_rank_cd(search_vector, OR query), ts_rank_cd(search_vector_simple,
+  dkms_simple query))`. Legacy chunks: the Stage 1 value. Default normalization in both.
+- **Identifier branch** (`identifier_candidates`). Norms come from `extract_query_identifiers` with the
+  enabled kinds (`DKMS_IDENTIFIER_PATTERNS`). The first 32 distinct norms, in query order, are used.
+  - *Exact:* `chunk_identifiers.tenant_id = <scope tenant> AND identifier_norm = ANY(:norms)`, served by the
+    B-tree `(tenant_id, identifier_norm)`. Order: number of distinct query norms the chunk carries (DESC),
+    then chunk ID. `LIMIT 50`. Every kind counts, including `TITLE` and `DOCUMENT_REF`, so a document
+    reference finds the first chunk of its document.
+  - *Trigram fallback:* only for a norm with NO row in scope (one probe statement returns the norms that do),
+    and only when `len(norm) >= 5` (`TRIGRAM_MIN_NORM_CHARS`). At most 4 such norms per query
+    (`MAX_TRIGRAM_NORMS`). Statement: `identifier_norm % :norm` after `SET LOCAL
+    pg_trgm.similarity_threshold = 0.6` (`TRIGRAM_SIMILARITY_THRESHOLD`) in the snapshot transaction. Order: best
+    `similarity` (DESC), then chunk ID. An exact chunk is never repeated as a trigram candidate.
+  - *Partial input only (driver decision, S11-014d option B; deviation from design 7.6, see ADR-014).* The
+    fallback statement also requires `starts_with(identifier_norm, :norm)` (a bound prefix test, no LIKE) and
+    `char_length(identifier_norm) > char_length(:norm)` (the stored norm is strictly longer). So
+    `GP-2026-014` (norm `GP2026014`) finds `GP20260142`, while a full-length sibling such as `MVP030CENV2`
+    against `MVP030CENV1`, or `GP-2026-0143` against `GP-2026-0142`, never matches, even above 0.6.
+  - *Tiers:* exact candidates come first in the identifier ranking, then trigram candidates. Identifier rank
+    is the position in that list.
+  - *Why these rules.* A norm of 4 characters or fewer shares most of its trigrams with unrelated strings, so
+    short partial input would pull noise. A norm that has an exact row must not pull similar identifiers
+    next to the exact hit. The `%` operator can use the GIN trigram index (`ix_chunk_identifiers_norm_trgm`);
+    `similarity(...) >= 0.6` could not, so it was not used.
+  - *Cost per request.* One exact statement, one exact-norm probe, and at most four trigram statements. The
+    identifier branch runs only when the query yields a norm.
+- **Fusion (`fuse_rrf`).** `RRF = w_kw/(60 + r_kw) + w_vec/(60 + r_vec) + w_id/(60 + r_id)`, `k = 60`,
+  defaults `w_kw = 1.0`, `w_vec = 1.0`, `w_id = 2.0` (`DKMS_SEARCH_IDENTIFIER_WEIGHT`, must be finite and
+  greater than zero). An absent branch contributes 0. Duplicates inside one branch raise. Ties: chunk ID ASC.
+  - *Keyword mode:* identifier and lexical branches are fused. `score_type` stays `keyword_rank`. The score is
+    the chunk's lexical `keyword_score`, or 0.0 for a chunk matched only by the identifier branch. The
+    returned list is therefore not sorted by score when identifier matches exist.
+  - *Hybrid mode:* the three branches. `score_type` stays `rrf`.
+  - *Semantic mode:* unchanged (cosine order, `cosine_similarity`).
+- **Limits.** `KEYWORD_CANDIDATE_LIMIT` 50, `IDENTIFIER_CANDIDATE_LIMIT` 50, `MAX_QUERY_IDENTIFIER_NORMS` 32,
+  `MAX_TRIGRAM_NORMS` 4. `command.limit` applies after fusion. No total counts.
+- **Query text and identifiers are bound parameters.** No `LIKE`, no regex, no f-string or `text()` with client
+  data. The only SQL constants are the config allowlist (`english`, `spanish`, `simple`, `dkms_es`, `dkms_en`,
+  `dkms_simple`) and the fixed `SET LOCAL` line.
+- **Known trade-offs (for review).**
+  1. Inside the identifier list an exact chunk always precedes a trigram chunk. The fused score is still RRF,
+     so a trigram chunk that is also a strong lexical hit can outscore an exact chunk that has no lexical hit.
+  2. A chunk matched only by its identifier reports `keyword_rank` 0.0 in keyword mode.
+  3. Many chunks sharing one common norm fill the 50 identifier slots by chunk ID. No diversification.
+  4. `identifier_vector` is not part of the new-chunk predicate (the accent-folded vectors cover it).
+  5. Partial prefixes are the only trigram matches. A query norm that is not a strict prefix of a stored norm
+     never falls back, so a sibling identifier of equal length (found by the e2e acceptance module as
+     `mvp030cenv2` against `mvp030cenv1`) returns nothing. A complete identifier that is absent from scope
+     returns nothing unless a longer stored identifier starts with it.
+- **Tests.** `tests/unit/test_fusion_s11_014d.py` (hand-calculated three-branch RRF, missing branches, ties,
+  `w_id` effect, weight validation, keyword and hybrid fusion, semantic unchanged).
+  `tests/unit/test_identifier_query_s11_014d.py` (norms, enabled kinds, fallback rules, threshold constant,
+  compiled structure: bound payloads, `%` operator, B-tree probe, shared predicates once, legacy and new
+  branches, setting bounds). `tests/integration/test_lexical_query_s11_014d.py` (real PostgreSQL: accent
+  folding for `es` and `und`, legacy chunk through its own config, English superset of the Stage 1
+  predicate, three forms of one permit number first in keyword and hybrid, BOE and cadastral references,
+  document reference, trigram only without an exact row, exact before trigram, threshold 0.6 inside the
+  snapshot, cross-tenant and private-document isolation, hidden documents not changing results, punctuation
+  queries, adversarial inputs, EXPLAIN with `enable_seqscan = off` on the tenant-norm B-tree).
+
 ## Dense retrieval and fusion (MVP-026)
 
 Modules: `src/dkms/adapters/db/postgres_vector.py` (vector candidates, active profile lookup),
@@ -1583,7 +1663,7 @@ ranking). No route, DTO or hydration here (MVP-027). No ANN index, no reranker, 
   orders by `embedding <=> :query ASC, chunk_id ASC` and applies `LIMIT 50` after the scope predicate.
   `cosine_similarity = 1 - cosine_distance`.
 - **Keyword candidates.** Unchanged MVP-025 `keyword_candidates`, limit 50, on the same session.
-- **Ranking by mode.** Keyword: lexical order, `keyword_rank` (the `keyword_score`). Semantic: cosine
+- **Ranking by mode (Stage 1; S11-014d changes keyword and hybrid, see its section).** Keyword: lexical order, `keyword_rank` (the `keyword_score`). Semantic: cosine
   order, `cosine_similarity`. Hybrid: RRF with `k = 60` (`RRF_K`), ranks start at 1, an absent branch
   contributes 0, duplicates across branches are merged by chunk ID, order is score DESC then chunk ID
   ASC, and the user limit applies last. Each `SearchHit` carries its `score_type`, `rank` and `score`.

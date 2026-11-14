@@ -184,3 +184,37 @@ Migration `0008_lexical_search` (`migrations/sql/0008_lexical_search.sql`) adds 
   `websearch_to_tsquery('spanish','edificación') @@ to_tsvector('dkms_es','...edificación...')` is false,
   and the unaccented `edificacion` is true. Exact identifiers still match through `identifier_vector`.
   Generations built before S11-014c keep their old vectors until refreshed.
+
+## Addendum (S11-014d): query side of lexical and identifier search
+
+- **Lexical query over both configs (closes the Stage 1 delta for new chunks).** For chunks with
+  `search_vector_simple` set (S11-014c), the FTS match is `search_vector @@ (websearch dkms_es OR websearch
+  dkms_en)` or `search_vector_simple @@ websearch dkms_simple` (design 7.6). The rank is the greatest
+  `ts_rank_cd` over the matched vectors. Accented queries match accented text in `es` and `und` chunks.
+- **Legacy chunks keep the Stage 1 predicate until refresh.** A chunk with `search_vector_simple IS NULL`
+  still matches through its own config (`language_config`) or the `identifier_vector` simple branch, with the
+  same score as before. No `dkms_*` config is used for it. Decision 5 is unchanged: the column stays nullable
+  and the refresh is S11-014e.
+- **Identifier branch (design 5.2 and 7.6).** Exact lookup on `chunk_identifiers (tenant_id, identifier_norm)`,
+  joined to the eligible scope. Exact before trigram. TITLE and DOCUMENT_REF rows count, so a reference finds
+  its first chunk. The trigram fallback applies only to a query norm with no exact row in scope and a length of
+  at least 5, and only to partial input (see the deviation below). Constants are listed in `docs/contracts.md`
+  (S11-014d section).
+- **Deviation from design 7.6 (driver decision, S11-014d option B).** Design 7.6 says "falling back to trigram
+  similarity >= 0.6 for partial input". The first implementation applied `%` at 0.6 to any norm with no exact
+  row. The Stage 1.1 e2e acceptance module then showed that a full-length sibling identifier returned a visible
+  document: `mvp030cenv2` (unpublished) returned `mvp030cenv1` (norms `MVP030CENV2`, `MVP030CENV1`, similarity
+  about 0.8). The fallback therefore reads "partial input" as a strict prefix: the stored norm must be strictly
+  longer than the query norm and start with it (`starts_with`, bound, no LIKE), and must also pass
+  the `%` operator at 0.6. Sibling identifiers of equal length, and near misses such as `GP-2026-0143` against `GP-2026-0142`,
+  never match. `GP-2026-014` still finds `GP20260142`. The acceptance assertions are unchanged. This deviation
+  is recorded here and needs no new ADR unless the driver asks for one.
+- **Three-branch RRF with `w_id`.** Default `w_id` is 2.0 (`DKMS_SEARCH_IDENTIFIER_WEIGHT`, finite and
+  greater than zero). Keyword mode fuses the identifier and lexical branches. Its `score_type` stays
+  `keyword_rank`, and the score remains the lexical `ts_rank_cd` (0.0 for identifier-only chunks). Semantic
+  mode is unchanged. `ScoreType`, the API schema and `docs/openapi.json` are unchanged. The only public
+  change is the setting.
+- **Deliberate limits.** The identifier branch uses `identifier_vector` for no new chunk. The trigram fallback
+  is not used for norms of 4 characters or fewer, and it is capped at four statements per query. The fused
+  RRF order can place a trigram chunk with a strong lexical hit ahead of an exact chunk without one (see the
+  S11-014d section of `docs/contracts.md`).

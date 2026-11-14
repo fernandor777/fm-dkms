@@ -299,6 +299,10 @@ Responses:
   `score_type` and `source`.
 - `score_type` is `keyword_rank` (keyword), `cosine_similarity` (semantic) or `rrf` (hybrid). Scores are
   not probabilities and are only comparable within one response.
+- Keyword and hybrid results rank exact identifier matches (for example `GP 2026/0142`, `gp-2026-0142` and
+  `GP20260142` for the same permit number) first (S11-014d). In `keyword` mode the score stays the lexical
+  `keyword_rank`, which is 0.0 for a chunk matched only by its identifier, so the scores of such a response
+  are not in descending order. Use the order, not the score, to rank results in that mode.
 - `source.document_url` is `/v1/documents/{document_id}`. `source.version_content_url` is
   `/v1/documents/{document_id}/versions/{version_id}/content`. That URL streams the exact original
   bytes (authorized, attachment). It is never a storage URL.
