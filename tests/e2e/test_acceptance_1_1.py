@@ -774,18 +774,18 @@ def test_5b_worker_sigterm_mid_processing_then_restart_finishes(scenario: Scenar
         diagnostic=_diagnostic(s, stored.version_id),
         abort=_worker_alive(s),
     )
-    # SIGTERM while the job is in flight: the seam raises JOB_INTERRUPTED, which is a retryable
-    # failure, and the worker exits cleanly.
+    # SIGTERM while the job is in flight: the seam raises JOB_INTERRUPTED, the worker releases the
+    # job without counting the attempt (ADR-017) and exits cleanly.
     assert paused.terminate() == 0, paused.diagnostic()
     job = _job_rows(s.db, stored.version_id)[0]
     assert job["status"] == "RETRY_WAIT", job
-    assert job["attempts"] == 1, job
+    assert job["attempts"] == 0, job
     assert job["last_error_code"] == "JOB_INTERRUPTED", job
 
     _start_worker(s, "worker-restart")
     _wait_version_ready(s, stored)
     jobs = _job_rows(s.db, stored.version_id)
-    assert [(j["status"], j["attempts"]) for j in jobs] == [("SUCCEEDED", 2)], jobs
+    assert [(j["status"], j["attempts"]) for j in jobs] == [("SUCCEEDED", 1)], jobs
     generations = s.db.read(
         "SELECT status FROM index_generations WHERE document_version_id = :v",
         {"v": stored.version_id},

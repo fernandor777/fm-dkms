@@ -18,11 +18,11 @@ from dkms.domain.jobs import JobStatus
 
 @pytest.mark.parametrize(
     ("attempts", "expected"),
-    [(1, 2), (2, 4), (3, 8), (8, 256), (9, 300), (50, 300)],
+    [(1, 30), (2, 120), (3, 480), (4, 900), (5, 900), (50, 900)],
 )
-def test_upper_bound_is_min_of_300_and_two_to_the_attempts(attempts: int, expected: int) -> None:
+def test_upper_bound_grows_by_four_from_30_seconds_up_to_900(attempts: int, expected: int) -> None:
     assert retry_delay_upper_bound(attempts) == expected
-    assert RETRY_DELAY_CAP_SECONDS == 300
+    assert RETRY_DELAY_CAP_SECONDS == 900
 
 
 def test_upper_bound_rejects_unclaimed_attempts() -> None:
@@ -30,20 +30,30 @@ def test_upper_bound_rejects_unclaimed_attempts() -> None:
         retry_delay_upper_bound(0)
 
 
-def test_delay_draws_from_injected_uniform_over_zero_to_upper_bound() -> None:
+def test_delay_draws_from_injected_uniform_over_the_upper_half() -> None:
     calls: list[tuple[float, float]] = []
 
     def fake(a: float, b: float) -> float:
         calls.append((a, b))
-        return 1.5
+        return 75.0
 
-    assert retry_delay_seconds(2, uniform=fake) == 1.5
-    assert calls == [(0.0, 4.0)]
+    assert retry_delay_seconds(2, uniform=fake) == 75.0
+    assert calls == [(60.0, 120.0)]
 
 
 def test_delay_is_clamped_to_the_allowed_range() -> None:
-    assert retry_delay_seconds(1, uniform=lambda a, b: b + 100.0) == 2.0
-    assert retry_delay_seconds(1, uniform=lambda a, b: -5.0) == 0.0
+    assert retry_delay_seconds(1, uniform=lambda a, b: b + 100.0) == 30.0
+    assert retry_delay_seconds(1, uniform=lambda a, b: -5.0) == 15.0
+
+
+def test_default_attempts_wait_at_least_twelve_minutes_before_dead() -> None:
+    """Review02 finding 2: a short outage must not use up every attempt."""
+    max_attempts = 5
+    retries = range(1, max_attempts)
+    shortest = sum(retry_delay_seconds(n, uniform=lambda a, b: a) for n in retries)
+    longest = sum(retry_delay_seconds(n, uniform=lambda a, b: b) for n in retries)
+    assert shortest >= 12 * 60
+    assert (shortest, longest) == (765.0, 1530.0)
 
 
 def test_retryable_failure_with_attempts_left_is_retry_wait() -> None:
@@ -55,7 +65,7 @@ def test_retryable_failure_with_attempts_left_is_retry_wait() -> None:
         uniform=lambda a, b: b,
     )
     assert decision.job_status is JobStatus.RETRY_WAIT
-    assert decision.delay_seconds == 2.0
+    assert decision.delay_seconds == 30.0
     assert decision.version_status is VersionIndexStatus.RETRY_WAIT
 
 

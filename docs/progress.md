@@ -745,3 +745,43 @@ Addendum to S11-017d (backlog, 2026-11-14): the user asked for the open decision
 Addendum (backlog, 2026-11-14): documentation and tooling follow-ups found while writing the README were added to the Stage 1.1 backlog as S11-020a to S11-020j (stale ADR statuses, make help regex, CHANGELOG/CONTRIBUTING/SECURITY, production checklist, ci.md and evaluation.md, ledger wording of the 0.784 figure, live check of the README dev-stack path, api.md port, readability review, docs/reviews). Not started. The OpenAPI If-Match mismatch was delegated to a worker separately.
 
 Addendum (OpenAPI, 2026-11-14): docs/openapi.json now marks If-Match as required for PATCH /v1/documents/{document_id}; runtime unchanged (a missing header still returns 428). Worker: dkms-implementer-hi; driver reviewed the diff (one-line snapshot change, hidden generated parameter plus openapi_extra, unit test updated). Evidence: make check 0, make test-unit 3002 passed, make repo-checks 8/8, scripts/openapi_compat.py against the Stage 1 snapshot 0 BREAKING and 36 ADDITIVE (the document PATCH is a new operation there, so the flag is not compared). Not run: integration, e2e, gateway. No ADR (documentation accuracy of a Stage 1.1 route). Collection PATCH/DELETE have the same mismatch: backlog S11-020k.
+
+Issue: review02 finding 1 (parser child could read the worker's secrets) — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the code (the dkms-implementer agent was not available in the session, so there was no separate worker or independent review).
+Files: src/dkms/worker/process_hardening.py (new), src/dkms/worker/main.py, src/dkms/worker/subprocess_parser.py (docstrings), docs/contracts.md, tests/unit/test_process_hardening.py (new), tests/unit/test_worker_main.py.
+Change: the worker marks itself non-dumpable before loading settings; on Linux a failure stops startup (exit 1). No schema, API or version change.
+Validation: make ci-local 0 (3007 unit and contract tests, repo checks 8/8); make test-integration 0 (1197 passed, 1 deselected); make test-e2e 0 (3 of 3 runs); make build-ml 0. In the dkms/worker:dev image with compose's restrictions (non-root, read-only, cap_drop ALL, no-new-privileges), a child read the parent's environ without hardening and was denied with it; mem was denied in both. That probe called harden_process() from a script, not from a running worker.
+Note: the first make test-integration run failed while building ("image dkms/api:dev already exists": services sharing one tag build in parallel). Integration and e2e passed with COMPOSE_PARALLEL_LIMIT=1 COMPOSE_BAKE=false; scripts not changed.
+Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider.
+Open: not a sandbox. The child keeps the worker's user, file access and network; running the parser in a separate user or container without network is not designed (needs an ADR).
+
+Issue: review02 finding 2 (short outages dead-lettered jobs) — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the code (the dkms-implementer agent was not available in the session, so there was no separate worker or independent review). Plan approved by the user.
+Files: src/dkms/application/job_queue.py, docs/adr/016-retry-backoff.md (new), docs/contracts.md, docs/runbooks/dead-jobs.md, README.md (ADR range), tests/unit/test_job_queue_logic.py, tests/integration/test_job_queue.py, tests/integration/helpers_refresh_lexical.py.
+Change: retry delay is uniform(u/2, u) with u = min(900, 30 * 4**(attempts-1)) seconds; about 13 to 26 minutes of waiting before DEAD at 5 attempts (ADR-016). No schema, API or config change.
+Validation: make ci-local 0 (3008 unit and contract tests); make test-integration 0 (1197 passed, 1 deselected); make test-e2e 0 (3 of 3 runs). Compose runs used COMPOSE_PARALLEL_LIMIT=1 COMPOSE_BAKE=false.
+Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider. No real outage was simulated against a running stack.
+Open: outages longer than the schedule still end in DEAD; a shutdown interruption still consumes an attempt (review02 finding 3).
+
+Issue: review02 finding 3 (worker shutdown consumed job attempts) — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the code (no separate worker or independent review). Plan, including the exception to the attempt limit, approved by the user.
+Files: src/dkms/adapters/db/repositories/jobs.py, src/dkms/application/job_queue.py, src/dkms/worker/scheduler.py, docs/adr/017-shutdown-release.md (new), docs/adr/016-retry-backoff.md, docs/contracts.md, docs/runbooks/dead-jobs.md, README.md (ADR range), tests/unit/{helpers_scheduler,test_worker_scheduler,test_parsing_step}.py, tests/integration/test_job_queue.py, tests/e2e/test_acceptance_1_1.py.
+Change: an interruption reported after a stop request releases the job (RETRY_WAIT, due at once, attempts - 1) instead of recording a failure. No schema, API or config change.
+Validation: make ci-local 0 (3012 unit and contract tests, repo checks 8/8); make test-integration 0 (1199 passed, 1 deselected); make test-e2e 0 (3 of 3 runs).
+Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider.
+Open: a missed shutdown deadline or a killed worker still counts the attempt.
+
+Issue: review02 finding 4 (compose did not restart the worker) — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the change (no separate worker or independent review). Plan approved by the user.
+Files: compose.yaml (worker service), docs/contracts.md, tests/unit/test_compose_worker.py (new).
+Change: worker restart: unless-stopped and stop_grace_period: 45s (compose's default of 10 s was shorter than the 30 s shutdown deadline). No code, schema or ADR change.
+Validation: make ci-local 0 (3014 unit and contract tests). Live check with the real worker image and local models in a throwaway compose project (own volume, removed afterwards): SIGTERM to PID 1 gave a clean exit and compose restarted the worker (restart count 1); after compose stop it stayed exited (code 0). The live check did not interrupt a job or trigger an abandon.
+Not run: integration, e2e and ml suites (no source code changed).
+Open: a worker that cannot start now restarts repeatedly instead of stopping.
+
+Issue: independent review of the review02 fixes (follow-ups) — Status: ACCEPTED (2026-12-22)
+Reviewer: a Sonnet subagent (read and run only). It found no high-severity bug. Driver: Sonnet 5.6 wrote the follow-ups; they were not reviewed again.
+Files: Makefile (infra-down), docs/environment.md, docs/contracts.md, docs/adr/017-shutdown-release.md, tests/unit/test_compose_worker.py, tests/integration/test_job_queue.py.
+Change: make infra-down also stops the ml-profile worker; documented that a same-user parent of the worker defeats the hardening, with a compose guard test; added a release test for a version with an active generation; recorded the process-group shutdown limit.
+Validation: make ci-local 0 (3015 unit and contract tests); make test-integration 0 (1200 passed, 1 deselected). e2e not run (no source code changed). make infra-down checked as a dry run only.
+Open: the process-group shutdown case was not reproduced.

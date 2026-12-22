@@ -21,6 +21,9 @@ is then abandoned: the fenced lease is left untouched (no failure, no success) f
 abandoned job stops the loop: ``run_forever`` returns and claims nothing more, because the
 abandoned handler may still be running and its cancel is permanent. The process then exits.
 
+A handler that reports an interruption after a stop request, within the deadline, releases the
+job: it is due at once and the claim does not count as an attempt (ADR-017).
+
 Time and waiting are injected (``clock``, ``stop``); the only waits are Event timeouts.
 """
 
@@ -52,6 +55,8 @@ HANDLER_RETURNED_CODE: Final = "HANDLER_RETURNED"
 SHUTDOWN_DEADLINE_SECONDS: Final = 30.0
 IDLE_POLL_SECONDS: Final = 1.0
 REAP_LIMIT: Final = 10
+# Codes a handler raises when should_stop() turns True.
+_INTERRUPTED_CODES: Final = frozenset({"JOB_INTERRUPTED", "PARSE_INTERRUPTED"})
 _SUPERVISE_TICK_SECONDS: Final = 0.1
 _HEARTBEAT_JOIN_SECONDS: Final = 5.0
 
@@ -70,6 +75,8 @@ class JobQueuePort(Protocol):
     def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None: ...
 
     def is_succeeded(self, lease: JobLease) -> bool: ...
+
+    def release(self, lease: JobLease, *, code: str) -> None: ...
 
 
 @dataclass
@@ -311,6 +318,8 @@ class Scheduler:
                 outcome.error.code,
                 outcome.error.retryable,
             )
+            if self._stop.is_set() and outcome.error.code in _INTERRUPTED_CODES:
+                return self._release(lease, code=outcome.error.code)
             return self._fail(lease, code=outcome.error.code, retryable=outcome.error.retryable)
         logger.error(
             "job %s: unexpected handler error; recording %s",
@@ -322,8 +331,15 @@ class Scheduler:
 
     def _fail(self, lease: JobLease, *, code: str, retryable: bool) -> str:
         """Record a failure through the fence. Returns ``lease_lost`` or ``failure``."""
+        return self._write(lease, lambda: self._queue.fail(lease, code=code, retryable=retryable))
+
+    def _release(self, lease: JobLease, *, code: str) -> str:
+        """Hand back an interrupted job through the fence. Same labels as :meth:`_fail`."""
+        return self._write(lease, lambda: self._queue.release(lease, code=code))
+
+    def _write(self, lease: JobLease, write: Callable[[], None]) -> str:
         try:
-            self._queue.fail(lease, code=code, retryable=retryable)
+            write()
         except LeaseLost:
             logger.warning(
                 "job %s: lease lost before the failure was recorded; ignored", lease.job_id

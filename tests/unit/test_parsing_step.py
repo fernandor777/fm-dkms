@@ -273,6 +273,8 @@ class _HeartbeatQueue:
         self.enough_beats = threading.Event()
         self.failures: list[tuple[str, bool]] = []
         self.failed = threading.Event()
+        self.releases: list[str] = []
+        self.released = threading.Event()
         self._lock = threading.Lock()
 
     def reap(self, *, limit: int) -> int:
@@ -294,6 +296,10 @@ class _HeartbeatQueue:
     def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None:
         self.failures.append((code, retryable))
         self.failed.set()
+
+    def release(self, lease: JobLease, *, code: str) -> None:
+        self.releases.append(code)
+        self.released.set()
 
 
 class _ParsingHandler:
@@ -354,8 +360,9 @@ def test_heartbeats_keep_arriving_while_the_child_runs(tmp_path: Path) -> None:
         scheduler.request_stop()
     runner.join(BOUND)
     assert not runner.is_alive()
-    assert queue.failed.is_set()
-    assert queue.failures == [(PARSE_INTERRUPTED_CODE, True)]
+    assert queue.released.is_set()
+    assert queue.releases == [PARSE_INTERRUPTED_CODE]
+    assert not queue.failed.is_set()
     child = int(marker.read_text())
     assert not _alive(child)
     assert list(base.iterdir()) == []

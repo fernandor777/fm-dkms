@@ -566,7 +566,8 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   `status = 'LEASED'` and `lease_until > clock_timestamp()`. A stale heartbeat returns `False`.
   A stale fail raises `LeaseLost` and changes nothing.
 - **Retry:** `retryable` and `attempts < max_attempts` gives `RETRY_WAIT` with
-  `next_attempt_at = clock_timestamp() + uniform(0, min(300, 2**attempts))`. Otherwise the job is
+  `next_attempt_at = clock_timestamp() + uniform(u/2, u)`, `u = min(900, 30 * 4**(attempts-1))`
+  seconds (ADR-016). Otherwise the job is
   `DEAD`. The lease fields are cleared in both cases. `last_error_code` is an upper-snake typed code
   (`[A-Z][A-Z0-9_]{0,127}`). `last_error_detail` stays NULL in this issue.
 - **Job and version status mapping:**
@@ -664,6 +665,14 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   and `main` exits with code 0 (the orchestrator restarts the process). `cancel()` is permanent for
   the process, so a cancelled parser never serves another job. Idle shutdown returns at once. A stop
   request before a cycle claims nothing.
+- **Orchestrator requirements:** restart the worker after any exit, including code 0 (an abandoned
+  job), and allow more than the 30 s shutdown deadline before killing it. `compose.yaml` sets
+  `restart: unless-stopped` and `stop_grace_period: 45s`.
+- **Release on clean shutdown (ADR-017):** when a stop was requested, the lease is still held and the
+  handler raises `JOB_INTERRUPTED` or `PARSE_INTERRUPTED` within the deadline, the scheduler calls
+  `JobQueue.release` instead of `fail`. Under the same fence the job becomes `RETRY_WAIT`, due at
+  once, and `attempts` drops by one. `claim_generation` is unchanged and still grows on the next
+  claim. The version follows the retryable-failure rule. Every other outcome counts the attempt.
 - **Test seams** (honored only when `DKMS_ENVIRONMENT=test`; in `development` and `production` they are
   ignored and a warning naming the variable and environment is logged, never the value):
   `DKMS_WORKER_TEST_HANDLER=block` selects `BlockingTestHandler`, which ignores `should_stop` and
@@ -982,6 +991,15 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
   `PYTHONDONTWRITEBYTECODE=1`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and when configured
   `DKMS_MODELS_DIR` and `DKMS_EMBEDDING_MANIFEST_PATH`. Nothing is inherited from the parent.
   `DKMS_DATABASE_URL`, `DKMS_MIGRATION_*`, S3 keys and any other variable are never passed (tested).
+- **Worker hardening.** The child runs as the worker's user, so the allowlist alone does not protect the
+  secrets. `worker/main.py` first marks the worker non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`,
+  `worker/process_hardening.py`), so a child without `CAP_SYS_PTRACE` cannot read the worker's
+  `/proc/<pid>/environ` or `mem`. On Linux a failure stops startup (exit 1); other platforms log a
+  warning. Limits: this is not a sandbox. The child keeps the worker's user, file access (including a
+  `.env` file on host runs) and network, and other processes of that user stay readable. That includes
+  a parent of the worker (a shell wrapper, `init: true`, `docker run --init`) and a `docker compose
+  exec` session: any of them holding the same environment leaks the secrets. Run the worker as PID 1,
+  as `compose.yaml` does. Debuggers and profilers need root to attach to the worker.
 - **Per-call directory.** `tempfile.mkdtemp(prefix="dkms-parse-", dir=temp_base_dir)` (mode 0700;
   `temp_base_dir` defaults to the system temp directory, a constructor argument). It holds `out/`
   (result files), `home/` and `home/tmp`. It is removed in a `finally` after the group is dead, on

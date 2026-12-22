@@ -174,7 +174,7 @@ def test_heartbeat_after_expiry_without_reclaim_returns_false(h: Harness) -> Non
 
 def test_retryable_fail_schedules_retry_wait_inside_the_delay_window(h: Harness) -> None:
     seeded = h.seed()
-    queue = h.queue(uniform=lambda a, b: b)  # maximum delay: min(300, 2**1) = 2 seconds
+    queue = h.queue(uniform=lambda a, b: b)  # maximum delay after attempt 1: 30 s
     lease = queue.claim("worker-1", lease_seconds=120)
     assert lease is not None
 
@@ -187,7 +187,7 @@ def test_retryable_fail_schedules_retry_wait_inside_the_delay_window(h: Harness)
     assert row["lease_owner"] is None and row["lease_until"] is None
     assert row["last_error_code"] == "OBJECT_STORE_UNAVAILABLE"
     assert row["last_error_detail"] is None
-    assert t0 + timedelta(seconds=2) <= row["next_attempt_at"] <= t1 + timedelta(seconds=2)
+    assert t0 + timedelta(seconds=30) <= row["next_attempt_at"] <= t1 + timedelta(seconds=30)
     version = h.version(seeded.version_id)
     assert version["index_status"] == "RETRY_WAIT"
     assert version["error_code"] == "OBJECT_STORE_UNAVAILABLE"
@@ -527,3 +527,57 @@ def test_reaper_keeps_tenant_lineage_and_leaves_other_tenants_alone(h: Harness) 
 def test_reap_rejects_a_non_positive_limit_before_any_write(h: Harness) -> None:
     with pytest.raises(ValueError):
         h.queue().reap(limit=0)
+
+
+def test_release_on_the_last_attempt_keeps_the_job_claimable_and_uncounted(h: Harness) -> None:
+    seeded = h.seed(max_attempts=1)
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None
+
+    queue.release(lease, code="JOB_INTERRUPTED")
+
+    row = h.job(seeded.job_id)
+    assert (row["status"], row["attempts"]) == ("RETRY_WAIT", 0)
+    assert row["lease_owner"] is None and row["lease_until"] is None
+    assert row["last_error_code"] == "JOB_INTERRUPTED"
+    assert h.version(seeded.version_id)["index_status"] == "RETRY_WAIT"
+    again = queue.claim("worker-2", lease_seconds=120)
+    assert again is not None
+    assert (again.job_id, again.attempt) == (seeded.job_id, 1)
+    assert again.claim_generation == lease.claim_generation + 1
+
+
+def test_release_by_a_stale_worker_changes_nothing(h: Harness) -> None:
+    seeded = h.seed()
+    queue = h.queue()
+    stale = queue.claim("worker-1", lease_seconds=120)
+    assert stale is not None
+    h.set_lease_until(seeded.job_id, -1)
+    assert queue.claim("worker-2", lease_seconds=120) is not None
+    before = h.job(seeded.job_id)
+
+    with pytest.raises(LeaseLost):
+        queue.release(stale, code="JOB_INTERRUPTED")
+
+    assert h.job(seeded.job_id) == before
+
+
+def test_release_of_a_reindex_leaves_the_ready_version_untouched(h: Harness) -> None:
+    seeded = h.seed()
+    h.seed_ready_generation(seeded)
+    reindex_job = h.add_job(
+        seeded.tenant, seeded.document_id, seeded.version_id, kind="REINDEX_VERSION"
+    )
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None and lease.job_id == reindex_job
+    active_before = h.active_generation(seeded.version_id)
+    version_before = h.version(seeded.version_id)
+
+    queue.release(lease, code="JOB_INTERRUPTED")
+
+    row = h.job(reindex_job)
+    assert (row["status"], row["attempts"]) == ("RETRY_WAIT", 0)
+    assert h.version(seeded.version_id) == version_before
+    assert h.active_generation(seeded.version_id) == active_before

@@ -29,6 +29,7 @@ from dkms.worker.main import (
     shutdown_deadline,
 )
 from dkms.worker.pipeline import IndexingPipelineHandler
+from dkms.worker.process_hardening import HardeningError
 from dkms.worker.scheduler import SHUTDOWN_DEADLINE_SECONDS
 from dkms.worker.wiring import PipelineComponents, WiringError
 
@@ -53,6 +54,26 @@ def _stub_pipeline_builder(monkeypatch: pytest.MonkeyPatch) -> None:
         return PipelineComponents(handler=sentinel, embedder=embedder)
 
     monkeypatch.setattr(worker_main, "build_pipeline", stub)
+
+
+@pytest.fixture(autouse=True)
+def _stub_hardening(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``main()`` runs in the pytest process here; hardening it would be permanent."""
+    monkeypatch.setattr(worker_main, "harden_process", lambda: None)
+
+
+def test_main_stops_before_settings_when_hardening_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail() -> None:
+        raise HardeningError("the process is still dumpable")
+
+    def unreachable() -> Settings:
+        raise AssertionError("settings were loaded")
+
+    monkeypatch.setattr(worker_main, "harden_process", fail)
+    monkeypatch.setattr(worker_main, "Settings", unreachable)
+    assert main(["--once"]) == EXIT_RUNTIME_ERROR
 
 
 def _select(settings: Settings) -> SelectedHandler:

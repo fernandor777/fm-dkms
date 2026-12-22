@@ -53,7 +53,7 @@ infra-up: ## Start persistent dev Postgres + S3 emulator, init bucket (MVP-004)
 	$(DEV_COMPOSE) run --rm storage-init
 
 infra-down: ## Stop the persistent dev stack; keeps volumes and data (MVP-004)
-	$(DEV_COMPOSE) stop
+	$(DEV_COMPOSE) --profile ml stop
 
 infra-smoke: ## Run Postgres/pgvector/S3 smoke tests against the running dev stack (MVP-004)
 	DKMS_TEST_RUN_ID=dev-smoke \

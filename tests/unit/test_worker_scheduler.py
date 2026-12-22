@@ -15,8 +15,10 @@ from uuid import uuid4
 import pytest
 
 from dkms.application.job_queue import LeaseLost
+from dkms.application.refresh_lexical_service import JOB_INTERRUPTED_CODE
 from dkms.domain.jobs import JobLease
 from dkms.worker.handlers import RetryableJobError, TerminalJobError, UnimplementedHandler
+from dkms.worker.parsing_step import PARSE_INTERRUPTED_CODE
 from dkms.worker.scheduler import (
     HANDLER_RETURNED_CODE,
     INTERNAL_ERROR_CODE,
@@ -329,6 +331,33 @@ def test_shutdown_within_deadline_lets_a_cooperative_handler_finish_and_record_f
     )
     assert scheduler.run_once() is True
     assert queue.fails == [("SHUTDOWN_REQUESTED", True)]
+
+
+@pytest.mark.parametrize("code", [JOB_INTERRUPTED_CODE, PARSE_INTERRUPTED_CODE])
+def test_interruption_after_a_stop_request_releases_the_job_without_a_failure(code: str) -> None:
+    queue = FakeQueue([_lease()])
+    stop = threading.Event()
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        stop.set()
+        raise RetryableJobError(code)
+
+    scheduler = _scheduler(queue, ScriptedHandler(body), stop=stop, clock=FakeClock(step=0.0))
+    assert scheduler.run_once() is True
+    assert queue.releases == [code]
+    assert queue.fails == []
+
+
+@pytest.mark.parametrize("code", [JOB_INTERRUPTED_CODE, PARSE_INTERRUPTED_CODE])
+def test_interruption_without_a_stop_request_still_counts(code: str) -> None:
+    queue = FakeQueue([_lease()])
+
+    def body(lease: JobLease, should_stop: Callable[[], bool]) -> None:
+        raise RetryableJobError(code)
+
+    assert _scheduler(queue, ScriptedHandler(body)).run_once() is True
+    assert queue.fails == [(code, True)]
+    assert queue.releases == []
 
 
 @pytest.mark.parametrize(
