@@ -4,10 +4,12 @@
       "additionalProperties": false,
       "properties": {
         "document": {
+          "description": "The document.",
           "title": "Document",
           "type": "string"
         },
         "processing": {
+          "description": "Its processing status.",
           "title": "Processing",
           "type": "string"
         }
@@ -24,6 +26,7 @@
   "description": "202 body for accepted uploads (plan 7.3).",
   "properties": {
     "document_id": {
+      "description": "Document ID.",
       "format": "uuid",
       "title": "Document Id",
       "type": "string"
@@ -31,23 +34,28 @@
     "index_status": {
       "const": "QUEUED",
       "default": "QUEUED",
+      "description": "Indexing state of the version.",
       "title": "Index Status",
       "type": "string"
     },
     "job_id": {
+      "description": "Indexing job ID.",
       "format": "uuid",
       "title": "Job Id",
       "type": "string"
     },
     "links": {
-      "$ref": "#/$defs/UploadLinks"
+      "$ref": "#/$defs/UploadLinks",
+      "description": "Relative URLs to follow."
     },
     "version_id": {
+      "description": "Version ID.",
       "format": "uuid",
       "title": "Version Id",
       "type": "string"
     },
     "version_number": {
+      "description": "Version number, starting at 1.",
       "minimum": 1,
       "title": "Version Number",
       "type": "integer"

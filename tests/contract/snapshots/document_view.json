@@ -78,7 +78,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "State of the job in progress, if any."
         },
         "current_version_index_status": {
           "anyOf": [
@@ -88,7 +89,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Indexing state of the current version."
         }
       },
       "required": [
@@ -116,6 +118,7 @@
   "additionalProperties": false,
   "properties": {
     "created_at": {
+      "description": "Creation time (UTC).",
       "format": "date-time",
       "title": "Created At",
       "type": "string"
@@ -130,6 +133,7 @@
           "type": "null"
         }
       ],
+      "description": "Version most recently uploaded.",
       "title": "Current Version Id"
     },
     "description": {
@@ -141,6 +145,7 @@
           "type": "null"
         }
       ],
+      "description": "Free text description.",
       "title": "Description"
     },
     "doc_type": {
@@ -152,34 +157,42 @@
           "type": "null"
         }
       ],
+      "description": "Document type chosen by the client.",
       "title": "Doc Type"
     },
     "id": {
+      "description": "Identifier.",
       "format": "uuid",
       "title": "Id",
       "type": "string"
     },
     "language": {
-      "$ref": "#/$defs/Language"
+      "$ref": "#/$defs/Language",
+      "description": "Language: en, es, or und when unknown."
     },
     "lifecycle_status": {
-      "$ref": "#/$defs/DocumentLifecycleStatus"
+      "$ref": "#/$defs/DocumentLifecycleStatus",
+      "description": "ACTIVE or ARCHIVED."
     },
     "metadata": {
       "additionalProperties": {
         "$ref": "#/$defs/JsonValue"
       },
+      "description": "Client-defined JSON object.",
       "title": "Metadata",
       "type": "object"
     },
     "owner_user_id": {
+      "description": "User who owns it.",
       "title": "Owner User Id",
       "type": "string"
     },
     "processing": {
-      "$ref": "#/$defs/ProcessingSummaryView"
+      "$ref": "#/$defs/ProcessingSummaryView",
+      "description": "Short indexing status."
     },
     "row_revision": {
+      "description": "Revision number. The ETag is this value in double quotes.",
       "minimum": 1,
       "title": "Row Revision",
       "type": "integer"
@@ -194,13 +207,16 @@
           "type": "null"
         }
       ],
+      "description": "Version that search uses; null until one is indexed.",
       "title": "Search Version Id"
     },
     "title": {
+      "description": "Title.",
       "title": "Title",
       "type": "string"
     },
     "updated_at": {
+      "description": "Last change time (UTC).",
       "format": "date-time",
       "title": "Updated At",
       "type": "string"
@@ -215,6 +231,7 @@
           "type": "null"
         }
       ],
+      "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
       "title": "Valid From"
     },
     "valid_to": {
@@ -227,10 +244,12 @@
           "type": "null"
         }
       ],
+      "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
       "title": "Valid To"
     },
     "visibility": {
-      "$ref": "#/$defs/DocumentVisibility"
+      "$ref": "#/$defs/DocumentVisibility",
+      "description": "PRIVATE, or TENANT for everyone in the tenant."
     }
   },
   "required": [

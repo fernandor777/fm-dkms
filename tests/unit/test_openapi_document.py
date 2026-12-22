@@ -21,10 +21,11 @@ def _operations(spec: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
     return [(path, method, op) for path, ops in spec["paths"].items() for method, op in ops.items()]
 
 
-def test_every_operation_has_a_known_tag(spec: dict[str, Any]) -> None:
+def test_every_operation_has_a_known_tag_and_a_description(spec: dict[str, Any]) -> None:
     known = {tag["name"] for tag in spec["tags"]}
     for path, method, operation in _operations(spec):
         assert set(operation.get("tags", [])) <= known and operation.get("tags"), (path, method)
+        assert operation.get("description"), (path, method)
 
 
 def test_v1_declares_identity_headers_and_health_does_not(spec: dict[str, Any]) -> None:

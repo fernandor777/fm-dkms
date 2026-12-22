@@ -10,6 +10,14 @@
     }
   },
   "additionalProperties": false,
+  "examples": [
+    {
+      "context_id": "GP-2026-0142",
+      "context_type": "permit",
+      "name": "Zoning permits",
+      "visibility": "PRIVATE"
+    }
+  ],
   "properties": {
     "context_id": {
       "anyOf": [
@@ -23,6 +31,7 @@
         }
       ],
       "default": null,
+      "description": "ID of the external context.",
       "title": "Context Id"
     },
     "context_system": {
@@ -37,6 +46,7 @@
         }
       ],
       "default": null,
+      "description": "System that owns the context. Needs context_type and context_id.",
       "title": "Context System"
     },
     "context_type": {
@@ -51,6 +61,7 @@
         }
       ],
       "default": null,
+      "description": "Kind of external context. Goes together with context_id.",
       "title": "Context Type"
     },
     "description": {
@@ -64,9 +75,11 @@
         }
       ],
       "default": null,
+      "description": "Free text description.",
       "title": "Description"
     },
     "name": {
+      "description": "Collection name.",
       "maxLength": 200,
       "minLength": 1,
       "title": "Name",
@@ -74,7 +87,8 @@
     },
     "visibility": {
       "$ref": "#/$defs/CollectionVisibility",
-      "default": "PRIVATE"
+      "default": "PRIVATE",
+      "description": "PRIVATE, or TENANT for everyone in the tenant."
     }
   },
   "required": [

@@ -162,6 +162,11 @@ async def search_knowledge(
     identity: Annotated[IdentityContext, Depends(get_identity)],
     services: Annotated[ServiceContainer, Depends(get_services)],
 ) -> SearchResponse:
+    """Ranked search over the published index, limited to what you may read. It returns at most
+    `limit` results, with no total and no next page. `mode` is `keyword`, `semantic` or `hybrid`;
+    the last two answer 503 when query embedding is unavailable, with no fallback. Scores compare
+    only within one response.
+    """
     try:
         searcher: Searcher = services.search()
     except ServicesNotConfiguredError:

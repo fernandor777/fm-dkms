@@ -31,7 +31,7 @@ from typing import Final, Literal
 import anyio
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from dkms.api.services import ServiceContainer
 from dkms.config import EMBEDDING_MODEL_ID, EMBEDDING_MODEL_REVISION, Settings
@@ -57,8 +57,12 @@ CheckResult = Literal["ok", "timeout", "unavailable", "missing", "disabled"]
 class ReadinessBody(BaseModel):
     """Body of GET /health/ready (200 when status is ok, 503 when unavailable)."""
 
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
     status: Literal["ok", "unavailable"]
+    """ok, or unavailable if any check failed."""
     checks: dict[str, CheckResult]
+    """Result of each check."""
 
 
 class ReadinessGate:
@@ -85,6 +89,7 @@ _FALLBACK_GATE: Final = ReadinessGate()
 
 @router.get("/health/live")
 def live() -> dict[str, str]:
+    """Liveness: 200 while the process serves HTTP. Touches no dependency and needs no identity."""
     return {"status": "ok"}
 
 
@@ -162,6 +167,9 @@ async def _evaluate(
     summary="Readiness: bounded database, object storage and model-artifact checks",
 )
 async def ready(request: Request) -> JSONResponse:
+    """Readiness: checks the database, object storage and model files. 503 if any check fails.
+    Needs no identity.
+    """
     settings: Settings = request.app.state.settings
     services: ServiceContainer = request.app.state.services
     gate: ReadinessGate = getattr(request.app.state, "readiness_gate", None) or _FALLBACK_GATE

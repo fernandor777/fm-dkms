@@ -27,17 +27,24 @@ __all__ = ["CurrencyView"]
 
 class CurrencyView(StrictModel):
     is_latest_version: bool
+    """True when this is the document's current version."""
     current_version_number: int | None = Field(ge=1)
+    """Number of the current version."""
     # Omitted from the JSON when None (exclude_if), never serialized as null.
     newer_version_status: NewerVersionStatus | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    """Processing state of the newer version. Present only when this one is not the latest."""
     valid_from: date | None
+    """First day the instrument is in force (YYYY-MM-DD), if recorded."""
     valid_to: date | None
+    """Last day the instrument is in force (YYYY-MM-DD), if recorded."""
     # S11-015e: the status on the request date. Always sent, never omitted.
     validity_status: ValidityStatus
+    """IN_FORCE, NOT_YET_IN_FORCE, EXPIRED or UNKNOWN on the as_of date."""
     # S11-015d: omitted from the JSON when False (never sent as false), like newer_version_status.
     legally_superseded: bool = Field(default=False, exclude_if=lambda value: value is False)
+    """Present and true only when a document you can read supersedes or repeals this one."""
 
     @classmethod
     def from_domain(cls, block: CurrencyBlock) -> Self:

@@ -24,22 +24,26 @@
       "additionalProperties": false,
       "properties": {
         "attempts": {
+          "description": "Attempts that count toward the limit.",
           "minimum": 0,
           "title": "Attempts",
           "type": "integer"
         },
         "document_version_id": {
+          "description": "Version the job works on.",
           "format": "uuid",
           "title": "Document Version Id",
           "type": "string"
         },
         "id": {
+          "description": "Identifier.",
           "format": "uuid",
           "title": "Id",
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/JobKind"
+          "$ref": "#/$defs/JobKind",
+          "description": "Kind of job."
         },
         "last_error_code": {
           "anyOf": [
@@ -50,6 +54,7 @@
               "type": "null"
             }
           ],
+          "description": "Code of the last failure.",
           "title": "Last Error Code"
         },
         "last_error_detail": {
@@ -61,9 +66,11 @@
               "type": "null"
             }
           ],
+          "description": "Always null.",
           "title": "Last Error Detail"
         },
         "max_attempts": {
+          "description": "Attempts allowed before DEAD.",
           "minimum": 1,
           "title": "Max Attempts",
           "type": "integer"
@@ -78,10 +85,12 @@
               "type": "null"
             }
           ],
+          "description": "Earliest time of the next attempt.",
           "title": "Next Attempt At"
         },
         "status": {
-          "$ref": "#/$defs/JobStatus"
+          "$ref": "#/$defs/JobStatus",
+          "description": "Current state."
         },
         "step": {
           "anyOf": [
@@ -95,9 +104,11 @@
             }
           ],
           "default": null,
+          "description": "Pipeline step last reached.",
           "title": "Step"
         },
         "updated_at": {
+          "description": "Last change time (UTC).",
           "format": "date-time",
           "title": "Updated At",
           "type": "string"
@@ -122,6 +133,7 @@
       "additionalProperties": false,
       "properties": {
         "items": {
+          "description": "The items of this page.",
           "items": {
             "$ref": "#/$defs/ProcessingVersionEntry"
           },
@@ -138,6 +150,7 @@
             }
           ],
           "default": null,
+          "description": "Pass as cursor to get the next page; null on the last one.",
           "title": "Next Cursor"
         }
       },
@@ -160,17 +173,21 @@
               "type": "null"
             }
           ],
+          "description": "Index generation in use; null if none is ready.",
           "title": "Active Index Generation Id"
         },
         "index_status": {
-          "$ref": "#/$defs/VersionIndexStatus"
+          "$ref": "#/$defs/VersionIndexStatus",
+          "description": "Indexing state of the version."
         },
         "version_id": {
+          "description": "Version ID.",
           "format": "uuid",
           "title": "Version Id",
           "type": "string"
         },
         "version_number": {
+          "description": "Version number, starting at 1.",
           "minimum": 1,
           "title": "Version Number",
           "type": "integer"
@@ -213,14 +230,17 @@
           "type": "null"
         }
       ],
+      "description": "Version most recently uploaded.",
       "title": "Current Version Id"
     },
     "document_id": {
+      "description": "Document ID.",
       "format": "uuid",
       "title": "Document Id",
       "type": "string"
     },
     "jobs": {
+      "description": "The 20 newest jobs.",
       "items": {
         "$ref": "#/$defs/JobView"
       },
@@ -237,10 +257,12 @@
           "type": "null"
         }
       ],
+      "description": "Version that search uses; null until one is indexed.",
       "title": "Search Version Id"
     },
     "versions": {
-      "$ref": "#/$defs/Page_ProcessingVersionEntry_"
+      "$ref": "#/$defs/Page_ProcessingVersionEntry_",
+      "description": "One page of versions, newest first."
     }
   },
   "required": [

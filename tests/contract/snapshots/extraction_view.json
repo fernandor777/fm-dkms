@@ -5,6 +5,7 @@
       "description": "One canonical block of the active READY extraction, in artifact order.",
       "properties": {
         "ordinal": {
+          "description": "Position within the generation, from 0.",
           "minimum": 0,
           "title": "Ordinal",
           "type": "integer"
@@ -18,6 +19,7 @@
               "type": "null"
             }
           ],
+          "description": "Last page (PDF, from 1); null for other formats.",
           "title": "Page End"
         },
         "page_start": {
@@ -29,9 +31,11 @@
               "type": "null"
             }
           ],
+          "description": "First page (PDF, from 1); null for other formats.",
           "title": "Page Start"
         },
         "section_path": {
+          "description": "Headings leading to this text, outermost first.",
           "items": {
             "type": "string"
           },
@@ -40,10 +44,12 @@
         },
         "source_locator": {
           "additionalProperties": true,
+          "description": "Where the text is in the original: block ordinals and, when known, layout details.",
           "title": "Source Locator",
           "type": "object"
         },
         "text": {
+          "description": "Extracted text of the block.",
           "title": "Text",
           "type": "string"
         }
@@ -72,6 +78,7 @@
       "additionalProperties": false,
       "properties": {
         "items": {
+          "description": "The items of this page.",
           "items": {
             "$ref": "#/$defs/ExtractionBlockView"
           },
@@ -88,6 +95,7 @@
             }
           ],
           "default": null,
+          "description": "Pass as cursor to get the next page; null on the last one.",
           "title": "Next Cursor"
         }
       },
@@ -102,25 +110,30 @@
   "description": "``GET .../versions/{vid}/extraction``: the active generation's extraction, blocks paged.\n\nStorage keys, bucket names and artifact identity fields are never exposed.",
   "properties": {
     "blocks": {
-      "$ref": "#/$defs/Page_ExtractionBlockView_"
+      "$ref": "#/$defs/Page_ExtractionBlockView_",
+      "description": "One page of text blocks."
     },
     "created_at": {
+      "description": "Creation time (UTC).",
       "format": "date-time",
       "title": "Created At",
       "type": "string"
     },
     "extraction_id": {
+      "description": "Extraction ID.",
       "format": "uuid",
       "title": "Extraction Id",
       "type": "string"
     },
     "generation_id": {
+      "description": "Index generation the data belongs to.",
       "format": "uuid",
       "title": "Generation Id",
       "type": "string"
     },
     "language_detected": {
-      "$ref": "#/$defs/Language"
+      "$ref": "#/$defs/Language",
+      "description": "Language of the extracted text."
     },
     "page_count": {
       "anyOf": [
@@ -131,17 +144,21 @@
           "type": "null"
         }
       ],
+      "description": "Number of pages, when the format has pages.",
       "title": "Page Count"
     },
     "parser_id": {
+      "description": "Parser that produced the text.",
       "title": "Parser Id",
       "type": "string"
     },
     "parser_version": {
+      "description": "Version of that parser.",
       "title": "Parser Version",
       "type": "string"
     },
     "version_id": {
+      "description": "Version ID.",
       "format": "uuid",
       "title": "Version Id",
       "type": "string"

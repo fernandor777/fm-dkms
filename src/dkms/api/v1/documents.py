@@ -127,6 +127,13 @@ async def create_document(
         ),
     ],
 ) -> Response:
+    """Upload a new document. The original is stored and an indexing job is queued; parsing and
+    embedding happen later in the worker.
+
+    Send `multipart/form-data` with two parts, `file` (`.txt`, `.md`, `.pdf` or `.docx`) and
+    `metadata` (JSON). `Idempotency-Key` is required: a retry with the same key and request returns
+    the original result.
+    """
     try:
         key = checked_idempotency_key(idempotency_key)
         # Read from the raw header, not declared as a parameter, so the OpenAPI document does not
@@ -224,6 +231,12 @@ async def patch_document_visibility(
     services: Annotated[ServiceContainer, Depends(get_services)],
     if_match: _IfMatch = None,
 ) -> JSONResponse:
+    """Change a document's visibility or legal validity dates. Send at least one field; an explicit
+    `null` clears a date.
+
+    `If-Match` must carry the current ETag, which is `"<row_revision>"`. Only the owner or a
+    same-tenant admin may do this; anyone else gets 404. Setting `TENANT` may need a sharing role.
+    """
     expected = parse_if_match(if_match)
     service = await _visibility_service(services)
     record = await _call_visibility(

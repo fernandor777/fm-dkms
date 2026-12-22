@@ -111,6 +111,12 @@ async def append_version(
         ),
     ],
 ) -> Response:
+    """Append an immutable version to a document and queue its indexing. The previous searchable
+    version keeps serving until the new one is indexed.
+
+    Send `multipart/form-data` with `file` and `metadata`. `expected_current_version_id` in the
+    metadata must name the current version, otherwise 409. `Idempotency-Key` is required.
+    """
     try:
         key = checked_idempotency_key(idempotency_key)
         # Raw header, as in POST /v1/documents (S11-013c): the OpenAPI document is unchanged.

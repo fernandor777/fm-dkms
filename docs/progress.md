@@ -785,3 +785,9 @@ Files: Makefile (infra-down), docs/environment.md, docs/contracts.md, docs/adr/0
 Change: make infra-down also stops the ml-profile worker; documented that a same-user parent of the worker defeats the hardening, with a compose guard test; added a release test for a version with an active generation; recorded the process-group shutdown limit.
 Validation: make ci-local 0 (3015 unit and contract tests); make test-integration 0 (1200 passed, 1 deselected). e2e not run (no source code changed). make infra-down checked as a dry run only.
 Open: the process-group shutdown case was not reproduced.
+
+Issue: OpenAPI completeness and descriptions — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the change (no separate worker or independent review). Plan approved by the user.
+Change: upload bodies, identity security schemes, If-Match on collection PATCH/DELETE, Content-Digest, tags (ADR-018); descriptions for all 25 operations and all response and request fields, request examples; corrected the outdated collection visibility text in docs/api.md. Request handling unchanged.
+Validation: make ci-local 0 (3022 unit and contract tests); make test-integration 0 (1200 passed, 1 deselected); make test-e2e 0 (3 of 3 runs). In a throwaway compose project (removed afterwards), curl sent an upload and a version append the way the document declares them (202, 202), a metadata part sent as a file was refused (422) and no identity gave 401. The Swagger UI page was served (200) but not used in a browser.
+Compatibility: the Stage 1 baseline test now accepts an exact list of 24 entries.

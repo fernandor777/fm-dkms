@@ -11,6 +11,11 @@
   },
   "additionalProperties": false,
   "description": "Whitelisted PATCH body. Use ``model_fields_set`` to tell omitted from null.",
+  "examples": [
+    {
+      "description": "Permits under review"
+    }
+  ],
   "properties": {
     "context_id": {
       "anyOf": [
@@ -24,6 +29,7 @@
         }
       ],
       "default": null,
+      "description": "ID of the external context.",
       "title": "Context Id"
     },
     "context_system": {
@@ -38,6 +44,7 @@
         }
       ],
       "default": null,
+      "description": "System that owns the context. Needs context_type and context_id.",
       "title": "Context System"
     },
     "context_type": {
@@ -52,6 +59,7 @@
         }
       ],
       "default": null,
+      "description": "Kind of external context. Goes together with context_id.",
       "title": "Context Type"
     },
     "description": {
@@ -65,6 +73,7 @@
         }
       ],
       "default": null,
+      "description": "Free text description.",
       "title": "Description"
     },
     "name": {
@@ -79,6 +88,7 @@
         }
       ],
       "default": null,
+      "description": "New name. Cannot be null.",
       "title": "Name"
     },
     "visibility": {
@@ -90,7 +100,8 @@
           "type": "null"
         }
       ],
-      "default": null
+      "default": null,
+      "description": "PRIVATE, or TENANT for everyone in the tenant."
     }
   },
   "title": "CollectionPatch",

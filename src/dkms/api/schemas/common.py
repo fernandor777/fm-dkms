@@ -59,7 +59,7 @@ _CURSOR_MAX_YEAR: Final = 2100
 class StrictModel(BaseModel):
     """Base for all DTOs: unknown fields are rejected with 422."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
 def _require_utc(value: datetime) -> datetime:
@@ -105,7 +105,9 @@ class ListQuery(StrictModel):
 
 class Page[T](StrictModel):
     items: list[T]
+    """The items of this page."""
     next_cursor: str | None = None
+    """Pass as cursor to get the next page; null on the last one."""
 
 
 @contextmanager

@@ -98,6 +98,10 @@ async def reindex_version(
     identity: Annotated[IdentityContext, Depends(get_identity)],
     services: Annotated[ServiceContainer, Depends(get_services)],
 ) -> JSONResponse:
+    """Queue a reindex of one existing version with the current pipeline; no version is created. The
+    body is `{}`. Only the owner or a same-tenant admin may do this. 409 while another job for the
+    version is pending, running or waiting to retry. The version stays searchable meanwhile.
+    """
     del body  # validated by the model: exactly {}
     try:
         reindex = await run_in_threadpool(services.reindex)

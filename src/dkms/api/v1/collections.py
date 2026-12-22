@@ -215,6 +215,9 @@ _IfMatch = Annotated[str | None, Header(alias="If-Match", include_in_schema=Fals
 async def create_collection(
     body: CollectionCreate, identity: _IdentityDep, services: _ServicesDep
 ) -> JSONResponse:
+    """Create a flat collection. It is `PRIVATE` unless `visibility` is `TENANT`, which may need a
+    sharing role. The response carries the collection's `ETag`.
+    """
     service = await _service(services)
     view = await _call(service.create, identity, body.to_domain())
     return _json_collection(view, 201, headers={"Location": f"/v1/collections/{view.id}"})
@@ -237,6 +240,10 @@ async def list_collections(
     context_system: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     scope: Annotated[CollectionListScope, Query()] = CollectionListScope.ALL,
 ) -> Page[CollectionView]:
+    """List ACTIVE collections you can read, newest first. `scope` is `mine`, `shared` (TENANT
+    collections owned by others) or `all`. `context_type` and `context_id` go together, and
+    `context_system` needs both.
+    """
     query = _validated(
         CollectionListQuery,
         limit=limit,
@@ -282,6 +289,7 @@ async def list_collections(
 async def get_collection(
     collection_id: UUID, identity: _IdentityDep, services: _ServicesDep
 ) -> JSONResponse:
+    """Read one collection you can read, archived or not, with its `ETag`."""
     service = await _service(services)
     view = await _call(service.get, identity, collection_id)
     if view is None:
@@ -313,6 +321,10 @@ async def patch_collection(
     services: _ServicesDep,
     if_match: _IfMatch = None,
 ) -> JSONResponse:
+    """Change collection metadata. Omitted fields stay, `null` clears a nullable one. Needs
+    `If-Match` with the current ETag, and only the owner or a same-tenant admin may do it. A change
+    with no effect keeps the same ETag.
+    """
     expected = parse_if_match(if_match)
     service = await _service(services)
     view = await _call(
@@ -345,6 +357,9 @@ async def archive_collection(
     services: _ServicesDep,
     if_match: _IfMatch = None,
 ) -> Response:
+    """Archive a collection. Documents and memberships are kept. Needs `If-Match` with the current
+    ETag.
+    """
     expected = parse_if_match(if_match)
     service = await _service(services)
     revision = await _call(service.archive, identity, collection_id, expected_revision=expected)
@@ -371,6 +386,9 @@ async def attach_document(
     identity: _IdentityDep,
     services: _ServicesDep,
 ) -> JSONResponse:
+    """Add a document to an ACTIVE collection. You must be able to manage the collection and write
+    the document; TENANT visibility alone is not enough. Repeating the call returns 200.
+    """
     service = await _service(services)
     record: MembershipRecord = await _call(
         service.attach, identity, collection_id, body.document_id
@@ -404,6 +422,9 @@ async def detach_document(
     identity: _IdentityDep,
     services: _ServicesDep,
 ) -> Response:
+    """Remove a document from a collection you manage, even an archived one. Returns 204 also when
+    there was nothing to remove, provided you can read the document.
+    """
     service = await _service(services)
     await _call(service.detach, identity, collection_id, document_id)
     return Response(status_code=204)
@@ -423,6 +444,9 @@ async def list_collection_documents(
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
     cursor: Annotated[str | None, Query(min_length=1, max_length=CURSOR_MAX_CHARS)] = None,
 ) -> Page[DocumentDetailView]:
+    """List the member documents you may read, newest first. Members you may not read are left out
+    without a count.
+    """
     after = _cursor(cursor)
     service = await _service(services)
     page: PageResult[DocumentRecord] = await _call(

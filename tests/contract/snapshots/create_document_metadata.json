@@ -12,12 +12,14 @@
       "additionalProperties": false,
       "properties": {
         "ref_id": {
+          "description": "ID of the external record.",
           "maxLength": 256,
           "minLength": 1,
           "title": "Ref Id",
           "type": "string"
         },
         "ref_type": {
+          "description": "Kind of external record, for example a permit.",
           "maxLength": 64,
           "minLength": 1,
           "title": "Ref Type",
@@ -25,6 +27,7 @@
         },
         "relation_kind": {
           "default": "RELATED",
+          "description": "How the document relates to the external record.",
           "maxLength": 64,
           "minLength": 1,
           "title": "Relation Kind",
@@ -81,8 +84,22 @@
   },
   "additionalProperties": false,
   "description": "Multipart ``metadata`` JSON for ``POST /v1/documents``.",
+  "examples": [
+    {
+      "doc_type": "guide",
+      "language": "es",
+      "references": [
+        {
+          "ref_id": "GP-2026-0142",
+          "ref_type": "permit"
+        }
+      ],
+      "title": "Permit guide"
+    }
+  ],
   "properties": {
     "collection_ids": {
+      "description": "Collections to add the document to, up to 20.",
       "items": {
         "format": "uuid",
         "type": "string"
@@ -102,6 +119,7 @@
         }
       ],
       "default": null,
+      "description": "Free text description.",
       "title": "Description"
     },
     "doc_type": {
@@ -116,19 +134,23 @@
         }
       ],
       "default": null,
+      "description": "Document type chosen by the client.",
       "title": "Doc Type"
     },
     "language": {
-      "$ref": "#/$defs/Language"
+      "$ref": "#/$defs/Language",
+      "description": "Language: en, es, or und when unknown."
     },
     "metadata": {
       "additionalProperties": {
         "$ref": "#/$defs/JsonValue"
       },
+      "description": "Client-defined JSON object.",
       "title": "Metadata",
       "type": "object"
     },
     "references": {
+      "description": "Links to records in other systems.",
       "items": {
         "$ref": "#/$defs/ExternalReferenceBody"
       },
@@ -147,9 +169,11 @@
         }
       ],
       "default": null,
+      "description": "Name of the client application that sent it.",
       "title": "Source Client"
     },
     "title": {
+      "description": "Title.",
       "maxLength": 512,
       "minLength": 1,
       "title": "Title",
@@ -166,6 +190,7 @@
         }
       ],
       "default": null,
+      "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
       "title": "Valid From"
     },
     "valid_to": {
@@ -179,11 +204,13 @@
         }
       ],
       "default": null,
+      "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
       "title": "Valid To"
     },
     "visibility": {
       "$ref": "#/$defs/DocumentVisibility",
-      "default": "PRIVATE"
+      "default": "PRIVATE",
+      "description": "PRIVATE, or TENANT for everyone in the tenant."
     }
   },
   "required": [

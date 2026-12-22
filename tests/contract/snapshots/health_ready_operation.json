@@ -1,6 +1,7 @@
 {
   "operation": {
     "get": {
+      "description": "Readiness: checks the database, object storage and model files. 503 if any check fails.\nNeeds no identity.",
       "operationId": "ready_health_ready_get",
       "responses": {
         "200": {
@@ -46,10 +47,12 @@
             ],
             "type": "string"
           },
+          "description": "Result of each check.",
           "title": "Checks",
           "type": "object"
         },
         "status": {
+          "description": "ok, or unavailable if any check failed.",
           "enum": [
             "ok",
             "unavailable"

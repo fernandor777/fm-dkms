@@ -24,6 +24,7 @@
       "additionalProperties": false,
       "properties": {
         "processing": {
+          "description": "Processing status of the document.",
           "title": "Processing",
           "type": "string"
         }
@@ -39,25 +40,31 @@
   "description": "``202`` body of ``POST .../versions/{vid}/reindex`` (MVP-023b).\n\nCarries the job ID and the processing link only: no generation ID, storage key or run key.",
   "properties": {
     "document_id": {
+      "description": "Document ID.",
       "format": "uuid",
       "title": "Document Id",
       "type": "string"
     },
     "job_id": {
+      "description": "Indexing job ID.",
       "format": "uuid",
       "title": "Job Id",
       "type": "string"
     },
     "kind": {
-      "$ref": "#/$defs/JobKind"
+      "$ref": "#/$defs/JobKind",
+      "description": "Kind of job."
     },
     "links": {
-      "$ref": "#/$defs/ReindexLinks"
+      "$ref": "#/$defs/ReindexLinks",
+      "description": "Relative URLs to follow."
     },
     "status": {
-      "$ref": "#/$defs/JobStatus"
+      "$ref": "#/$defs/JobStatus",
+      "description": "Current state."
     },
     "version_id": {
+      "description": "Version ID.",
       "format": "uuid",
       "title": "Version Id",
       "type": "string"

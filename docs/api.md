@@ -211,9 +211,10 @@ version is served.
 
 ## Collections (MVP-015)
 
-Collections are flat and PRIVATE. Every route requires the owner or a same-tenant admin. A missing,
-other-tenant or not-manageable collection returns the same `404 COLLECTION_NOT_FOUND` body. Client
-JSON cannot set `owner_user_id`, `tenant_id`, `visibility` or `parent_id` (422). Decision record:
+Collections are flat, and `PRIVATE` unless set to `TENANT`. Changing one requires the owner or a
+same-tenant admin; a `TENANT` collection can be read by the whole tenant. A collection you may not
+read or manage returns the same `404 COLLECTION_NOT_FOUND` body as a missing one. Client JSON cannot
+set `owner_user_id`, `tenant_id` or `parent_id` (422). Decision record:
 `docs/adr/007-collections.md`.
 
 **ETag and preconditions.** A collection's ETag is `"<row_revision>"` (strong). `PATCH` and `DELETE`

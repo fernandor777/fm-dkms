@@ -13,14 +13,17 @@
               "type": "null"
             }
           ],
+          "description": "Number of the current version.",
           "title": "Current Version Number"
         },
         "is_latest_version": {
+          "description": "True when this is the document's current version.",
           "title": "Is Latest Version",
           "type": "boolean"
         },
         "legally_superseded": {
           "default": false,
+          "description": "Present and true only when a document you can read supersedes or repeals this one.",
           "title": "Legally Superseded",
           "type": "boolean"
         },
@@ -33,7 +36,8 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Processing state of the newer version. Present only when this one is not the latest."
         },
         "valid_from": {
           "anyOf": [
@@ -45,6 +49,7 @@
               "type": "null"
             }
           ],
+          "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
           "title": "Valid From"
         },
         "valid_to": {
@@ -57,10 +62,12 @@
               "type": "null"
             }
           ],
+          "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
           "title": "Valid To"
         },
         "validity_status": {
-          "$ref": "#/$defs/ValidityStatus"
+          "$ref": "#/$defs/ValidityStatus",
+          "description": "IN_FORCE, NOT_YET_IN_FORCE, EXPIRED or UNKNOWN on the as_of date."
         }
       },
       "required": [
@@ -137,19 +144,23 @@
       "additionalProperties": false,
       "properties": {
         "chunk_id": {
+          "description": "Matching chunk.",
           "format": "uuid",
           "title": "Chunk Id",
           "type": "string"
         },
         "currency": {
-          "$ref": "#/$defs/CurrencyView"
+          "$ref": "#/$defs/CurrencyView",
+          "description": "Whether the hit is current and in force."
         },
         "document_id": {
+          "description": "Document ID.",
           "format": "uuid",
           "title": "Document Id",
           "type": "string"
         },
         "extraction_id": {
+          "description": "Extraction ID.",
           "format": "uuid",
           "title": "Extraction Id",
           "type": "string"
@@ -165,6 +176,7 @@
             }
           ],
           "default": null,
+          "description": "Last page (PDF, from 1); null for other formats.",
           "title": "Page End"
         },
         "page_start": {
@@ -178,16 +190,20 @@
             }
           ],
           "default": null,
+          "description": "First page (PDF, from 1); null for other formats.",
           "title": "Page Start"
         },
         "score": {
+          "description": "Ranking score. Comparable only within one response.",
           "title": "Score",
           "type": "number"
         },
         "score_type": {
-          "$ref": "#/$defs/ScoreType"
+          "$ref": "#/$defs/ScoreType",
+          "description": "What the score measures."
         },
         "section_path": {
+          "description": "Headings leading to this text, outermost first.",
           "items": {
             "type": "string"
           },
@@ -195,30 +211,36 @@
           "type": "array"
         },
         "snippet": {
+          "description": "Plain text from the chunk.",
           "maxLength": 600,
           "title": "Snippet",
           "type": "string"
         },
         "source": {
-          "$ref": "#/$defs/SearchSource"
+          "$ref": "#/$defs/SearchSource",
+          "description": "Where to read the document and its original."
         },
         "source_locator": {
           "additionalProperties": {
             "$ref": "#/$defs/JsonValue"
           },
+          "description": "Where the text is in the original: block ordinals and, when known, layout details.",
           "title": "Source Locator",
           "type": "object"
         },
         "title": {
+          "description": "Title.",
           "title": "Title",
           "type": "string"
         },
         "version_id": {
+          "description": "Version ID.",
           "format": "uuid",
           "title": "Version Id",
           "type": "string"
         },
         "version_number": {
+          "description": "Version number, starting at 1.",
           "minimum": 1,
           "title": "Version Number",
           "type": "integer"
@@ -246,10 +268,12 @@
       "additionalProperties": false,
       "properties": {
         "document_url": {
+          "description": "The document.",
           "title": "Document Url",
           "type": "string"
         },
         "version_content_url": {
+          "description": "Download of the original version.",
           "title": "Version Content Url",
           "type": "string"
         }
@@ -276,6 +300,7 @@
   "additionalProperties": false,
   "properties": {
     "as_of": {
+      "description": "Date the validity statuses were judged on.",
       "format": "date",
       "title": "As Of",
       "type": "string"
@@ -290,22 +315,27 @@
         }
       ],
       "default": null,
+      "description": "Note about the index, when there is one.",
       "title": "Index Note"
     },
     "mode": {
-      "$ref": "#/$defs/SearchMode"
+      "$ref": "#/$defs/SearchMode",
+      "description": "Mode used."
     },
     "next_cursor": {
       "const": null,
       "default": null,
+      "description": "Always null: results are not paged.",
       "title": "Next Cursor",
       "type": "null"
     },
     "query": {
+      "description": "The query searched.",
       "title": "Query",
       "type": "string"
     },
     "results": {
+      "description": "Matches, best first.",
       "items": {
         "$ref": "#/$defs/SearchResult"
       },
@@ -313,6 +343,7 @@
       "type": "array"
     },
     "stale_result_count": {
+      "description": "Results that are not the latest version or are legally superseded.",
       "minimum": 0,
       "title": "Stale Result Count",
       "type": "integer"

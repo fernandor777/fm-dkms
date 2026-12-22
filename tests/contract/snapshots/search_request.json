@@ -17,9 +17,11 @@
             }
           ],
           "default": null,
+          "description": "Only these collections (any of them). Omit for no filter; an empty list is rejected.",
           "title": "Collection Ids"
         },
         "document_types": {
+          "description": "Only these document types.",
           "items": {
             "type": "string"
           },
@@ -39,6 +41,7 @@
             }
           ],
           "default": null,
+          "description": "Goes together with reference_type.",
           "title": "Reference Id"
         },
         "reference_type": {
@@ -53,6 +56,7 @@
             }
           ],
           "default": null,
+          "description": "Goes together with reference_id.",
           "title": "Reference Type"
         },
         "valid_on": {
@@ -66,9 +70,11 @@
             }
           ],
           "default": null,
+          "description": "Keep only documents in force or undated on this date.",
           "title": "Valid On"
         },
         "version_ids": {
+          "description": "Versions to search; only with version_scope explicit.",
           "items": {
             "format": "uuid",
             "type": "string"
@@ -101,6 +107,13 @@
   },
   "additionalProperties": false,
   "description": "``POST /v1/knowledge/search`` body.",
+  "examples": [
+    {
+      "limit": 5,
+      "mode": "keyword",
+      "query": "requisitos para cercas"
+    }
+  ],
   "properties": {
     "as_of": {
       "anyOf": [
@@ -113,13 +126,16 @@
         }
       ],
       "default": null,
+      "description": "Date used for validity_status; it does not filter. Must equal filters.valid_on if both are\ngiven.",
       "title": "As Of"
     },
     "filters": {
-      "$ref": "#/$defs/SearchFiltersRequest"
+      "$ref": "#/$defs/SearchFiltersRequest",
+      "description": "Narrow the documents searched."
     },
     "limit": {
       "default": 10,
+      "description": "Maximum number of results.",
       "maximum": 50,
       "minimum": 1,
       "title": "Limit",
@@ -127,9 +143,11 @@
     },
     "mode": {
       "$ref": "#/$defs/SearchMode",
-      "default": "hybrid"
+      "default": "hybrid",
+      "description": "keyword, semantic or hybrid."
     },
     "query": {
+      "description": "What to search for.",
       "maxLength": 2000,
       "minLength": 1,
       "title": "Query",
@@ -137,7 +155,8 @@
     },
     "version_scope": {
       "$ref": "#/$defs/VersionScope",
-      "default": "published"
+      "default": "published",
+      "description": "published, or explicit with filters.version_ids."
     }
   },
   "required": [

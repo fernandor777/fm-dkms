@@ -4,8 +4,14 @@
       "AttachDocument": {
         "additionalProperties": false,
         "description": "``POST /v1/collections/{id}/documents`` body.",
+        "examples": [
+          {
+            "document_id": "00000000-0000-0000-0000-000000000000"
+          }
+        ],
         "properties": {
           "document_id": {
+            "description": "Document to add to the collection.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
@@ -30,6 +36,7 @@
                 "type": "null"
               }
             ],
+            "description": "End character offset, when known.",
             "title": "Char End"
           },
           "char_start": {
@@ -41,29 +48,35 @@
                 "type": "null"
               }
             ],
+            "description": "Start character offset in the extraction, when known.",
             "title": "Char Start"
           },
           "content": {
+            "description": "Text of the chunk.",
             "title": "Content",
             "type": "string"
           },
           "content_hash": {
+            "description": "SHA-256 of the content, in hex.",
             "maxLength": 64,
             "minLength": 64,
             "title": "Content Hash",
             "type": "string"
           },
           "generation_id": {
+            "description": "Index generation the data belongs to.",
             "format": "uuid",
             "title": "Generation Id",
             "type": "string"
           },
           "id": {
+            "description": "Identifier.",
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
           "ordinal": {
+            "description": "Position within the generation, from 0.",
             "minimum": 0.0,
             "title": "Ordinal",
             "type": "integer"
@@ -77,6 +90,7 @@
                 "type": "null"
               }
             ],
+            "description": "Last page (PDF, from 1); null for other formats.",
             "title": "Page End"
           },
           "page_start": {
@@ -88,9 +102,11 @@
                 "type": "null"
               }
             ],
+            "description": "First page (PDF, from 1); null for other formats.",
             "title": "Page Start"
           },
           "section_path": {
+            "description": "Headings leading to this text, outermost first.",
             "items": {
               "type": "string"
             },
@@ -99,10 +115,12 @@
           },
           "source_locator": {
             "additionalProperties": true,
+            "description": "Where the text is in the original: block ordinals and, when known, layout details.",
             "title": "Source Locator",
             "type": "object"
           },
           "token_count": {
+            "description": "Number of tokens.",
             "minimum": 1.0,
             "title": "Token Count",
             "type": "integer"
@@ -127,6 +145,14 @@
       },
       "CollectionCreate": {
         "additionalProperties": false,
+        "examples": [
+          {
+            "context_id": "GP-2026-0142",
+            "context_type": "permit",
+            "name": "Zoning permits",
+            "visibility": "PRIVATE"
+          }
+        ],
         "properties": {
           "context_id": {
             "anyOf": [
@@ -139,6 +165,7 @@
                 "type": "null"
               }
             ],
+            "description": "ID of the external context.",
             "title": "Context Id"
           },
           "context_system": {
@@ -152,6 +179,7 @@
                 "type": "null"
               }
             ],
+            "description": "System that owns the context. Needs context_type and context_id.",
             "title": "Context System"
           },
           "context_type": {
@@ -165,6 +193,7 @@
                 "type": "null"
               }
             ],
+            "description": "Kind of external context. Goes together with context_id.",
             "title": "Context Type"
           },
           "description": {
@@ -177,9 +206,11 @@
                 "type": "null"
               }
             ],
+            "description": "Free text description.",
             "title": "Description"
           },
           "name": {
+            "description": "Collection name.",
             "maxLength": 200,
             "minLength": 1,
             "title": "Name",
@@ -187,7 +218,8 @@
           },
           "visibility": {
             "$ref": "#/components/schemas/CollectionVisibility",
-            "default": "PRIVATE"
+            "default": "PRIVATE",
+            "description": "PRIVATE, or TENANT for everyone in the tenant."
           }
         },
         "required": [
@@ -209,6 +241,11 @@
       "CollectionPatch": {
         "additionalProperties": false,
         "description": "Whitelisted PATCH body. Use ``model_fields_set`` to tell omitted from null.",
+        "examples": [
+          {
+            "description": "Permits under review"
+          }
+        ],
         "properties": {
           "context_id": {
             "anyOf": [
@@ -221,6 +258,7 @@
                 "type": "null"
               }
             ],
+            "description": "ID of the external context.",
             "title": "Context Id"
           },
           "context_system": {
@@ -234,6 +272,7 @@
                 "type": "null"
               }
             ],
+            "description": "System that owns the context. Needs context_type and context_id.",
             "title": "Context System"
           },
           "context_type": {
@@ -247,6 +286,7 @@
                 "type": "null"
               }
             ],
+            "description": "Kind of external context. Goes together with context_id.",
             "title": "Context Type"
           },
           "description": {
@@ -259,6 +299,7 @@
                 "type": "null"
               }
             ],
+            "description": "Free text description.",
             "title": "Description"
           },
           "name": {
@@ -272,6 +313,7 @@
                 "type": "null"
               }
             ],
+            "description": "New name. Cannot be null.",
             "title": "Name"
           },
           "visibility": {
@@ -282,7 +324,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "PRIVATE, or TENANT for everyone in the tenant."
           }
         },
         "title": "CollectionPatch",
@@ -308,6 +351,7 @@
                 "type": "null"
               }
             ],
+            "description": "ID of the external context.",
             "title": "Context Id"
           },
           "context_system": {
@@ -319,6 +363,7 @@
                 "type": "null"
               }
             ],
+            "description": "System that owns the context. Needs context_type and context_id.",
             "title": "Context System"
           },
           "context_type": {
@@ -330,9 +375,11 @@
                 "type": "null"
               }
             ],
+            "description": "Kind of external context. Goes together with context_id.",
             "title": "Context Type"
           },
           "created_at": {
+            "description": "Creation time (UTC).",
             "format": "date-time",
             "title": "Created At",
             "type": "string"
@@ -346,36 +393,44 @@
                 "type": "null"
               }
             ],
+            "description": "Free text description.",
             "title": "Description"
           },
           "id": {
+            "description": "Identifier.",
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
           "name": {
+            "description": "Collection name.",
             "title": "Name",
             "type": "string"
           },
           "owner_user_id": {
+            "description": "User who owns it.",
             "title": "Owner User Id",
             "type": "string"
           },
           "row_revision": {
+            "description": "Revision number. The ETag is this value in double quotes.",
             "minimum": 1.0,
             "title": "Row Revision",
             "type": "integer"
           },
           "status": {
-            "$ref": "#/components/schemas/CollectionStatus"
+            "$ref": "#/components/schemas/CollectionStatus",
+            "description": "ACTIVE or ARCHIVED."
           },
           "updated_at": {
+            "description": "Last change time (UTC).",
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
           },
           "visibility": {
-            "$ref": "#/components/schemas/CollectionVisibility"
+            "$ref": "#/components/schemas/CollectionVisibility",
+            "description": "PRIVATE, or TENANT for everyone in the tenant."
           }
         },
         "required": [
@@ -406,8 +461,22 @@
       "CreateDocumentMetadata": {
         "additionalProperties": false,
         "description": "Multipart ``metadata`` JSON for ``POST /v1/documents``.",
+        "examples": [
+          {
+            "doc_type": "guide",
+            "language": "es",
+            "references": [
+              {
+                "ref_id": "GP-2026-0142",
+                "ref_type": "permit"
+              }
+            ],
+            "title": "Permit guide"
+          }
+        ],
         "properties": {
           "collection_ids": {
+            "description": "Collections to add the document to, up to 20.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -427,6 +496,7 @@
               }
             ],
             "default": null,
+            "description": "Free text description.",
             "title": "Description"
           },
           "doc_type": {
@@ -441,19 +511,23 @@
               }
             ],
             "default": null,
+            "description": "Document type chosen by the client.",
             "title": "Doc Type"
           },
           "language": {
-            "$ref": "#/components/schemas/Language"
+            "$ref": "#/components/schemas/Language",
+            "description": "Language: en, es, or und when unknown."
           },
           "metadata": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
             },
+            "description": "Client-defined JSON object.",
             "title": "Metadata",
             "type": "object"
           },
           "references": {
+            "description": "Links to records in other systems.",
             "items": {
               "$ref": "#/components/schemas/ExternalReferenceBody"
             },
@@ -472,9 +546,11 @@
               }
             ],
             "default": null,
+            "description": "Name of the client application that sent it.",
             "title": "Source Client"
           },
           "title": {
+            "description": "Title.",
             "maxLength": 512,
             "minLength": 1,
             "title": "Title",
@@ -491,6 +567,7 @@
               }
             ],
             "default": null,
+            "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid From"
           },
           "valid_to": {
@@ -504,11 +581,13 @@
               }
             ],
             "default": null,
+            "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid To"
           },
           "visibility": {
             "$ref": "#/components/schemas/DocumentVisibility",
-            "default": "PRIVATE"
+            "default": "PRIVATE",
+            "description": "PRIVATE, or TENANT for everyone in the tenant."
           }
         },
         "required": [
@@ -531,14 +610,17 @@
                 "type": "null"
               }
             ],
+            "description": "Number of the current version.",
             "title": "Current Version Number"
           },
           "is_latest_version": {
+            "description": "True when this is the document's current version.",
             "title": "Is Latest Version",
             "type": "boolean"
           },
           "legally_superseded": {
             "default": false,
+            "description": "Present and true only when a document you can read supersedes or repeals this one.",
             "title": "Legally Superseded",
             "type": "boolean"
           },
@@ -550,7 +632,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Processing state of the newer version. Present only when this one is not the latest."
           },
           "valid_from": {
             "anyOf": [
@@ -562,6 +645,7 @@
                 "type": "null"
               }
             ],
+            "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid From"
           },
           "valid_to": {
@@ -574,10 +658,12 @@
                 "type": "null"
               }
             ],
+            "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid To"
           },
           "validity_status": {
-            "$ref": "#/components/schemas/ValidityStatus"
+            "$ref": "#/components/schemas/ValidityStatus",
+            "description": "IN_FORCE, NOT_YET_IN_FORCE, EXPIRED or UNKNOWN on the as_of date."
           }
         },
         "required": [
@@ -595,12 +681,14 @@
         "description": "``GET /v1/documents/{id}`` (S11-015b): the detail view plus the current version's currency.\n\nThe list items stay a ``DocumentDetailView`` without ``currency``.",
         "properties": {
           "created_at": {
+            "description": "Creation time (UTC).",
             "format": "date-time",
             "title": "Created At",
             "type": "string"
           },
           "currency": {
-            "$ref": "#/components/schemas/CurrencyView"
+            "$ref": "#/components/schemas/CurrencyView",
+            "description": "Currency of the current version."
           },
           "current_version_id": {
             "anyOf": [
@@ -612,6 +700,7 @@
                 "type": "null"
               }
             ],
+            "description": "Version most recently uploaded.",
             "title": "Current Version Id"
           },
           "description": {
@@ -623,6 +712,7 @@
                 "type": "null"
               }
             ],
+            "description": "Free text description.",
             "title": "Description"
           },
           "doc_type": {
@@ -634,34 +724,42 @@
                 "type": "null"
               }
             ],
+            "description": "Document type chosen by the client.",
             "title": "Doc Type"
           },
           "id": {
+            "description": "Identifier.",
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
           "language": {
-            "$ref": "#/components/schemas/Language"
+            "$ref": "#/components/schemas/Language",
+            "description": "Language: en, es, or und when unknown."
           },
           "lifecycle_status": {
-            "$ref": "#/components/schemas/DocumentLifecycleStatus"
+            "$ref": "#/components/schemas/DocumentLifecycleStatus",
+            "description": "ACTIVE or ARCHIVED."
           },
           "metadata": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
             },
+            "description": "Client-defined JSON object.",
             "title": "Metadata",
             "type": "object"
           },
           "owner_user_id": {
+            "description": "User who owns it.",
             "title": "Owner User Id",
             "type": "string"
           },
           "processing": {
-            "$ref": "#/components/schemas/ProcessingSummaryView"
+            "$ref": "#/components/schemas/ProcessingSummaryView",
+            "description": "Short indexing status."
           },
           "references": {
+            "description": "Links to records in other systems.",
             "items": {
               "$ref": "#/components/schemas/ExternalReferenceView"
             },
@@ -669,6 +767,7 @@
             "type": "array"
           },
           "row_revision": {
+            "description": "Revision number. The ETag is this value in double quotes.",
             "minimum": 1.0,
             "title": "Row Revision",
             "type": "integer"
@@ -683,13 +782,16 @@
                 "type": "null"
               }
             ],
+            "description": "Version that search uses; null until one is indexed.",
             "title": "Search Version Id"
           },
           "title": {
+            "description": "Title.",
             "title": "Title",
             "type": "string"
           },
           "updated_at": {
+            "description": "Last change time (UTC).",
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
@@ -704,6 +806,7 @@
                 "type": "null"
               }
             ],
+            "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid From"
           },
           "valid_to": {
@@ -716,10 +819,12 @@
                 "type": "null"
               }
             ],
+            "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid To"
           },
           "visibility": {
-            "$ref": "#/components/schemas/DocumentVisibility"
+            "$ref": "#/components/schemas/DocumentVisibility",
+            "description": "PRIVATE, or TENANT for everyone in the tenant."
           }
         },
         "required": [
@@ -751,6 +856,7 @@
         "description": "Read model for ``GET /v1/documents`` items and ``GET /v1/documents/{id}`` (plan 7.1).",
         "properties": {
           "created_at": {
+            "description": "Creation time (UTC).",
             "format": "date-time",
             "title": "Created At",
             "type": "string"
@@ -765,6 +871,7 @@
                 "type": "null"
               }
             ],
+            "description": "Version most recently uploaded.",
             "title": "Current Version Id"
           },
           "description": {
@@ -776,6 +883,7 @@
                 "type": "null"
               }
             ],
+            "description": "Free text description.",
             "title": "Description"
           },
           "doc_type": {
@@ -787,34 +895,42 @@
                 "type": "null"
               }
             ],
+            "description": "Document type chosen by the client.",
             "title": "Doc Type"
           },
           "id": {
+            "description": "Identifier.",
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
           "language": {
-            "$ref": "#/components/schemas/Language"
+            "$ref": "#/components/schemas/Language",
+            "description": "Language: en, es, or und when unknown."
           },
           "lifecycle_status": {
-            "$ref": "#/components/schemas/DocumentLifecycleStatus"
+            "$ref": "#/components/schemas/DocumentLifecycleStatus",
+            "description": "ACTIVE or ARCHIVED."
           },
           "metadata": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
             },
+            "description": "Client-defined JSON object.",
             "title": "Metadata",
             "type": "object"
           },
           "owner_user_id": {
+            "description": "User who owns it.",
             "title": "Owner User Id",
             "type": "string"
           },
           "processing": {
-            "$ref": "#/components/schemas/ProcessingSummaryView"
+            "$ref": "#/components/schemas/ProcessingSummaryView",
+            "description": "Short indexing status."
           },
           "references": {
+            "description": "Links to records in other systems.",
             "items": {
               "$ref": "#/components/schemas/ExternalReferenceView"
             },
@@ -822,6 +938,7 @@
             "type": "array"
           },
           "row_revision": {
+            "description": "Revision number. The ETag is this value in double quotes.",
             "minimum": 1.0,
             "title": "Row Revision",
             "type": "integer"
@@ -836,13 +953,16 @@
                 "type": "null"
               }
             ],
+            "description": "Version that search uses; null until one is indexed.",
             "title": "Search Version Id"
           },
           "title": {
+            "description": "Title.",
             "title": "Title",
             "type": "string"
           },
           "updated_at": {
+            "description": "Last change time (UTC).",
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
@@ -857,6 +977,7 @@
                 "type": "null"
               }
             ],
+            "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid From"
           },
           "valid_to": {
@@ -869,10 +990,12 @@
                 "type": "null"
               }
             ],
+            "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid To"
           },
           "visibility": {
-            "$ref": "#/components/schemas/DocumentVisibility"
+            "$ref": "#/components/schemas/DocumentVisibility",
+            "description": "PRIVATE, or TENANT for everyone in the tenant."
           }
         },
         "required": [
@@ -917,6 +1040,11 @@
       "DocumentVisibilityPatch": {
         "additionalProperties": false,
         "description": "``PATCH /v1/documents/{id}`` body (S11-011c visibility, S11-015c validity).\n\nThe class name is kept from S11-011c: it is the component name in the OpenAPI document.\n\nAt least one field must be present (an empty body is 422). ``visibility`` is optional but never\nnull. ``valid_from`` and ``valid_to`` are ISO dates, and an explicit null clears the date. The\nrange against the STORED values is checked by the service under the row lock.",
+        "examples": [
+          {
+            "visibility": "TENANT"
+          }
+        ],
         "properties": {
           "valid_from": {
             "anyOf": [
@@ -928,6 +1056,7 @@
                 "type": "null"
               }
             ],
+            "description": "First day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid From"
           },
           "valid_to": {
@@ -940,6 +1069,7 @@
                 "type": "null"
               }
             ],
+            "description": "Last day the instrument is in force (YYYY-MM-DD), if recorded.",
             "title": "Valid To"
           },
           "visibility": {
@@ -950,7 +1080,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "PRIVATE, or TENANT for everyone in the tenant."
           }
         },
         "title": "DocumentVisibilityPatch",
@@ -988,12 +1119,14 @@
         "additionalProperties": false,
         "properties": {
           "ref_id": {
+            "description": "ID of the external record.",
             "maxLength": 256,
             "minLength": 1,
             "title": "Ref Id",
             "type": "string"
           },
           "ref_type": {
+            "description": "Kind of external record, for example a permit.",
             "maxLength": 64,
             "minLength": 1,
             "title": "Ref Type",
@@ -1001,6 +1134,7 @@
           },
           "relation_kind": {
             "default": "RELATED",
+            "description": "How the document relates to the external record.",
             "maxLength": 64,
             "minLength": 1,
             "title": "Relation Kind",
@@ -1018,14 +1152,17 @@
         "additionalProperties": false,
         "properties": {
           "ref_id": {
+            "description": "ID of the external record.",
             "title": "Ref Id",
             "type": "string"
           },
           "ref_type": {
+            "description": "Kind of external record, for example a permit.",
             "title": "Ref Type",
             "type": "string"
           },
           "relation_kind": {
+            "description": "How the document relates to the external record.",
             "title": "Relation Kind",
             "type": "string"
           }
@@ -1043,6 +1180,7 @@
         "description": "One canonical block of the active READY extraction, in artifact order.",
         "properties": {
           "ordinal": {
+            "description": "Position within the generation, from 0.",
             "minimum": 0.0,
             "title": "Ordinal",
             "type": "integer"
@@ -1056,6 +1194,7 @@
                 "type": "null"
               }
             ],
+            "description": "Last page (PDF, from 1); null for other formats.",
             "title": "Page End"
           },
           "page_start": {
@@ -1067,9 +1206,11 @@
                 "type": "null"
               }
             ],
+            "description": "First page (PDF, from 1); null for other formats.",
             "title": "Page Start"
           },
           "section_path": {
+            "description": "Headings leading to this text, outermost first.",
             "items": {
               "type": "string"
             },
@@ -1078,10 +1219,12 @@
           },
           "source_locator": {
             "additionalProperties": true,
+            "description": "Where the text is in the original: block ordinals and, when known, layout details.",
             "title": "Source Locator",
             "type": "object"
           },
           "text": {
+            "description": "Extracted text of the block.",
             "title": "Text",
             "type": "string"
           }
@@ -1102,25 +1245,30 @@
         "description": "``GET .../versions/{vid}/extraction``: the active generation's extraction, blocks paged.\n\nStorage keys, bucket names and artifact identity fields are never exposed.",
         "properties": {
           "blocks": {
-            "$ref": "#/components/schemas/Page_ExtractionBlockView_"
+            "$ref": "#/components/schemas/Page_ExtractionBlockView_",
+            "description": "One page of text blocks."
           },
           "created_at": {
+            "description": "Creation time (UTC).",
             "format": "date-time",
             "title": "Created At",
             "type": "string"
           },
           "extraction_id": {
+            "description": "Extraction ID.",
             "format": "uuid",
             "title": "Extraction Id",
             "type": "string"
           },
           "generation_id": {
+            "description": "Index generation the data belongs to.",
             "format": "uuid",
             "title": "Generation Id",
             "type": "string"
           },
           "language_detected": {
-            "$ref": "#/components/schemas/Language"
+            "$ref": "#/components/schemas/Language",
+            "description": "Language of the extracted text."
           },
           "page_count": {
             "anyOf": [
@@ -1131,17 +1279,21 @@
                 "type": "null"
               }
             ],
+            "description": "Number of pages, when the format has pages.",
             "title": "Page Count"
           },
           "parser_id": {
+            "description": "Parser that produced the text.",
             "title": "Parser Id",
             "type": "string"
           },
           "parser_version": {
+            "description": "Version of that parser.",
             "title": "Parser Version",
             "type": "string"
           },
           "version_id": {
+            "description": "Version ID.",
             "format": "uuid",
             "title": "Version Id",
             "type": "string"
@@ -1165,6 +1317,7 @@
         "description": "One validation failure: where it happened and a safe message (no input values).",
         "properties": {
           "loc": {
+            "description": "Path to the invalid field.",
             "items": {
               "anyOf": [
                 {
@@ -1179,10 +1332,12 @@
             "type": "array"
           },
           "msg": {
+            "description": "What is wrong. Never contains the submitted value.",
             "title": "Msg",
             "type": "string"
           },
           "type": {
+            "description": "Kind of validation failure.",
             "title": "Type",
             "type": "string"
           }
@@ -1232,22 +1387,26 @@
         "additionalProperties": false,
         "properties": {
           "attempts": {
+            "description": "Attempts that count toward the limit.",
             "minimum": 0.0,
             "title": "Attempts",
             "type": "integer"
           },
           "document_version_id": {
+            "description": "Version the job works on.",
             "format": "uuid",
             "title": "Document Version Id",
             "type": "string"
           },
           "id": {
+            "description": "Identifier.",
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/JobKind"
+            "$ref": "#/components/schemas/JobKind",
+            "description": "Kind of job."
           },
           "last_error_code": {
             "anyOf": [
@@ -1258,6 +1417,7 @@
                 "type": "null"
               }
             ],
+            "description": "Code of the last failure.",
             "title": "Last Error Code"
           },
           "last_error_detail": {
@@ -1269,9 +1429,11 @@
                 "type": "null"
               }
             ],
+            "description": "Always null.",
             "title": "Last Error Detail"
           },
           "max_attempts": {
+            "description": "Attempts allowed before DEAD.",
             "minimum": 1.0,
             "title": "Max Attempts",
             "type": "integer"
@@ -1286,10 +1448,12 @@
                 "type": "null"
               }
             ],
+            "description": "Earliest time of the next attempt.",
             "title": "Next Attempt At"
           },
           "status": {
-            "$ref": "#/components/schemas/JobStatus"
+            "$ref": "#/components/schemas/JobStatus",
+            "description": "Current state."
           },
           "step": {
             "anyOf": [
@@ -1302,9 +1466,11 @@
                 "type": "null"
               }
             ],
+            "description": "Pipeline step last reached.",
             "title": "Step"
           },
           "updated_at": {
+            "description": "Last change time (UTC).",
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
@@ -1370,20 +1536,24 @@
         "description": "``POST /v1/collections/{id}/documents`` response: 201 when created, 200 on replay.",
         "properties": {
           "added_at": {
+            "description": "When the document was added.",
             "format": "date-time",
             "title": "Added At",
             "type": "string"
           },
           "collection_id": {
+            "description": "Collection ID.",
             "format": "uuid",
             "title": "Collection Id",
             "type": "string"
           },
           "created": {
+            "description": "False when the document was already a member.",
             "title": "Created",
             "type": "boolean"
           },
           "document_id": {
+            "description": "Document ID.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
@@ -1401,8 +1571,14 @@
       "NewVersionMetadata": {
         "additionalProperties": false,
         "description": "Multipart ``metadata`` JSON for ``POST /v1/documents/{id}/versions``.",
+        "examples": [
+          {
+            "expected_current_version_id": "00000000-0000-0000-0000-000000000000"
+          }
+        ],
         "properties": {
           "expected_current_version_id": {
+            "description": "Version you expect to be current; otherwise the upload is refused with 409.",
             "format": "uuid",
             "title": "Expected Current Version Id",
             "type": "string"
@@ -1419,6 +1595,7 @@
               }
             ],
             "default": null,
+            "description": "Name of the client application that sent it.",
             "title": "Source Client"
           }
         },
@@ -1443,6 +1620,7 @@
         "additionalProperties": false,
         "properties": {
           "items": {
+            "description": "The items of this page.",
             "items": {
               "$ref": "#/components/schemas/ChunkView"
             },
@@ -1458,6 +1636,7 @@
                 "type": "null"
               }
             ],
+            "description": "Pass as cursor to get the next page; null on the last one.",
             "title": "Next Cursor"
           }
         },
@@ -1471,6 +1650,7 @@
         "additionalProperties": false,
         "properties": {
           "items": {
+            "description": "The items of this page.",
             "items": {
               "$ref": "#/components/schemas/CollectionView"
             },
@@ -1486,6 +1666,7 @@
                 "type": "null"
               }
             ],
+            "description": "Pass as cursor to get the next page; null on the last one.",
             "title": "Next Cursor"
           }
         },
@@ -1499,6 +1680,7 @@
         "additionalProperties": false,
         "properties": {
           "items": {
+            "description": "The items of this page.",
             "items": {
               "$ref": "#/components/schemas/DocumentDetailView"
             },
@@ -1514,6 +1696,7 @@
                 "type": "null"
               }
             ],
+            "description": "Pass as cursor to get the next page; null on the last one.",
             "title": "Next Cursor"
           }
         },
@@ -1527,6 +1710,7 @@
         "additionalProperties": false,
         "properties": {
           "items": {
+            "description": "The items of this page.",
             "items": {
               "$ref": "#/components/schemas/ExtractionBlockView"
             },
@@ -1542,6 +1726,7 @@
                 "type": "null"
               }
             ],
+            "description": "Pass as cursor to get the next page; null on the last one.",
             "title": "Next Cursor"
           }
         },
@@ -1555,6 +1740,7 @@
         "additionalProperties": false,
         "properties": {
           "items": {
+            "description": "The items of this page.",
             "items": {
               "$ref": "#/components/schemas/ProcessingVersionEntry"
             },
@@ -1570,6 +1756,7 @@
                 "type": "null"
               }
             ],
+            "description": "Pass as cursor to get the next page; null on the last one.",
             "title": "Next Cursor"
           }
         },
@@ -1583,6 +1770,7 @@
         "additionalProperties": false,
         "properties": {
           "items": {
+            "description": "The items of this page.",
             "items": {
               "$ref": "#/components/schemas/VersionHistoryView"
             },
@@ -1598,6 +1786,7 @@
                 "type": "null"
               }
             ],
+            "description": "Pass as cursor to get the next page; null on the last one.",
             "title": "Next Cursor"
           }
         },
@@ -1611,9 +1800,11 @@
         "description": "Body of an ``application/problem+json`` response.",
         "properties": {
           "code": {
-            "$ref": "#/components/schemas/ErrorCode"
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "Stable machine-readable error code."
           },
           "detail": {
+            "description": "Safe explanation.",
             "title": "Detail",
             "type": "string"
           },
@@ -1629,22 +1820,27 @@
                 "type": "null"
               }
             ],
+            "description": "Field errors of a validation failure.",
             "title": "Errors"
           },
           "request_id": {
+            "description": "Same value as the X-Request-ID response header.",
             "title": "Request Id",
             "type": "string"
           },
           "status": {
+            "description": "HTTP status code.",
             "title": "Status",
             "type": "integer"
           },
           "title": {
+            "description": "Short summary of the status.",
             "title": "Title",
             "type": "string"
           },
           "type": {
             "default": "about:blank",
+            "description": "Problem type URI.",
             "title": "Type",
             "type": "string"
           }
@@ -1670,7 +1866,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "State of the job in progress, if any."
           },
           "current_version_index_status": {
             "anyOf": [
@@ -1680,7 +1877,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Indexing state of the current version."
           }
         },
         "required": [
@@ -1703,17 +1901,21 @@
                 "type": "null"
               }
             ],
+            "description": "Index generation in use; null if none is ready.",
             "title": "Active Index Generation Id"
           },
           "index_status": {
-            "$ref": "#/components/schemas/VersionIndexStatus"
+            "$ref": "#/components/schemas/VersionIndexStatus",
+            "description": "Indexing state of the version."
           },
           "version_id": {
+            "description": "Version ID.",
             "format": "uuid",
             "title": "Version Id",
             "type": "string"
           },
           "version_number": {
+            "description": "Version number, starting at 1.",
             "minimum": 1.0,
             "title": "Version Number",
             "type": "integer"
@@ -1742,14 +1944,17 @@
                 "type": "null"
               }
             ],
+            "description": "Version most recently uploaded.",
             "title": "Current Version Id"
           },
           "document_id": {
+            "description": "Document ID.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
           },
           "jobs": {
+            "description": "The 20 newest jobs.",
             "items": {
               "$ref": "#/components/schemas/JobView"
             },
@@ -1766,10 +1971,12 @@
                 "type": "null"
               }
             ],
+            "description": "Version that search uses; null until one is indexed.",
             "title": "Search Version Id"
           },
           "versions": {
-            "$ref": "#/components/schemas/Page_ProcessingVersionEntry_"
+            "$ref": "#/components/schemas/Page_ProcessingVersionEntry_",
+            "description": "One page of versions, newest first."
           }
         },
         "required": [
@@ -1796,10 +2003,12 @@
               ],
               "type": "string"
             },
+            "description": "Result of each check.",
             "title": "Checks",
             "type": "object"
           },
           "status": {
+            "description": "ok, or unavailable if any check failed.",
             "enum": [
               "ok",
               "unavailable"
@@ -1820,25 +2029,31 @@
         "description": "``202`` body of ``POST .../versions/{vid}/reindex`` (MVP-023b).\n\nCarries the job ID and the processing link only: no generation ID, storage key or run key.",
         "properties": {
           "document_id": {
+            "description": "Document ID.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
           },
           "job_id": {
+            "description": "Indexing job ID.",
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/JobKind"
+            "$ref": "#/components/schemas/JobKind",
+            "description": "Kind of job."
           },
           "links": {
-            "$ref": "#/components/schemas/ReindexLinks"
+            "$ref": "#/components/schemas/ReindexLinks",
+            "description": "Relative URLs to follow."
           },
           "status": {
-            "$ref": "#/components/schemas/JobStatus"
+            "$ref": "#/components/schemas/JobStatus",
+            "description": "Current state."
           },
           "version_id": {
+            "description": "Version ID.",
             "format": "uuid",
             "title": "Version Id",
             "type": "string"
@@ -1859,6 +2074,7 @@
         "additionalProperties": false,
         "properties": {
           "processing": {
+            "description": "Processing status of the document.",
             "title": "Processing",
             "type": "string"
           }
@@ -1879,6 +2095,13 @@
       "RelationCreate": {
         "additionalProperties": false,
         "description": "``POST /v1/documents/{id}/relations`` body. The path document is the source.",
+        "examples": [
+          {
+            "effective_date": "2026-01-01",
+            "relation_type": "SUPERSEDES",
+            "target_document_id": "00000000-0000-0000-0000-000000000000"
+          }
+        ],
         "properties": {
           "effective_date": {
             "anyOf": [
@@ -1890,12 +2113,15 @@
                 "type": "null"
               }
             ],
+            "description": "Date the relation takes effect (YYYY-MM-DD).",
             "title": "Effective Date"
           },
           "relation_type": {
-            "$ref": "#/components/schemas/RelationType"
+            "$ref": "#/components/schemas/RelationType",
+            "description": "SUPERSEDES, AMENDS, REPEALS or RELATED."
           },
           "target_document_id": {
+            "description": "Document the path document points to.",
             "format": "uuid",
             "title": "Target Document Id",
             "type": "string"
@@ -1922,6 +2148,7 @@
         "description": "``GET /v1/documents/{id}/relations``: visible relations only, both directions.",
         "properties": {
           "items": {
+            "description": "Visible relations in both directions.",
             "items": {
               "$ref": "#/components/schemas/RelationView"
             },
@@ -1949,14 +2176,17 @@
         "additionalProperties": false,
         "properties": {
           "created_at": {
+            "description": "Creation time (UTC).",
             "format": "date-time",
             "title": "Created At",
             "type": "string"
           },
           "direction": {
-            "$ref": "#/components/schemas/RelationDirection"
+            "$ref": "#/components/schemas/RelationDirection",
+            "description": "OUTGOING when the path document is the source."
           },
           "document_id": {
+            "description": "The document at the other end.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
@@ -1971,10 +2201,12 @@
                 "type": "null"
               }
             ],
+            "description": "Date the relation takes effect (YYYY-MM-DD).",
             "title": "Effective Date"
           },
           "relation_type": {
-            "$ref": "#/components/schemas/RelationType"
+            "$ref": "#/components/schemas/RelationType",
+            "description": "SUPERSEDES, AMENDS, REPEALS or RELATED."
           }
         },
         "required": [
@@ -2012,9 +2244,11 @@
                 "type": "null"
               }
             ],
+            "description": "Only these collections (any of them). Omit for no filter; an empty list is rejected.",
             "title": "Collection Ids"
           },
           "document_types": {
+            "description": "Only these document types.",
             "items": {
               "type": "string"
             },
@@ -2033,6 +2267,7 @@
                 "type": "null"
               }
             ],
+            "description": "Goes together with reference_type.",
             "title": "Reference Id"
           },
           "reference_type": {
@@ -2046,6 +2281,7 @@
                 "type": "null"
               }
             ],
+            "description": "Goes together with reference_id.",
             "title": "Reference Type"
           },
           "valid_on": {
@@ -2058,9 +2294,11 @@
                 "type": "null"
               }
             ],
+            "description": "Keep only documents in force or undated on this date.",
             "title": "Valid On"
           },
           "version_ids": {
+            "description": "Versions to search; only with version_scope explicit.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -2085,6 +2323,13 @@
       "SearchRequest": {
         "additionalProperties": false,
         "description": "``POST /v1/knowledge/search`` body.",
+        "examples": [
+          {
+            "limit": 5,
+            "mode": "keyword",
+            "query": "requisitos para cercas"
+          }
+        ],
         "properties": {
           "as_of": {
             "anyOf": [
@@ -2096,13 +2341,16 @@
                 "type": "null"
               }
             ],
+            "description": "Date used for validity_status; it does not filter. Must equal filters.valid_on if both are\ngiven.",
             "title": "As Of"
           },
           "filters": {
-            "$ref": "#/components/schemas/SearchFiltersRequest"
+            "$ref": "#/components/schemas/SearchFiltersRequest",
+            "description": "Narrow the documents searched."
           },
           "limit": {
             "default": 10,
+            "description": "Maximum number of results.",
             "maximum": 50.0,
             "minimum": 1.0,
             "title": "Limit",
@@ -2110,9 +2358,11 @@
           },
           "mode": {
             "$ref": "#/components/schemas/SearchMode",
-            "default": "hybrid"
+            "default": "hybrid",
+            "description": "keyword, semantic or hybrid."
           },
           "query": {
+            "description": "What to search for.",
             "maxLength": 2000,
             "minLength": 1,
             "title": "Query",
@@ -2120,7 +2370,8 @@
           },
           "version_scope": {
             "$ref": "#/components/schemas/VersionScope",
-            "default": "published"
+            "default": "published",
+            "description": "published, or explicit with filters.version_ids."
           }
         },
         "required": [
@@ -2133,6 +2384,7 @@
         "additionalProperties": false,
         "properties": {
           "as_of": {
+            "description": "Date the validity statuses were judged on.",
             "format": "date",
             "title": "As Of",
             "type": "string"
@@ -2146,20 +2398,25 @@
                 "type": "null"
               }
             ],
+            "description": "Note about the index, when there is one.",
             "title": "Index Note"
           },
           "mode": {
-            "$ref": "#/components/schemas/SearchMode"
+            "$ref": "#/components/schemas/SearchMode",
+            "description": "Mode used."
           },
           "next_cursor": {
+            "description": "Always null: results are not paged.",
             "title": "Next Cursor",
             "type": "null"
           },
           "query": {
+            "description": "The query searched.",
             "title": "Query",
             "type": "string"
           },
           "results": {
+            "description": "Matches, best first.",
             "items": {
               "$ref": "#/components/schemas/SearchResult"
             },
@@ -2167,6 +2424,7 @@
             "type": "array"
           },
           "stale_result_count": {
+            "description": "Results that are not the latest version or are legally superseded.",
             "minimum": 0.0,
             "title": "Stale Result Count",
             "type": "integer"
@@ -2186,19 +2444,23 @@
         "additionalProperties": false,
         "properties": {
           "chunk_id": {
+            "description": "Matching chunk.",
             "format": "uuid",
             "title": "Chunk Id",
             "type": "string"
           },
           "currency": {
-            "$ref": "#/components/schemas/CurrencyView"
+            "$ref": "#/components/schemas/CurrencyView",
+            "description": "Whether the hit is current and in force."
           },
           "document_id": {
+            "description": "Document ID.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
           },
           "extraction_id": {
+            "description": "Extraction ID.",
             "format": "uuid",
             "title": "Extraction Id",
             "type": "string"
@@ -2213,6 +2475,7 @@
                 "type": "null"
               }
             ],
+            "description": "Last page (PDF, from 1); null for other formats.",
             "title": "Page End"
           },
           "page_start": {
@@ -2225,16 +2488,20 @@
                 "type": "null"
               }
             ],
+            "description": "First page (PDF, from 1); null for other formats.",
             "title": "Page Start"
           },
           "score": {
+            "description": "Ranking score. Comparable only within one response.",
             "title": "Score",
             "type": "number"
           },
           "score_type": {
-            "$ref": "#/components/schemas/ScoreType"
+            "$ref": "#/components/schemas/ScoreType",
+            "description": "What the score measures."
           },
           "section_path": {
+            "description": "Headings leading to this text, outermost first.",
             "items": {
               "type": "string"
             },
@@ -2242,30 +2509,36 @@
             "type": "array"
           },
           "snippet": {
+            "description": "Plain text from the chunk.",
             "maxLength": 600,
             "title": "Snippet",
             "type": "string"
           },
           "source": {
-            "$ref": "#/components/schemas/SearchSource"
+            "$ref": "#/components/schemas/SearchSource",
+            "description": "Where to read the document and its original."
           },
           "source_locator": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
             },
+            "description": "Where the text is in the original: block ordinals and, when known, layout details.",
             "title": "Source Locator",
             "type": "object"
           },
           "title": {
+            "description": "Title.",
             "title": "Title",
             "type": "string"
           },
           "version_id": {
+            "description": "Version ID.",
             "format": "uuid",
             "title": "Version Id",
             "type": "string"
           },
           "version_number": {
+            "description": "Version number, starting at 1.",
             "minimum": 1.0,
             "title": "Version Number",
             "type": "integer"
@@ -2293,10 +2566,12 @@
         "additionalProperties": false,
         "properties": {
           "document_url": {
+            "description": "The document.",
             "title": "Document Url",
             "type": "string"
           },
           "version_content_url": {
+            "description": "Download of the original version.",
             "title": "Version Content Url",
             "type": "string"
           }
@@ -2313,6 +2588,7 @@
         "description": "202 body for accepted uploads (plan 7.3).",
         "properties": {
           "document_id": {
+            "description": "Document ID.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
@@ -2320,23 +2596,28 @@
           "index_status": {
             "const": "QUEUED",
             "default": "QUEUED",
+            "description": "Indexing state of the version.",
             "title": "Index Status",
             "type": "string"
           },
           "job_id": {
+            "description": "Indexing job ID.",
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
           },
           "links": {
-            "$ref": "#/components/schemas/UploadLinks"
+            "$ref": "#/components/schemas/UploadLinks",
+            "description": "Relative URLs to follow."
           },
           "version_id": {
+            "description": "Version ID.",
             "format": "uuid",
             "title": "Version Id",
             "type": "string"
           },
           "version_number": {
+            "description": "Version number, starting at 1.",
             "minimum": 1.0,
             "title": "Version Number",
             "type": "integer"
@@ -2356,10 +2637,12 @@
         "additionalProperties": false,
         "properties": {
           "document": {
+            "description": "The document.",
             "title": "Document",
             "type": "string"
           },
           "processing": {
+            "description": "Its processing status.",
             "title": "Processing",
             "type": "string"
           }
@@ -2436,18 +2719,22 @@
                 "type": "null"
               }
             ],
+            "description": "Index generation in use; null if none is ready.",
             "title": "Active Index Generation Id"
           },
           "created_at": {
+            "description": "Creation time (UTC).",
             "format": "date-time",
             "title": "Created At",
             "type": "string"
           },
           "created_by": {
+            "description": "User who uploaded the version.",
             "title": "Created By",
             "type": "string"
           },
           "document_id": {
+            "description": "Document ID.",
             "format": "uuid",
             "title": "Document Id",
             "type": "string"
@@ -2461,6 +2748,7 @@
                 "type": "null"
               }
             ],
+            "description": "Code of the indexing failure, if any.",
             "title": "Error Code"
           },
           "error_summary": {
@@ -2472,38 +2760,47 @@
                 "type": "null"
               }
             ],
+            "description": "Short description of that failure.",
             "title": "Error Summary"
           },
           "id": {
+            "description": "Identifier.",
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
           "index_status": {
-            "$ref": "#/components/schemas/VersionIndexStatus"
+            "$ref": "#/components/schemas/VersionIndexStatus",
+            "description": "Indexing state of the version."
           },
           "is_current": {
+            "description": "True for the current version.",
             "title": "Is Current",
             "type": "boolean"
           },
           "is_search": {
+            "description": "True for the version search uses.",
             "title": "Is Search",
             "type": "boolean"
           },
           "mime_type": {
+            "description": "Media type of the original.",
             "title": "Mime Type",
             "type": "string"
           },
           "original_filename": {
+            "description": "File name given at upload.",
             "title": "Original Filename",
             "type": "string"
           },
           "sha256": {
+            "description": "SHA-256 of the original, in hex.",
             "pattern": "^[0-9a-f]{64}$",
             "title": "Sha256",
             "type": "string"
           },
           "size_bytes": {
+            "description": "Size of the original.",
             "exclusiveMinimum": 0.0,
             "title": "Size Bytes",
             "type": "integer"
@@ -2517,9 +2814,11 @@
                 "type": "null"
               }
             ],
+            "description": "Name of the client application that sent it.",
             "title": "Source Client"
           },
           "version_number": {
+            "description": "Version number, starting at 1.",
             "minimum": 1.0,
             "title": "Version Number",
             "type": "integer"
@@ -2598,6 +2897,7 @@
   "paths": {
     "/health/live": {
       "get": {
+        "description": "Liveness: 200 while the process serves HTTP. Touches no dependency and needs no identity.",
         "operationId": "live_health_live_get",
         "responses": {
           "200": {
@@ -2623,6 +2923,7 @@
     },
     "/health/ready": {
       "get": {
+        "description": "Readiness: checks the database, object storage and model files. 503 if any check fails.\nNeeds no identity.",
         "operationId": "ready_health_ready_get",
         "responses": {
           "200": {
@@ -2654,6 +2955,7 @@
     },
     "/v1/collections": {
       "get": {
+        "description": "List ACTIVE collections you can read, newest first. `scope` is `mine`, `shared` (TENANT\ncollections owned by others) or `all`. `context_type` and `context_id` go together, and\n`context_system` needs both.",
         "operationId": "list_collections_v1_collections_get",
         "parameters": [
           {
@@ -2809,6 +3111,7 @@
         ]
       },
       "post": {
+        "description": "Create a flat collection. It is `PRIVATE` unless `visibility` is `TENANT`, which may need a\nsharing role. The response carries the collection's `ETag`.",
         "operationId": "create_collection_v1_collections_post",
         "requestBody": {
           "content": {
@@ -2896,6 +3199,7 @@
     },
     "/v1/collections/{collection_id}": {
       "delete": {
+        "description": "Archive a collection. Documents and memberships are kept. Needs `If-Match` with the current\nETag.",
         "operationId": "archive_collection_v1_collections__collection_id__delete",
         "parameters": [
           {
@@ -3025,6 +3329,7 @@
         ]
       },
       "get": {
+        "description": "Read one collection you can read, archived or not, with its `ETag`.",
         "operationId": "get_collection_v1_collections__collection_id__get",
         "parameters": [
           {
@@ -3107,6 +3412,7 @@
         ]
       },
       "patch": {
+        "description": "Change collection metadata. Omitted fields stay, `null` clears a nullable one. Needs\n`If-Match` with the current ETag, and only the owner or a same-tenant admin may do it. A change\nwith no effect keeps the same ETag.",
         "operationId": "patch_collection_v1_collections__collection_id__patch",
         "parameters": [
           {
@@ -3282,6 +3588,7 @@
     },
     "/v1/collections/{collection_id}/documents": {
       "get": {
+        "description": "List the member documents you may read, newest first. Members you may not read are left out\nwithout a count.",
         "operationId": "list_collection_documents_v1_collections__collection_id__documents_get",
         "parameters": [
           {
@@ -3399,6 +3706,7 @@
         ]
       },
       "post": {
+        "description": "Add a document to an ACTIVE collection. You must be able to manage the collection and write\nthe document; TENANT visibility alone is not enough. Repeating the call returns 200.",
         "operationId": "attach_document_v1_collections__collection_id__documents_post",
         "parameters": [
           {
@@ -3523,6 +3831,7 @@
     },
     "/v1/collections/{collection_id}/documents/{document_id}": {
       "delete": {
+        "description": "Remove a document from a collection you manage, even an archived one. Returns 204 also when\nthere was nothing to remove, provided you can read the document.",
         "operationId": "detach_document_v1_collections__collection_id__documents__document_id__delete",
         "parameters": [
           {
@@ -3618,6 +3927,7 @@
     },
     "/v1/documents": {
       "get": {
+        "description": "List the ACTIVE documents you may read, newest first. Filters combine; several\n`collection_id` values match a document in any of them. `valid_on` keeps documents that are in\nforce or undated on that date. There are no totals: follow `next_cursor` until it is null.",
         "operationId": "list_documents_v1_documents_get",
         "parameters": [
           {
@@ -3832,6 +4142,7 @@
         ]
       },
       "post": {
+        "description": "Upload a new document. The original is stored and an indexing job is queued; parsing and\nembedding happen later in the worker.\n\nSend `multipart/form-data` with two parts, `file` (`.txt`, `.md`, `.pdf` or `.docx`) and\n`metadata` (JSON). `Idempotency-Key` is required: a retry with the same key and request returns\nthe original result.",
         "operationId": "create_document_v1_documents_post",
         "parameters": [
           {
@@ -4069,6 +4380,7 @@
     },
     "/v1/documents/{document_id}": {
       "get": {
+        "description": "Read one document, archived ones included, with the currency of its current version. `as_of`\nis the date its validity status is judged on (default: today in the tenant time zone). Use\n`row_revision` from the body for `If-Match`. A missing document and one you may not read give\nthe same 404.",
         "operationId": "get_document_v1_documents__document_id__get",
         "parameters": [
           {
@@ -4168,6 +4480,7 @@
         ]
       },
       "patch": {
+        "description": "Change a document's visibility or legal validity dates. Send at least one field; an explicit\n`null` clears a date.\n\n`If-Match` must carry the current ETag, which is `\"<row_revision>\"`. Only the owner or a\nsame-tenant admin may do this; anyone else gets 404. Setting `TENANT` may need a sharing role.",
         "operationId": "patch_document_visibility_v1_documents__document_id__patch",
         "parameters": [
           {
@@ -4328,6 +4641,7 @@
     },
     "/v1/documents/{document_id}/processing": {
       "get": {
+        "description": "Indexing status of a document: the current and searchable version pointers, one page of\nversions and the 20 newest jobs. A missing document and one you may not read give the same 404.",
         "operationId": "get_processing_v1_documents__document_id__processing_get",
         "parameters": [
           {
@@ -4447,6 +4761,7 @@
     },
     "/v1/documents/{document_id}/relations": {
       "delete": {
+        "description": "Remove one relation, named by the `target_document_id` and `relation_type` query\nparameters. You need write access to the source and read access to the target.",
         "operationId": "remove_document_relation_v1_documents__document_id__relations_delete",
         "parameters": [
           {
@@ -4553,6 +4868,7 @@
         ]
       },
       "get": {
+        "description": "List the relations of a document, in both directions. A relation whose other document you\nmay not read is left out. Relations never grant access.",
         "operationId": "list_document_relations_v1_documents__document_id__relations_get",
         "parameters": [
           {
@@ -4635,6 +4951,7 @@
         ]
       },
       "post": {
+        "description": "Relate this document (the source) to a target: `SUPERSEDES`, `AMENDS`, `REPEALS` or\n`RELATED`. You need write access to the source and read access to the target.",
         "operationId": "add_document_relation_v1_documents__document_id__relations_post",
         "parameters": [
           {
@@ -4757,6 +5074,7 @@
     },
     "/v1/documents/{document_id}/versions": {
       "get": {
+        "description": "List a document's versions, newest first, showing which one is current and which one search\nuses. A missing document and one you may not read give the same 404.",
         "operationId": "list_versions_v1_documents__document_id__versions_get",
         "parameters": [
           {
@@ -4874,6 +5192,7 @@
         ]
       },
       "post": {
+        "description": "Append an immutable version to a document and queue its indexing. The previous searchable\nversion keeps serving until the new one is indexed.\n\nSend `multipart/form-data` with `file` and `metadata`. `expected_current_version_id` in the\nmetadata must name the current version, otherwise 409. `Idempotency-Key` is required.",
         "operationId": "append_version_v1_documents__document_id__versions_post",
         "parameters": [
           {
@@ -5106,6 +5425,7 @@
     },
     "/v1/documents/{document_id}/versions/{version_id}/chunks": {
       "get": {
+        "description": "The search chunks of a version's active index generation, in order. Embeddings are never\nreturned. 409 if the version has no active generation. A missing document and one you may not\nread give the same 404.",
         "operationId": "get_chunks_v1_documents__document_id__versions__version_id__chunks_get",
         "parameters": [
           {
@@ -5280,6 +5600,7 @@
     },
     "/v1/documents/{document_id}/versions/{version_id}/content": {
       "get": {
+        "description": "Stream the original bytes of one version as an attachment. It does not depend on indexing.\nA client must not accept a body shorter than `Content-Length` as complete.\nA missing document and one you may not read give the same 404.",
         "operationId": "download_version_content_v1_documents__document_id__versions__version_id__content_get",
         "parameters": [
           {
@@ -5421,6 +5742,7 @@
     },
     "/v1/documents/{document_id}/versions/{version_id}/extraction": {
       "get": {
+        "description": "The extracted text of a version as ordered blocks, from its active index generation. 409 if\nthe version has none. A cursor belongs to one generation and is rejected after a reindex.\nA missing document and one you may not read give the same 404.",
         "operationId": "get_extraction_v1_documents__document_id__versions__version_id__extraction_get",
         "parameters": [
           {
@@ -5595,6 +5917,7 @@
     },
     "/v1/documents/{document_id}/versions/{version_id}/reindex": {
       "post": {
+        "description": "Queue a reindex of one existing version with the current pipeline; no version is created. The\nbody is `{}`. Only the owner or a same-tenant admin may do this. 409 while another job for the\nversion is pending, running or waiting to retry. The version stays searchable meanwhile.",
         "operationId": "reindex_version_v1_documents__document_id__versions__version_id__reindex_post",
         "parameters": [
           {
@@ -5742,6 +6065,7 @@
     },
     "/v1/knowledge/search": {
       "post": {
+        "description": "Ranked search over the published index, limited to what you may read. It returns at most\n`limit` results, with no total and no next page. `mode` is `keyword`, `semantic` or `hybrid`;\nthe last two answer 503 when query embedding is unavailable, with no fallback. Scores compare\nonly within one response.",
         "operationId": "search_knowledge_v1_knowledge_search_post",
         "requestBody": {
           "content": {

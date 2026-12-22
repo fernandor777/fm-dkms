@@ -11,6 +11,7 @@
           "type": "null"
         }
       ],
+      "description": "End character offset, when known.",
       "title": "Char End"
     },
     "char_start": {
@@ -22,29 +23,35 @@
           "type": "null"
         }
       ],
+      "description": "Start character offset in the extraction, when known.",
       "title": "Char Start"
     },
     "content": {
+      "description": "Text of the chunk.",
       "title": "Content",
       "type": "string"
     },
     "content_hash": {
+      "description": "SHA-256 of the content, in hex.",
       "maxLength": 64,
       "minLength": 64,
       "title": "Content Hash",
       "type": "string"
     },
     "generation_id": {
+      "description": "Index generation the data belongs to.",
       "format": "uuid",
       "title": "Generation Id",
       "type": "string"
     },
     "id": {
+      "description": "Identifier.",
       "format": "uuid",
       "title": "Id",
       "type": "string"
     },
     "ordinal": {
+      "description": "Position within the generation, from 0.",
       "minimum": 0,
       "title": "Ordinal",
       "type": "integer"
@@ -58,6 +65,7 @@
           "type": "null"
         }
       ],
+      "description": "Last page (PDF, from 1); null for other formats.",
       "title": "Page End"
     },
     "page_start": {
@@ -69,9 +77,11 @@
           "type": "null"
         }
       ],
+      "description": "First page (PDF, from 1); null for other formats.",
       "title": "Page Start"
     },
     "section_path": {
+      "description": "Headings leading to this text, outermost first.",
       "items": {
         "type": "string"
       },
@@ -80,10 +90,12 @@
     },
     "source_locator": {
       "additionalProperties": true,
+      "description": "Where the text is in the original: block ordinals and, when known, layout details.",
       "title": "Source Locator",
       "type": "object"
     },
     "token_count": {
+      "description": "Number of tokens.",
       "minimum": 1,
       "title": "Token Count",
       "type": "integer"

@@ -138,6 +138,9 @@ async def get_processing(
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
     cursor: Annotated[str | None, Query(min_length=1, max_length=CURSOR_MAX_CHARS)] = None,
 ) -> ProcessingView:
+    """Indexing status of a document: the current and searchable version pointers, one page of
+    versions and the 20 newest jobs. A missing document and one you may not read give the same 404.
+    """
     after = _cursor(decode_version_cursor, cursor)
     reads = await _reads(services)
     record = await _call(reads.processing, identity, document_id, after=after, limit=limit)
@@ -173,6 +176,10 @@ async def get_extraction(
     limit: Annotated[int, Query(ge=1, le=MAX_BLOCK_LIMIT)] = DEFAULT_BLOCK_LIMIT,
     cursor: Annotated[str | None, Query(min_length=1, max_length=CURSOR_MAX_CHARS)] = None,
 ) -> ExtractionView:
+    """The extracted text of a version as ordered blocks, from its active index generation. 409 if
+    the version has none. A cursor belongs to one generation and is rejected after a reindex.
+    A missing document and one you may not read give the same 404.
+    """
     after = _cursor(decode_block_cursor, cursor)
     reads = await _reads(services)
     record: ExtractionRecord = await _call(
@@ -223,6 +230,10 @@ async def get_chunks(
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
     cursor: Annotated[str | None, Query(min_length=1, max_length=CURSOR_MAX_CHARS)] = None,
 ) -> Page[ChunkView]:
+    """The search chunks of a version's active index generation, in order. Embeddings are never
+    returned. 409 if the version has no active generation. A missing document and one you may not
+    read give the same 404.
+    """
     after = _cursor(decode_chunk_cursor, cursor)
     reads = await _reads(services)
     page = await _call(reads.chunks, identity, document_id, version_id, after=after, limit=limit)

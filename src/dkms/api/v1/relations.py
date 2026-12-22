@@ -98,6 +98,9 @@ async def list_document_relations(
     identity: _IdentityDep,
     services: _ServicesDep,
 ) -> JSONResponse:
+    """List the relations of a document, in both directions. A relation whose other document you
+    may not read is left out. Relations never grant access.
+    """
     service = await _service(services)
     records = await _call(service.list_relations, identity, document_id)
     body = RelationListView(items=[_view(record) for record in records])
@@ -123,6 +126,9 @@ async def add_document_relation(
     identity: _IdentityDep,
     services: _ServicesDep,
 ) -> JSONResponse:
+    """Relate this document (the source) to a target: `SUPERSEDES`, `AMENDS`, `REPEALS` or
+    `RELATED`. You need write access to the source and read access to the target.
+    """
     service = await _service(services)
     record = await _call(
         service.add,
@@ -155,6 +161,9 @@ async def remove_document_relation(
     target_document_id: Annotated[UUID, Query()],
     relation_type: Annotated[RelationType, Query()],
 ) -> Response:
+    """Remove one relation, named by the `target_document_id` and `relation_type` query
+    parameters. You need write access to the source and read access to the target.
+    """
     service = await _service(services)
     await _call(
         service.remove,

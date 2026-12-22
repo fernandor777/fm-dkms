@@ -402,6 +402,10 @@ async def list_documents(
     collection_id: Annotated[list[UUID] | None, Query(max_length=MAX_COLLECTION_IDS)] = None,
     valid_on: Annotated[IsoDate | None, Query()] = None,
 ) -> Page[DocumentDetailView]:
+    """List the ACTIVE documents you may read, newest first. Filters combine; several
+    `collection_id` values match a document in any of them. `valid_on` keeps documents that are in
+    force or undated on that date. There are no totals: follow `next_cursor` until it is null.
+    """
     query = _validated(
         DocumentListQuery,
         limit=limit,
@@ -448,6 +452,11 @@ async def get_document(
     services: Annotated[ServiceContainer, Depends(get_services)],
     as_of: Annotated[IsoDate | None, Query()] = None,
 ) -> DocumentCurrencyDetailView:
+    """Read one document, archived ones included, with the currency of its current version. `as_of`
+    is the date its validity status is judged on (default: today in the tenant time zone). Use
+    `row_revision` from the body for `If-Match`. A missing document and one you may not read give
+    the same 404.
+    """
     reads = await _reads(services)
     record = await _call(reads.get_document, identity, document_id, as_of=as_of)
     found = require_found(record, ErrorCode.DOCUMENT_NOT_FOUND)
@@ -468,6 +477,9 @@ async def list_versions(
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
     cursor: Annotated[str | None, Query(min_length=1, max_length=CURSOR_MAX_CHARS)] = None,
 ) -> Page[VersionHistoryView]:
+    """List a document's versions, newest first, showing which one is current and which one search
+    uses. A missing document and one you may not read give the same 404.
+    """
     after = _cursor(decode_version_cursor, cursor)
     reads = await _reads(services)
     page = await _call(reads.list_versions, identity, document_id, after=after, limit=limit)
@@ -495,6 +507,10 @@ async def download_version_content(
     identity: Annotated[IdentityContext, Depends(get_identity)],
     services: Annotated[ServiceContainer, Depends(get_services)],
 ) -> StreamingResponse:
+    """Stream the original bytes of one version as an attachment. It does not depend on indexing.
+    A client must not accept a body shorter than `Content-Length` as complete.
+    A missing document and one you may not read give the same 404.
+    """
     reads = await _reads(services)
     target = await _call(reads.resolve_download, identity, document_id, version_id)
     if target is None:

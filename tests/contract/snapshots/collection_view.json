@@ -28,6 +28,7 @@
           "type": "null"
         }
       ],
+      "description": "ID of the external context.",
       "title": "Context Id"
     },
     "context_system": {
@@ -39,6 +40,7 @@
           "type": "null"
         }
       ],
+      "description": "System that owns the context. Needs context_type and context_id.",
       "title": "Context System"
     },
     "context_type": {
@@ -50,9 +52,11 @@
           "type": "null"
         }
       ],
+      "description": "Kind of external context. Goes together with context_id.",
       "title": "Context Type"
     },
     "created_at": {
+      "description": "Creation time (UTC).",
       "format": "date-time",
       "title": "Created At",
       "type": "string"
@@ -66,36 +70,44 @@
           "type": "null"
         }
       ],
+      "description": "Free text description.",
       "title": "Description"
     },
     "id": {
+      "description": "Identifier.",
       "format": "uuid",
       "title": "Id",
       "type": "string"
     },
     "name": {
+      "description": "Collection name.",
       "title": "Name",
       "type": "string"
     },
     "owner_user_id": {
+      "description": "User who owns it.",
       "title": "Owner User Id",
       "type": "string"
     },
     "row_revision": {
+      "description": "Revision number. The ETag is this value in double quotes.",
       "minimum": 1,
       "title": "Row Revision",
       "type": "integer"
     },
     "status": {
-      "$ref": "#/$defs/CollectionStatus"
+      "$ref": "#/$defs/CollectionStatus",
+      "description": "ACTIVE or ARCHIVED."
     },
     "updated_at": {
+      "description": "Last change time (UTC).",
       "format": "date-time",
       "title": "Updated At",
       "type": "string"
     },
     "visibility": {
-      "$ref": "#/$defs/CollectionVisibility"
+      "$ref": "#/$defs/CollectionVisibility",
+      "description": "PRIVATE, or TENANT for everyone in the tenant."
     }
   },
   "required": [

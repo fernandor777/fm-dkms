@@ -18,7 +18,7 @@ from typing import Any, Final
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -96,21 +96,35 @@ _GENERIC_DETAIL: Final[dict[ErrorCode, str]] = {
 class FieldError(BaseModel):
     """One validation failure: where it happened and a safe message (no input values)."""
 
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
     loc: list[str | int]
+    """Path to the invalid field."""
     msg: str
+    """What is wrong. Never contains the submitted value."""
     type: str
+    """Kind of validation failure."""
 
 
 class ProblemDetails(BaseModel):
     """Body of an ``application/problem+json`` response."""
 
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
     type: str = "about:blank"
+    """Problem type URI."""
     title: str
+    """Short summary of the status."""
     status: int
+    """HTTP status code."""
     detail: str
+    """Safe explanation."""
     code: ErrorCode
+    """Stable machine-readable error code."""
     request_id: str
+    """Same value as the X-Request-ID response header."""
     errors: list[FieldError] | None = Field(default=None)
+    """Field errors of a validation failure."""
 
 
 class ProblemError(Exception):

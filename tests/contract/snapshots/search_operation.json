@@ -1,6 +1,7 @@
 {
   "operation": {
     "post": {
+      "description": "Ranked search over the published index, limited to what you may read. It returns at most\n`limit` results, with no total and no next page. `mode` is `keyword`, `semantic` or `hybrid`;\nthe last two answer 503 when query embedding is unavailable, with no fallback. Scores compare\nonly within one response.",
       "operationId": "search_knowledge_v1_knowledge_search_post",
       "requestBody": {
         "content": {
@@ -122,9 +123,11 @@
       "description": "Body of an ``application/problem+json`` response.",
       "properties": {
         "code": {
-          "$ref": "#/components/schemas/ErrorCode"
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "Stable machine-readable error code."
         },
         "detail": {
+          "description": "Safe explanation.",
           "title": "Detail",
           "type": "string"
         },
@@ -140,22 +143,27 @@
               "type": "null"
             }
           ],
+          "description": "Field errors of a validation failure.",
           "title": "Errors"
         },
         "request_id": {
+          "description": "Same value as the X-Request-ID response header.",
           "title": "Request Id",
           "type": "string"
         },
         "status": {
+          "description": "HTTP status code.",
           "title": "Status",
           "type": "integer"
         },
         "title": {
+          "description": "Short summary of the status.",
           "title": "Title",
           "type": "string"
         },
         "type": {
           "default": "about:blank",
+          "description": "Problem type URI.",
           "title": "Type",
           "type": "string"
         }
@@ -173,6 +181,13 @@
     "SearchRequest": {
       "additionalProperties": false,
       "description": "``POST /v1/knowledge/search`` body.",
+      "examples": [
+        {
+          "limit": 5,
+          "mode": "keyword",
+          "query": "requisitos para cercas"
+        }
+      ],
       "properties": {
         "as_of": {
           "anyOf": [
@@ -184,13 +199,16 @@
               "type": "null"
             }
           ],
+          "description": "Date used for validity_status; it does not filter. Must equal filters.valid_on if both are\ngiven.",
           "title": "As Of"
         },
         "filters": {
-          "$ref": "#/components/schemas/SearchFiltersRequest"
+          "$ref": "#/components/schemas/SearchFiltersRequest",
+          "description": "Narrow the documents searched."
         },
         "limit": {
           "default": 10,
+          "description": "Maximum number of results.",
           "maximum": 50.0,
           "minimum": 1.0,
           "title": "Limit",
@@ -198,9 +216,11 @@
         },
         "mode": {
           "$ref": "#/components/schemas/SearchMode",
-          "default": "hybrid"
+          "default": "hybrid",
+          "description": "keyword, semantic or hybrid."
         },
         "query": {
+          "description": "What to search for.",
           "maxLength": 2000,
           "minLength": 1,
           "title": "Query",
@@ -208,7 +228,8 @@
         },
         "version_scope": {
           "$ref": "#/components/schemas/VersionScope",
-          "default": "published"
+          "default": "published",
+          "description": "published, or explicit with filters.version_ids."
         }
       },
       "required": [
@@ -221,6 +242,7 @@
       "additionalProperties": false,
       "properties": {
         "as_of": {
+          "description": "Date the validity statuses were judged on.",
           "format": "date",
           "title": "As Of",
           "type": "string"
@@ -234,20 +256,25 @@
               "type": "null"
             }
           ],
+          "description": "Note about the index, when there is one.",
           "title": "Index Note"
         },
         "mode": {
-          "$ref": "#/components/schemas/SearchMode"
+          "$ref": "#/components/schemas/SearchMode",
+          "description": "Mode used."
         },
         "next_cursor": {
+          "description": "Always null: results are not paged.",
           "title": "Next Cursor",
           "type": "null"
         },
         "query": {
+          "description": "The query searched.",
           "title": "Query",
           "type": "string"
         },
         "results": {
+          "description": "Matches, best first.",
           "items": {
             "$ref": "#/components/schemas/SearchResult"
           },
@@ -255,6 +282,7 @@
           "type": "array"
         },
         "stale_result_count": {
+          "description": "Results that are not the latest version or are legally superseded.",
           "minimum": 0.0,
           "title": "Stale Result Count",
           "type": "integer"
@@ -274,19 +302,23 @@
       "additionalProperties": false,
       "properties": {
         "chunk_id": {
+          "description": "Matching chunk.",
           "format": "uuid",
           "title": "Chunk Id",
           "type": "string"
         },
         "currency": {
-          "$ref": "#/components/schemas/CurrencyView"
+          "$ref": "#/components/schemas/CurrencyView",
+          "description": "Whether the hit is current and in force."
         },
         "document_id": {
+          "description": "Document ID.",
           "format": "uuid",
           "title": "Document Id",
           "type": "string"
         },
         "extraction_id": {
+          "description": "Extraction ID.",
           "format": "uuid",
           "title": "Extraction Id",
           "type": "string"
@@ -301,6 +333,7 @@
               "type": "null"
             }
           ],
+          "description": "Last page (PDF, from 1); null for other formats.",
           "title": "Page End"
         },
         "page_start": {
@@ -313,16 +346,20 @@
               "type": "null"
             }
           ],
+          "description": "First page (PDF, from 1); null for other formats.",
           "title": "Page Start"
         },
         "score": {
+          "description": "Ranking score. Comparable only within one response.",
           "title": "Score",
           "type": "number"
         },
         "score_type": {
-          "$ref": "#/components/schemas/ScoreType"
+          "$ref": "#/components/schemas/ScoreType",
+          "description": "What the score measures."
         },
         "section_path": {
+          "description": "Headings leading to this text, outermost first.",
           "items": {
             "type": "string"
           },
@@ -330,30 +367,36 @@
           "type": "array"
         },
         "snippet": {
+          "description": "Plain text from the chunk.",
           "maxLength": 600,
           "title": "Snippet",
           "type": "string"
         },
         "source": {
-          "$ref": "#/components/schemas/SearchSource"
+          "$ref": "#/components/schemas/SearchSource",
+          "description": "Where to read the document and its original."
         },
         "source_locator": {
           "additionalProperties": {
             "$ref": "#/components/schemas/JsonValue"
           },
+          "description": "Where the text is in the original: block ordinals and, when known, layout details.",
           "title": "Source Locator",
           "type": "object"
         },
         "title": {
+          "description": "Title.",
           "title": "Title",
           "type": "string"
         },
         "version_id": {
+          "description": "Version ID.",
           "format": "uuid",
           "title": "Version Id",
           "type": "string"
         },
         "version_number": {
+          "description": "Version number, starting at 1.",
           "minimum": 1.0,
           "title": "Version Number",
           "type": "integer"
@@ -381,10 +424,12 @@
       "additionalProperties": false,
       "properties": {
         "document_url": {
+          "description": "The document.",
           "title": "Document Url",
           "type": "string"
         },
         "version_content_url": {
+          "description": "Download of the original version.",
           "title": "Version Content Url",
           "type": "string"
         }

@@ -32,6 +32,7 @@
       "description": "One validation failure: where it happened and a safe message (no input values).",
       "properties": {
         "loc": {
+          "description": "Path to the invalid field.",
           "items": {
             "anyOf": [
               {
@@ -46,10 +47,12 @@
           "type": "array"
         },
         "msg": {
+          "description": "What is wrong. Never contains the submitted value.",
           "title": "Msg",
           "type": "string"
         },
         "type": {
+          "description": "Kind of validation failure.",
           "title": "Type",
           "type": "string"
         }
@@ -66,9 +69,11 @@
   "description": "Body of an ``application/problem+json`` response.",
   "properties": {
     "code": {
-      "$ref": "#/$defs/ErrorCode"
+      "$ref": "#/$defs/ErrorCode",
+      "description": "Stable machine-readable error code."
     },
     "detail": {
+      "description": "Safe explanation.",
       "title": "Detail",
       "type": "string"
     },
@@ -85,22 +90,27 @@
         }
       ],
       "default": null,
+      "description": "Field errors of a validation failure.",
       "title": "Errors"
     },
     "request_id": {
+      "description": "Same value as the X-Request-ID response header.",
       "title": "Request Id",
       "type": "string"
     },
     "status": {
+      "description": "HTTP status code.",
       "title": "Status",
       "type": "integer"
     },
     "title": {
+      "description": "Short summary of the status.",
       "title": "Title",
       "type": "string"
     },
     "type": {
       "default": "about:blank",
+      "description": "Problem type URI.",
       "title": "Type",
       "type": "string"
     }
