@@ -950,23 +950,10 @@ evaluation. `make test-ml-integration` is a separate command.
 | S3 provider | [docs/s3-provider-smoke.md](docs/s3-provider-smoke.md) | The SeaweedFS contract run and its limits. Not a production provider. |
 | Decision records | [docs/adr/](docs/adr/) | Architecture decision records. |
 | Runbooks | [docs/runbooks/README.md](docs/runbooks/README.md) | Operator procedures. |
-| Evidence | [docs/evidence/](docs/evidence/) | Acceptance and rehearsal records, listed below. |
+| Evidence | [docs/evidence/](docs/evidence/) | Acceptance and rehearsal records. |
 | Supply chain | [docs/supply-chain/README.md](docs/supply-chain/README.md) | SBOMs, advisory scan, license summary and image manifest. Point-in-time results. |
 | Review | [docs/reviews/MVP-021-024-review.md](docs/reviews/MVP-021-024-review.md) | A read-only review of MVP-021 to MVP-024. |
 | Agent and contributor rules | [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) | Rules for every agent and contributor. |
-
-Evidence records (all in [docs/evidence/](docs/evidence/)):
-
-| File | What it records |
-|---|---|
-| [s11-015-acceptance.md](docs/evidence/s11-015-acceptance.md) | Coverage of the DKMS-015 acceptance criteria (currency and validity). |
-| [s11-016-acceptance.md](docs/evidence/s11-016-acceptance.md) | Coverage of the DKMS-016 acceptance criteria (erasure readiness). |
-| [s11-017-matrix.md](docs/evidence/s11-017-matrix.md) | The requirement matrix for design sections 15.3 and 15.3.1. |
-| [s11-017-rehearsal.md](docs/evidence/s11-017-rehearsal.md) | The migration rehearsal. It used synthetic data and fake embeddings, not a copy of a real database. |
-| [s11-017-openapi-diff.md](docs/evidence/s11-017-openapi-diff.md) | OpenAPI compatibility from Stage 1 to Stage 1.1. |
-| [s11-017-stage1-client.md](docs/evidence/s11-017-stage1-client.md) | A partial behavioural check of a Stage 1 client. |
-| [s11-017-flakes.md](docs/evidence/s11-017-flakes.md) | The record of known flaky tests. |
-| [s11-017-real-baseline.md](docs/evidence/s11-017-real-baseline.md) | The real-model Stage 1 baseline on the golden corpus. |
 
 ## Repository layout
 
