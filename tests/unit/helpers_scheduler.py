@@ -40,6 +40,7 @@ class FakeQueue:
         self.heartbeat_result: Callable[[int], bool] = lambda n: True
         self.fails: list[tuple[str, bool]] = []
         self.fail_error: Exception | None = None
+        self.releases: list[str] = []
         self.claimed = threading.Event()
         # What the job row says after a normal handler return (True: publication committed).
         self.succeeded = False
@@ -66,6 +67,12 @@ class FakeQueue:
         if self.fail_error is not None:
             raise self.fail_error
         self.fails.append((code, retryable))
+
+    def release(self, lease: JobLease, *, code: str) -> None:
+        self.calls.append("release")
+        if self.fail_error is not None:
+            raise self.fail_error
+        self.releases.append(code)
 
     def is_succeeded(self, lease: JobLease) -> bool:
         self.calls.append("is_succeeded")

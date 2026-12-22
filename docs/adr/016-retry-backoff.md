@@ -21,7 +21,7 @@ With the defaults a job waits 765 to 1530 s (about 13 to 26 minutes) before `DEA
 
 - A job that always fails with a retryable error takes that much longer to reach `DEAD`. A reindex of
   its version is refused (409) meanwhile.
-- A job interrupted by a worker shutdown is retried after 15 to 30 s (first attempt) or longer, not at
-  once. It still consumes an attempt.
+- A job interrupted by a worker shutdown waited the same backoff and consumed an attempt. ADR-017
+  changes this for clean shutdowns.
 - Longer outages still end in `DEAD`.
 - Jobs already in `RETRY_WAIT` keep their stored `next_attempt_at`.

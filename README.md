@@ -235,7 +235,7 @@ Licensed under the Apache License 2.0; see [LICENSE](LICENSE).
 
 The design baseline is [docs/design/DKMS_Technical_Design_v0.3.0.md](docs/design/DKMS_Technical_Design_v0.3.0.md).
 Wire and storage contracts are in [docs/contracts.md](docs/contracts.md). Decision records are in
-[docs/adr/](docs/adr/), numbered 001 to 016.
+[docs/adr/](docs/adr/), numbered 001 to 017.
 
 ## Security and data model
 

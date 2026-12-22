@@ -189,6 +189,26 @@ WHERE id = :job_id
   AND lease_until > clock_timestamp()
 """
 
+# Fenced LEASED -> RETRY_WAIT that gives the claim's attempt back and is due at once (ADR-017:
+# clean worker shutdown). claim_generation is not touched, so the fence stays monotonic.
+_RELEASE_SQL: Final = """
+UPDATE processing_jobs
+SET status = 'RETRY_WAIT',
+    attempts = attempts - 1,
+    next_attempt_at = clock_timestamp(),
+    lease_owner = NULL,
+    lease_until = NULL,
+    last_error_code = :code,
+    last_error_detail = NULL,
+    updated_at = clock_timestamp()
+WHERE id = :job_id
+  AND tenant_id = :tenant_id
+  AND lease_owner = :worker_id
+  AND claim_generation = :claim_generation
+  AND status = 'LEASED'
+  AND lease_until > clock_timestamp()
+"""
+
 _MARK_DEAD_SQL: Final = """
 UPDATE processing_jobs
 SET status = 'DEAD',
@@ -391,6 +411,11 @@ class JobRepository:
             text(_SCHEDULE_RETRY_SQL),
             {**_fence(lease), "code": code, "delay_seconds": delay_seconds},
         )
+        return _rowcount(result)
+
+    def release(self, lease: JobLease, *, code: str) -> int:
+        """Fenced RETRY_WAIT, due now, without counting this claim. Returns rows changed."""
+        result = self._session.execute(text(_RELEASE_SQL), {**_fence(lease), "code": code})
         return _rowcount(result)
 
     def mark_dead(self, lease: JobLease, *, code: str) -> int:

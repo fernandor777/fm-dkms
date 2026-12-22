@@ -286,6 +286,30 @@ class JobQueue:
             # Counted after the DEAD transition committed (S11-013e).
             count_dead_job(code)
 
+    def release(self, lease: JobLease, *, code: str) -> None:
+        """Hand back a job that a clean shutdown interrupted: the claim does not count (ADR-017).
+
+        The job is due at once. Raises ``LeaseLost`` and changes nothing for a stale worker.
+        """
+        _validate_code(code)
+        with self._uow.transaction() as session:
+            repo = JobRepository(session)
+            job = repo.lock_fenced_job(lease)
+            if job is None:
+                raise LeaseLost(lease.job_id)
+            has_active = repo.lock_version_has_active(
+                tenant_id=lease.tenant_id, version_id=job["document_version_id"]
+            )
+            if repo.release(lease, code=code) != 1:
+                raise LeaseLost(lease.job_id)
+            if not has_active:
+                repo.set_version_failure(
+                    tenant_id=lease.tenant_id,
+                    version_id=job["document_version_id"],
+                    index_status=VersionIndexStatus.RETRY_WAIT.value,
+                    code=code,
+                )
+
     def reap(self, *, limit: int = 10) -> int:
         """Terminalize up to ``limit`` expired LEASED jobs at their attempt cap (plan 8.2).
 

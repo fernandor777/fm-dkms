@@ -527,3 +527,37 @@ def test_reaper_keeps_tenant_lineage_and_leaves_other_tenants_alone(h: Harness) 
 def test_reap_rejects_a_non_positive_limit_before_any_write(h: Harness) -> None:
     with pytest.raises(ValueError):
         h.queue().reap(limit=0)
+
+
+def test_release_on_the_last_attempt_keeps_the_job_claimable_and_uncounted(h: Harness) -> None:
+    seeded = h.seed(max_attempts=1)
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None
+
+    queue.release(lease, code="JOB_INTERRUPTED")
+
+    row = h.job(seeded.job_id)
+    assert (row["status"], row["attempts"]) == ("RETRY_WAIT", 0)
+    assert row["lease_owner"] is None and row["lease_until"] is None
+    assert row["last_error_code"] == "JOB_INTERRUPTED"
+    assert h.version(seeded.version_id)["index_status"] == "RETRY_WAIT"
+    again = queue.claim("worker-2", lease_seconds=120)
+    assert again is not None
+    assert (again.job_id, again.attempt) == (seeded.job_id, 1)
+    assert again.claim_generation == lease.claim_generation + 1
+
+
+def test_release_by_a_stale_worker_changes_nothing(h: Harness) -> None:
+    seeded = h.seed()
+    queue = h.queue()
+    stale = queue.claim("worker-1", lease_seconds=120)
+    assert stale is not None
+    h.set_lease_until(seeded.job_id, -1)
+    assert queue.claim("worker-2", lease_seconds=120) is not None
+    before = h.job(seeded.job_id)
+
+    with pytest.raises(LeaseLost):
+        queue.release(stale, code="JOB_INTERRUPTED")
+
+    assert h.job(seeded.job_id) == before

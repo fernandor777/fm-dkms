@@ -762,3 +762,11 @@ Change: retry delay is uniform(u/2, u) with u = min(900, 30 * 4**(attempts-1)) s
 Validation: make ci-local 0 (3008 unit and contract tests); make test-integration 0 (1197 passed, 1 deselected); make test-e2e 0 (3 of 3 runs). Compose runs used COMPOSE_PARALLEL_LIMIT=1 COMPOSE_BAKE=false.
 Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider. No real outage was simulated against a running stack.
 Open: outages longer than the schedule still end in DEAD; a shutdown interruption still consumes an attempt (review02 finding 3).
+
+Issue: review02 finding 3 (worker shutdown consumed job attempts) — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the code (no separate worker or independent review). Plan, including the exception to the attempt limit, approved by the user.
+Files: src/dkms/adapters/db/repositories/jobs.py, src/dkms/application/job_queue.py, src/dkms/worker/scheduler.py, docs/adr/017-shutdown-release.md (new), docs/adr/016-retry-backoff.md, docs/contracts.md, docs/runbooks/dead-jobs.md, README.md (ADR range), tests/unit/{helpers_scheduler,test_worker_scheduler,test_parsing_step}.py, tests/integration/test_job_queue.py, tests/e2e/test_acceptance_1_1.py.
+Change: an interruption reported after a stop request releases the job (RETRY_WAIT, due at once, attempts - 1) instead of recording a failure. No schema, API or config change.
+Validation: make ci-local 0 (3012 unit and contract tests, repo checks 8/8); make test-integration 0 (1199 passed, 1 deselected); make test-e2e 0 (3 of 3 runs).
+Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider.
+Open: a missed shutdown deadline or a killed worker still counts the attempt.

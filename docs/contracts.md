@@ -665,6 +665,11 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   and `main` exits with code 0 (the orchestrator restarts the process). `cancel()` is permanent for
   the process, so a cancelled parser never serves another job. Idle shutdown returns at once. A stop
   request before a cycle claims nothing.
+- **Release on clean shutdown (ADR-017):** when a stop was requested, the lease is still held and the
+  handler raises `JOB_INTERRUPTED` or `PARSE_INTERRUPTED` within the deadline, the scheduler calls
+  `JobQueue.release` instead of `fail`. Under the same fence the job becomes `RETRY_WAIT`, due at
+  once, and `attempts` drops by one. `claim_generation` is unchanged and still grows on the next
+  claim. The version follows the retryable-failure rule. Every other outcome counts the attempt.
 - **Test seams** (honored only when `DKMS_ENVIRONMENT=test`; in `development` and `production` they are
   ignored and a warning naming the variable and environment is logged, never the value):
   `DKMS_WORKER_TEST_HANDLER=block` selects `BlockingTestHandler`, which ignores `should_stop` and

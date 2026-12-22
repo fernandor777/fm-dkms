@@ -144,7 +144,7 @@ to do. The full closed set is `DEAD_JOB_ERROR_CODES` in `src/dkms/telemetry/metr
 |---|---|---|---|
 | `WORKER_CRASH_LOOP` | Reaper, at the attempt cap | A lease expired on every attempt: the worker was killed (out of memory, SIGKILL, host restart) while it held the job. Each crash costs one lease, `DKMS_WORKER_LEASE_SECONDS` (default 300 s) | Check the worker's memory and restarts and the document's size and type. Fix the cause before any reindex |
 | `LEASE_EXPIRED` | Stage 1 reaper (legacy) | Same meaning as `WORKER_CRASH_LOOP`, written before Stage 1.1. No new row carries it | Treat as `WORKER_CRASH_LOOP` |
-| `JOB_INTERRUPTED`, `PARSE_INTERRUPTED` | Retryable; DEAD at the cap | The handler was interrupted (shutdown, lost lease) on every attempt | Check the worker restarts and shutdown deadline |
+| `JOB_INTERRUPTED`, `PARSE_INTERRUPTED` | Retryable; DEAD at the cap | Interruptions that counted: a clean shutdown does not count (ADR-017) | Check the worker restarts and shutdown deadline |
 | `LEASE_LOST` | Retryable; DEAD at the cap | Another claim took the lease (a fenced write was refused) | Check for two workers on one job and lease timing |
 | `STORAGE_UNAVAILABLE` | Retryable; DEAD at the cap | Object storage was unreachable on every attempt | Restore storage, then reindex each affected version |
 | `DATABASE_ERROR` | Retryable (refresh path) | A database error in a copy transaction | Check database health |
