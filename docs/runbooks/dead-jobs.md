@@ -15,7 +15,8 @@ A job goes to `DEAD` when it can no longer run, and `DEAD` is terminal:
 - a terminal handler failure (for example a corrupt original or a missing object) goes to `DEAD` at
   once, whatever its attempt count;
 - a retryable failure goes to `DEAD` when `attempts` reaches `max_attempts`
-  (`DKMS_WORKER_MAX_ATTEMPTS`, default 5);
+  (`DKMS_WORKER_MAX_ATTEMPTS`, default 5). At the default, the waits between attempts add up to
+  about 13 to 26 minutes, so a shorter outage does not by itself kill a job (ADR-016);
 - a lease that expired while the job was at its attempt cap is reaped to `DEAD`
   (`WORKER_CRASH_LOOP`). A claim never returns a DEAD job, and no setting revives one.
 
@@ -167,8 +168,8 @@ Work one document at a time. Start with the highest count in section 2.2 and the
 1. **Record the facts.** Note the tenant, document, version, job ID, kind, code and the attempt count.
    Do not copy document titles, file names or text into tickets.
 2. **Decide whether the cause is fixed.** A reindex of a document that still crashes or fails will fail
-   again, and each crash-looping attempt holds a worker for `max_attempts` leases (up to 25 minutes at
-   the defaults). Do not reindex in a loop.
+   again, and each crash-looping attempt holds a worker for `max_attempts` leases (up to 25 minutes of
+   leases at the defaults, plus the retry waits). Do not reindex in a loop.
 3. **Fix the cause.** Restore the object or the storage service, the embedding profile, the worker
    memory, or the model artifact. For a corrupt or unsupported original, the original is immutable:
    append a corrected file as a new version (`POST /v1/documents/{document_id}/versions`).

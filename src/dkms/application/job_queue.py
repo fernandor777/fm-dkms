@@ -35,6 +35,7 @@ from dkms.telemetry.metrics import count_dead_job
 
 __all__ = [
     "LEASE_EXPIRED_CODE",
+    "RETRY_DELAY_BASE_SECONDS",
     "WORKER_CRASH_LOOP_CODE",
     "RETRY_DELAY_CAP_SECONDS",
     "FailureDecision",
@@ -45,7 +46,10 @@ __all__ = [
     "retry_delay_upper_bound",
 ]
 
-RETRY_DELAY_CAP_SECONDS: Final = 300
+# Retry backoff (ADR-016): the upper bound is 30 s, 2 min, 8 min, then capped at 15 min.
+RETRY_DELAY_BASE_SECONDS: Final = 30
+RETRY_DELAY_FACTOR: Final = 4
+RETRY_DELAY_CAP_SECONDS: Final = 900
 # Typed code the reaper records for an expired lease at the attempt cap (Stage 1.1, ADR-014
 # decision 4): job last_error_code, the JOB_DEAD audit metadata and the version error_code.
 WORKER_CRASH_LOOP_CODE: Final = "WORKER_CRASH_LOOP"
@@ -67,17 +71,20 @@ class LeaseLost(Exception):
 
 
 def retry_delay_upper_bound(attempts: int) -> int:
-    """``min(300, 2**attempts)`` seconds (plan 8.2); ``attempts`` is the value after the claim."""
+    """``min(900, 30 * 4**(attempts-1))`` seconds (ADR-016); ``attempts`` counts this claim."""
     if attempts < 1:
         raise ValueError("attempts must be >= 1 for a claimed job")
-    return min(RETRY_DELAY_CAP_SECONDS, 1 << min(attempts, _MAX_EXPONENT))
+    exponent = min(attempts, _MAX_EXPONENT) - 1
+    upper = RETRY_DELAY_BASE_SECONDS * int(RETRY_DELAY_FACTOR**exponent)
+    return min(RETRY_DELAY_CAP_SECONDS, upper)
 
 
 def retry_delay_seconds(attempts: int, *, uniform: UniformFn) -> float:
-    """``uniform(0, min(300, 2**attempts))`` with the injected random source, clamped to range."""
+    """``uniform(upper/2, upper)`` with the injected random source, clamped to that range."""
     upper = float(retry_delay_upper_bound(attempts))
-    value = uniform(0.0, upper)
-    return min(max(value, 0.0), upper)
+    lower = upper / 2
+    value = uniform(lower, upper)
+    return min(max(value, lower), upper)
 
 
 @dataclass(frozen=True)

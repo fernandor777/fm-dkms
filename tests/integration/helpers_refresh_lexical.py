@@ -15,6 +15,7 @@ from typing import Any, BinaryIO
 from uuid import UUID
 
 import pytest
+from sqlalchemy import text
 
 from dkms.adapters.db.repositories import indexing as indexing_repository
 from dkms.adapters.db.repositories.indexing import IndexingRepository, language_config_for
@@ -27,7 +28,8 @@ from dkms.application.publication_service import (
 from dkms.application.refresh_lexical_service import (
     RefreshLexicalService,
 )
-from dkms.domain.jobs import JobKind
+from dkms.application.unit_of_work import UnitOfWork
+from dkms.domain.jobs import JobKind, JobLease
 from dkms.ports.object_store import ObjectStore
 from dkms.worker.dispatch import KindDispatchHandler
 from dkms.worker.pause_seam import NoPause
@@ -222,11 +224,30 @@ def _active(env: Env, version: UUID) -> UUID:
     return active
 
 
+class _RetryNowQueue(JobQueue):
+    """A queue whose retries are due at once: the backoff has a lower limit, so move the time."""
+
+    def __init__(self, unit_of_work: UnitOfWork) -> None:
+        super().__init__(unit_of_work)
+        self._test_uow = unit_of_work
+
+    def fail(self, lease: JobLease, *, code: str, retryable: bool) -> None:
+        super().fail(lease, code=code, retryable=retryable)
+        with self._test_uow.transaction() as session:
+            session.execute(
+                text(
+                    "UPDATE processing_jobs SET next_attempt_at = clock_timestamp() "
+                    "WHERE id = :id AND status = 'RETRY_WAIT'"
+                ),
+                {"id": lease.job_id},
+            )
+
+
 def _queue(env: Env, *, retry_now: bool = False) -> JobQueue:
-    """The environment queue, or one whose retries are due at once (uniform delay of zero)."""
+    """The environment queue, or one whose retries are due at once."""
     if not retry_now:
         return env.queue
-    return JobQueue(env.uow, uniform=lambda low, _high: low)
+    return _RetryNowQueue(env.uow)
 
 
 def _handler(

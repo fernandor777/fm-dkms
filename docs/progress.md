@@ -754,3 +754,11 @@ Validation: make ci-local 0 (3007 unit and contract tests, repo checks 8/8); mak
 Note: the first make test-integration run failed while building ("image dkms/api:dev already exists": services sharing one tag build in parallel). Integration and e2e passed with COMPOSE_PARALLEL_LIMIT=1 COMPOSE_BAKE=false; scripts not changed.
 Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider.
 Open: not a sandbox. The child keeps the worker's user, file access and network; running the parser in a separate user or container without network is not designed (needs an ADR).
+
+Issue: review02 finding 2 (short outages dead-lettered jobs) — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the code (the dkms-implementer agent was not available in the session, so there was no separate worker or independent review). Plan approved by the user.
+Files: src/dkms/application/job_queue.py, docs/adr/016-retry-backoff.md (new), docs/contracts.md, docs/runbooks/dead-jobs.md, README.md (ADR range), tests/unit/test_job_queue_logic.py, tests/integration/test_job_queue.py, tests/integration/helpers_refresh_lexical.py.
+Change: retry delay is uniform(u/2, u) with u = min(900, 30 * 4**(attempts-1)) seconds; about 13 to 26 minutes of waiting before DEAD at 5 attempts (ADR-016). No schema, API or config change.
+Validation: make ci-local 0 (3008 unit and contract tests); make test-integration 0 (1197 passed, 1 deselected); make test-e2e 0 (3 of 3 runs). Compose runs used COMPOSE_PARALLEL_LIMIT=1 COMPOSE_BAKE=false.
+Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider. No real outage was simulated against a running stack.
+Open: outages longer than the schedule still end in DEAD; a shutdown interruption still consumes an attempt (review02 finding 3).

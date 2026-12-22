@@ -174,7 +174,7 @@ def test_heartbeat_after_expiry_without_reclaim_returns_false(h: Harness) -> Non
 
 def test_retryable_fail_schedules_retry_wait_inside_the_delay_window(h: Harness) -> None:
     seeded = h.seed()
-    queue = h.queue(uniform=lambda a, b: b)  # maximum delay: min(300, 2**1) = 2 seconds
+    queue = h.queue(uniform=lambda a, b: b)  # maximum delay after attempt 1: 30 s
     lease = queue.claim("worker-1", lease_seconds=120)
     assert lease is not None
 
@@ -187,7 +187,7 @@ def test_retryable_fail_schedules_retry_wait_inside_the_delay_window(h: Harness)
     assert row["lease_owner"] is None and row["lease_until"] is None
     assert row["last_error_code"] == "OBJECT_STORE_UNAVAILABLE"
     assert row["last_error_detail"] is None
-    assert t0 + timedelta(seconds=2) <= row["next_attempt_at"] <= t1 + timedelta(seconds=2)
+    assert t0 + timedelta(seconds=30) <= row["next_attempt_at"] <= t1 + timedelta(seconds=30)
     version = h.version(seeded.version_id)
     assert version["index_status"] == "RETRY_WAIT"
     assert version["error_code"] == "OBJECT_STORE_UNAVAILABLE"

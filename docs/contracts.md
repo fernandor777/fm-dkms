@@ -566,7 +566,8 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   `status = 'LEASED'` and `lease_until > clock_timestamp()`. A stale heartbeat returns `False`.
   A stale fail raises `LeaseLost` and changes nothing.
 - **Retry:** `retryable` and `attempts < max_attempts` gives `RETRY_WAIT` with
-  `next_attempt_at = clock_timestamp() + uniform(0, min(300, 2**attempts))`. Otherwise the job is
+  `next_attempt_at = clock_timestamp() + uniform(u/2, u)`, `u = min(900, 30 * 4**(attempts-1))`
+  seconds (ADR-016). Otherwise the job is
   `DEAD`. The lease fields are cleared in both cases. `last_error_code` is an upper-snake typed code
   (`[A-Z][A-Z0-9_]{0,127}`). `last_error_detail` stays NULL in this issue.
 - **Job and version status mapping:**
