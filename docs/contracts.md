@@ -982,6 +982,13 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
   `PYTHONDONTWRITEBYTECODE=1`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and when configured
   `DKMS_MODELS_DIR` and `DKMS_EMBEDDING_MANIFEST_PATH`. Nothing is inherited from the parent.
   `DKMS_DATABASE_URL`, `DKMS_MIGRATION_*`, S3 keys and any other variable are never passed (tested).
+- **Worker hardening.** The child runs as the worker's user, so the allowlist alone does not protect the
+  secrets. `worker/main.py` first marks the worker non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`,
+  `worker/process_hardening.py`), so a child without `CAP_SYS_PTRACE` cannot read the worker's
+  `/proc/<pid>/environ` or `mem`. On Linux a failure stops startup (exit 1); other platforms log a
+  warning. Limits: this is not a sandbox. The child keeps the worker's user, file access (including a
+  `.env` file on host runs) and network, and other processes of that user stay readable. Debuggers and
+  profilers need root to attach to the worker.
 - **Per-call directory.** `tempfile.mkdtemp(prefix="dkms-parse-", dir=temp_base_dir)` (mode 0700;
   `temp_base_dir` defaults to the system temp directory, a constructor argument). It holds `out/`
   (result files), `home/` and `home/tmp`. It is removed in a `finally` after the group is dead, on

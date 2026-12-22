@@ -39,6 +39,7 @@ from dkms.application.unit_of_work import UnitOfWork
 from dkms.config import Settings
 from dkms.telemetry.logging import configure_logging
 from dkms.worker.handlers import BlockingTestHandler, JobHandler
+from dkms.worker.process_hardening import HardeningError, harden_process
 from dkms.worker.scheduler import SHUTDOWN_DEADLINE_SECONDS, Scheduler
 from dkms.worker.subprocess_parser import PARSE_DIR_PREFIX
 from dkms.worker.wiring import WiringError, build_pipeline
@@ -202,6 +203,11 @@ def _describe_validation_error(exc: ValidationError) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     configure_logging(level="INFO", json=True)
+    try:
+        harden_process()  # first: before secrets are loaded or any child is started
+    except HardeningError as exc:
+        logger.error("worker not started: %s", exc)
+        return EXIT_RUNTIME_ERROR
     try:
         settings = Settings()
         engine = build_engine(settings)

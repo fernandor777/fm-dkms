@@ -6,6 +6,9 @@ environment, a private working directory and a private per-call temporary direct
 never trusts child stdout or stderr for data: it reads only the result file the child wrote
 (``artifact.json`` or ``error.json``), validates it, and returns a ``ParsedDocument``.
 
+A scrubbed environment alone does not keep secrets from the child, which runs as the same user.
+The worker must also be non-dumpable (:mod:`dkms.worker.process_hardening`).
+
 Guarantees:
 
 - Timeout: when ``timeout_seconds`` elapses, the whole process group gets SIGTERM, then after
@@ -166,7 +169,8 @@ def child_environment(
     """The complete child environment: an allowlist, never a copy of the parent's environment.
 
     Nothing from the parent process is inherited, so database DSNs, migration credentials, S3
-    keys and every other secret stay out of the child by construction.
+    keys and every other secret stay out of the child's environment by construction. The child can
+    still try to read the parent's ``/proc`` entries: see :mod:`dkms.worker.process_hardening`.
     """
     env = {
         "PATH": CHILD_PATH,
