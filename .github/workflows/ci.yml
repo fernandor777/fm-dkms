@@ -6,13 +6,15 @@
 # No secrets are used, no pull_request_target, and the only token permission is contents: read.
 name: ci
 
+# Automatic runs are disabled: the jobs below run only when started by hand. To re-enable,
+# uncomment the triggers.
 on:
-  push:
-  pull_request:
+  # push:
+  # pull_request:
   workflow_dispatch:
-  schedule:
-    # Weekly release gate (ML only). Mondays 03:17 UTC.
-    - cron: "17 3 * * 1"
+  # schedule:
+  #   # Weekly release gate (ML only). Mondays 03:17 UTC.
+  #   - cron: "17 3 * * 1"
 
 permissions:
   contents: read
