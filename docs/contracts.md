@@ -665,6 +665,9 @@ SQL lives in `dkms.adapters.db.repositories.jobs.JobRepository` (the claim is pl
   and `main` exits with code 0 (the orchestrator restarts the process). `cancel()` is permanent for
   the process, so a cancelled parser never serves another job. Idle shutdown returns at once. A stop
   request before a cycle claims nothing.
+- **Orchestrator requirements:** restart the worker after any exit, including code 0 (an abandoned
+  job), and allow more than the 30 s shutdown deadline before killing it. `compose.yaml` sets
+  `restart: unless-stopped` and `stop_grace_period: 45s`.
 - **Release on clean shutdown (ADR-017):** when a stop was requested, the lease is still held and the
   handler raises `JOB_INTERRUPTED` or `PARSE_INTERRUPTED` within the deadline, the scheduler calls
   `JobQueue.release` instead of `fail`. Under the same fence the job becomes `RETRY_WAIT`, due at

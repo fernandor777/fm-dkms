@@ -770,3 +770,11 @@ Change: an interruption reported after a stop request releases the job (RETRY_WA
 Validation: make ci-local 0 (3012 unit and contract tests, repo checks 8/8); make test-integration 0 (1199 passed, 1 deselected); make test-e2e 0 (3 of 3 runs).
 Not run: make test-ml, test-ml-integration, test-gateway, test-s3-provider.
 Open: a missed shutdown deadline or a killed worker still counts the attempt.
+
+Issue: review02 finding 4 (compose did not restart the worker) — Status: ACCEPTED (2026-12-22)
+Driver: Sonnet 5.6, which also wrote the change (no separate worker or independent review). Plan approved by the user.
+Files: compose.yaml (worker service), docs/contracts.md, tests/unit/test_compose_worker.py (new).
+Change: worker restart: unless-stopped and stop_grace_period: 45s (compose's default of 10 s was shorter than the 30 s shutdown deadline). No code, schema or ADR change.
+Validation: make ci-local 0 (3014 unit and contract tests). Live check with the real worker image and local models in a throwaway compose project (own volume, removed afterwards): SIGTERM to PID 1 gave a clean exit and compose restarted the worker (restart count 1); after compose stop it stayed exited (code 0). The live check did not interrupt a job or trigger an abandon.
+Not run: integration, e2e and ml suites (no source code changed).
+Open: a worker that cannot start now restarts repeatedly instead of stopping.
