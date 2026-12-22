@@ -791,3 +791,15 @@ Driver: Sonnet 5.6, which also wrote the change (no separate worker or independe
 Change: upload bodies, identity security schemes, If-Match on collection PATCH/DELETE, Content-Digest, tags (ADR-018); descriptions for all 25 operations and all response and request fields, request examples; corrected the outdated collection visibility text in docs/api.md. Request handling unchanged.
 Validation: make ci-local 0 (3022 unit and contract tests); make test-integration 0 (1200 passed, 1 deselected); make test-e2e 0 (3 of 3 runs). In a throwaway compose project (removed afterwards), curl sent an upload and a version append the way the document declares them (202, 202), a metadata part sent as a file was refused (422) and no identity gave 401. The Swagger UI page was served (200) but not used in a browser.
 Compatibility: the Stage 1 baseline test now accepts an exact list of 24 entries.
+
+Issue: design v0.4.0 — Status: DRAFT written (2026-12-22), awaiting user review
+Driver: Sonnet 5.6, which also wrote the text (no separate worker or independent review).
+Files: docs/design/DKMS_Technical_Design_v0.4.0.md (new; v0.3.0 unchanged), AGENTS.md, CLAUDE.md, README.md (baseline pointer).
+Change: as-built contracts, Stage 1.2 pilot readiness (proposed, DKMS-018..025), Stage 2 split into 2a-2d. Documentation only.
+Not run: tests other than the repo checks. The as-built statements come from ADRs, the ledger and targeted source searches, not a full audit.
+Open: upload reservation lease (15 minutes, fixed); owners for Stage 1.2; .claude/agents definitions still name v0.3.0.
+
+Issue: README and access-rule wording (2026-12-22) — Status: ACCEPTED
+Driver: Sonnet 5.6, which also wrote the change (no separate worker or independent review).
+Change: README brought up to date and its ADR table removed (user request). Corrected the collection attach and read-filter rules in README, docs/api.md and the OpenAPI descriptions; the code was already right. Request handling unchanged.
+Validation: make ci-local. Not run: integration, e2e; README commands.

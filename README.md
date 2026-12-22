@@ -114,6 +114,10 @@ Licensed under the Apache License 2.0; see [LICENSE](LICENSE).
 - Retries are bounded (`DKMS_WORKER_MAX_ATTEMPTS`, default 5). A job that cannot finish becomes
   `DEAD`. A version whose latest indexing failed becomes `FAILED` only when no ready generation is
   active, so a published version keeps serving search.
+- Retries wait 30 s, 2 min, 8 min and then 15 min, with jitter, so a job waits about 13 to 26
+  minutes before `DEAD` with the default limit ([ADR 016](docs/adr/016-retry-backoff.md)). A job
+  interrupted by a clean worker shutdown gets its attempt back
+  ([ADR 017](docs/adr/017-shutdown-release.md)).
 - Publication is atomic: one short transaction makes a fully built generation ready and moves the
   search pointer.
 
@@ -233,7 +237,7 @@ Licensed under the Apache License 2.0; see [LICENSE](LICENSE).
 8. **Currency block.** Each hit carries its currency block, and the response reports
    `stale_result_count`.
 
-The design baseline is [docs/design/DKMS_Technical_Design_v0.3.0.md](docs/design/DKMS_Technical_Design_v0.3.0.md).
+The design baseline is [docs/design/DKMS_Technical_Design_v0.4.0.md](docs/design/DKMS_Technical_Design_v0.4.0.md).
 Wire and storage contracts are in [docs/contracts.md](docs/contracts.md). Decision records are in
 [docs/adr/](docs/adr/), numbered 001 to 018.
 
@@ -255,6 +259,9 @@ Wire and storage contracts are in [docs/contracts.md](docs/contracts.md). Decisi
   The dev identity fixture (`DKMS_DEV_IDENTITY`) is rejected in production.
 - **Production guards.** With `DKMS_ENVIRONMENT=production`, fake adapters, debug mode and dev identity
   are refused at startup, and an audit hash key is required. Any audit hash key must be at least 32 bytes.
+- **Worker secrets.** The worker marks itself non-dumpable, so the parse child cannot read its
+  environment or memory. This is not a sandbox: the child keeps the worker's user, file access and
+  network.
 - **Log redaction.** A logging filter drops sensitive keys and scrubs values; tracebacks are reduced
   to the exception class name. Secrets are `SecretStr` values, and `Settings.redacted()` gives a
   log-safe view.
@@ -330,6 +337,9 @@ make seed-profiles TENANT=tenant-a   # the tenant's BGE-M3 embedding profile (id
   docker compose -p dkms-dev -f compose.yaml --profile ml up worker   # add -d to detach
   ```
 
+  Compose restarts the worker if it exits (`restart: unless-stopped`) and gives it 45 s to shut
+  down.
+
 - Stop with `make infra-down`, which keeps the data. Never run `docker compose down -v` on
   `dkms-dev`.
 - The exact steps are in [docs/environment.md](docs/environment.md). The walk through the API is in
@@ -397,7 +407,8 @@ reported as passed.
 
 The release gate is not one of these commands alone. A release needs a green `make models-verify`,
 `make test-ml` and `make test-ml-integration` on pre-provisioned model artifacts (see
-[docs/ci.md](docs/ci.md)). `make verify` does not replace it. The integration tests fail, and do not
+[docs/ci.md](docs/ci.md)). `make verify` does not replace it. The GitHub Actions workflow currently
+runs only when started by hand, so no check runs automatically on a push or pull request. The integration tests fail, and do not
 skip, when their `DKMS_TEST_*` variables are missing.
 
 Layout: `tests/unit` (domain, policy, validation, routes with fakes), `tests/contract` (schemas,
@@ -497,6 +508,9 @@ operational detail are in [docs/environment.md](docs/environment.md) and `.env.e
 This is a short tour with `curl`. The full contract is in [docs/api.md](docs/api.md), and the
 machine-readable OpenAPI document is [docs/openapi.json](docs/openapi.json). The wire and storage
 rules are in [docs/contracts.md](docs/contracts.md).
+
+Outside production, the running API also serves interactive docs at `http://127.0.0.1:18000/docs`
+(dev stack). Use **Authorize** to set the identity headers. Production disables them.
 
 The conventions are these. Paths start with `/v1`, except the health probes. JSON is snake_case. IDs
 are UUID strings, timestamps are ISO 8601 UTC, and dates are `YYYY-MM-DD`.
@@ -602,8 +616,8 @@ curl -sS -X POST "$BASE/v1/knowledge/search" "${ALICE[@]}" \
   -d '{"query":"requisitos para cercas","mode":"keyword","limit":5}'
 ```
 
-Filters go in `filters`. They are `collection_ids` (each one must be an active collection you
-manage), `document_types`, `reference_type` with `reference_id` (both or neither), `version_ids`
+Filters go in `filters`. They are `collection_ids` (each one must be an active collection you can
+read, including a `TENANT` collection of another user), `document_types`, `reference_type` with `reference_id` (both or neither), `version_ids`
 (only with `"version_scope":"explicit"`) and `valid_on`. `valid_on` drops documents that are
 `EXPIRED` or `NOT_YET_IN_FORCE` on that date before ranking. `as_of` only sets the date the statuses
 are judged on, and it does not filter.
@@ -692,8 +706,8 @@ curl -sS "$BASE/v1/collections/$COLLECTION_ID/documents" "${ALICE[@]}"
 
 - Creating a collection returns `201`, a `Location` header and `ETag: "1"`.
 - Attaching a document returns `201` the first time and `200` with `"created": false` on a replay.
-  The document must be yours (or you must be an admin) and `ACTIVE`. A `TENANT` document cannot be
-  attached by someone else.
+  You must be able to manage the collection and read the document, which must be `ACTIVE`. So you
+  can attach another user's `TENANT` document, but not their `PRIVATE` one.
 - `scope` is `all` (the default), `mine` or `shared`.
 
 ### Visibility change
@@ -921,7 +935,7 @@ evaluation. `make test-ml-integration` is a separate command.
 
 | Topic | Path | Use it for |
 |---|---|---|
-| Baseline design (v0.3.0) | [docs/design/DKMS_Technical_Design_v0.3.0.md](docs/design/DKMS_Technical_Design_v0.3.0.md) | Architecture and the Stage 1.1 design. The v0.2.0 file is kept for history. |
+| Baseline design (v0.4.0) | [docs/design/DKMS_Technical_Design_v0.4.0.md](docs/design/DKMS_Technical_Design_v0.4.0.md) | As-built architecture and the Stage 1.2 plan. The v0.3.0 and v0.2.0 files are kept for history. |
 | Stage 1 backlog | [docs/plan/DKMS_Stage1_MVP_Implementation_Issues_Claude_Code.md](docs/plan/DKMS_Stage1_MVP_Implementation_Issues_Claude_Code.md) | Stage 1 issues. Sections 2 to 8 are the shared contracts, and section 9 holds the dependencies. |
 | Stage 1.1 backlog | [docs/plan/DKMS_Stage1.1_Implementation_Issues.md](docs/plan/DKMS_Stage1.1_Implementation_Issues.md) | Stage 1.1 tickets, open evidence and open decisions. |
 | Progress ledger | [docs/progress.md](docs/progress.md) | Per-issue acceptance, open items and what is not claimed. |
@@ -934,32 +948,12 @@ evaluation. `make test-ml-integration` is a separate command.
 | Gateway | [docs/gateway.md](docs/gateway.md) | The trusted-ingress example and what it proves. |
 | Evaluation | [docs/evaluation.md](docs/evaluation.md) | The golden corpus, gates and the accepted run. The raw report is [docs/evaluation-report.json](docs/evaluation-report.json). |
 | S3 provider | [docs/s3-provider-smoke.md](docs/s3-provider-smoke.md) | The SeaweedFS contract run and its limits. Not a production provider. |
-| Decision records | [docs/adr/](docs/adr/) | ADRs 001 to 015, listed below. |
+| Decision records | [docs/adr/](docs/adr/) | Architecture decision records. |
 | Runbooks | [docs/runbooks/README.md](docs/runbooks/README.md) | Operator procedures. |
 | Evidence | [docs/evidence/](docs/evidence/) | Acceptance and rehearsal records, listed below. |
 | Supply chain | [docs/supply-chain/README.md](docs/supply-chain/README.md) | SBOMs, advisory scan, license summary and image manifest. Point-in-time results. |
 | Review | [docs/reviews/MVP-021-024-review.md](docs/reviews/MVP-021-024-review.md) | A read-only review of MVP-021 to MVP-024. |
 | Agent and contributor rules | [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) | Rules for every agent and contributor. |
-
-Decision records:
-
-| No. | File | Title | Status |
-|---|---|---|---|
-| 001 | [001-runtime-lock.md](docs/adr/001-runtime-lock.md) | Runtime dependency lock and artifact policy | proposed |
-| 002 | [002-cpu-torch.md](docs/adr/002-cpu-torch.md) | CPU-only torch and torchvision for the ML extra on Linux | accepted |
-| 003 | [003-migrations.md](docs/adr/003-migrations.md) | Database migrations (Alembic only, roles, checksums) | proposed |
-| 004 | [004-upload-acceptance.md](docs/adr/004-upload-acceptance.md) | Initial upload acceptance protocol | proposed |
-| 005 | [005-version-append.md](docs/adr/005-version-append.md) | Immutable version append protocol | accepted |
-| 006 | [006-read-apis.md](docs/adr/006-read-apis.md) | Authorized read APIs and original download | accepted |
-| 007 | [007-collections.md](docs/adr/007-collections.md) | Collection lifecycle, membership and ETag rules | proposed |
-| 008 | [008-bge-m3-weights.md](docs/adr/008-bge-m3-weights.md) | BGE-M3 weights from the pinned revision's pytorch_model.bin | accepted |
-| 009 | [009-docling-parsing.md](docs/adr/009-docling-parsing.md) | Docling native PDF and DOCX parsing with pinned local artifacts | accepted |
-| 010 | [010-chunker.md](docs/adr/010-chunker.md) | Token-aware chunker and its pipeline identity | accepted |
-| 011 | [011-metrics-and-readiness.md](docs/adr/011-metrics-and-readiness.md) | Metrics, readiness, keyword-only mode and audit policy | accepted |
-| 012 | [012-abandoned-upload-retry.md](docs/adr/012-abandoned-upload-retry.md) | ABANDONED upload keys are terminal | proposed |
-| 013 | [013-e2e-worker-pause-seam.md](docs/adr/013-e2e-worker-pause-seam.md) | Test-only worker pause seam and test tokenizer | proposed |
-| 014 | [014-stage11-as-built-mapping.md](docs/adr/014-stage11-as-built-mapping.md) | Stage 1.1 as-built mapping and migration policy | accepted |
-| 015 | [015-erasure-readiness.md](docs/adr/015-erasure-readiness.md) | Erasure readiness, purge-execution obstacles and the crypto-shredding decision point | PROPOSED |
 
 Evidence records (all in [docs/evidence/](docs/evidence/)):
 
@@ -1048,8 +1042,10 @@ This section is short on purpose. The complete open list is in [docs/progress.md
   ([docs/evaluation.md](docs/evaluation.md)). The p95 overhead check and the other latency checks
   are user-led backlog items.
 - **Accepted residuals** (S11-019i), among them: document `GET` has no `ETag` (use `row_revision`),
-  the `Content-Digest` header is not declared in OpenAPI, and nothing at runtime guards against
-  `DKMS_IDENTIFIER_PATTERNS` drifting between the API and the worker.
+  and nothing at runtime guards against `DKMS_IDENTIFIER_PATTERNS` drifting between the API and the
+  worker.
+- **Next stage.** The [design](docs/design/DKMS_Technical_Design_v0.4.0.md) proposes Stage 1.2
+  (pilot readiness) to close these gaps before any real data is loaded.
 
 ## License
 

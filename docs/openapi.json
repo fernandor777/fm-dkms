@@ -3382,7 +3382,7 @@
                 }
               }
             },
-            "description": "COLLECTION_NOT_FOUND: missing, not manageable, or other tenant (one body)."
+            "description": "COLLECTION_NOT_FOUND: missing, not readable, or other tenant (one body)."
           },
           "422": {
             "content": {
@@ -3671,7 +3671,7 @@
                 }
               }
             },
-            "description": "COLLECTION_NOT_FOUND: missing, not manageable, or other tenant (one body)."
+            "description": "COLLECTION_NOT_FOUND: missing, not readable, or other tenant (one body)."
           },
           "422": {
             "content": {
@@ -3706,7 +3706,7 @@
         ]
       },
       "post": {
-        "description": "Add a document to an ACTIVE collection. You must be able to manage the collection and write\nthe document; TENANT visibility alone is not enough. Repeating the call returns 200.",
+        "description": "Add a document to an ACTIVE collection. You must be able to manage the collection and read\nthe document, so a TENANT document of another user can be added. Repeating the call returns 200.",
         "operationId": "attach_document_v1_collections__collection_id__documents_post",
         "parameters": [
           {
@@ -4092,7 +4092,7 @@
                 }
               }
             },
-            "description": "COLLECTION_NOT_FOUND: a requested collection is missing or not manageable."
+            "description": "COLLECTION_NOT_FOUND: a requested collection is missing or not readable."
           },
           "409": {
             "content": {

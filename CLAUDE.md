@@ -5,7 +5,7 @@
 Main driver: Sonnet. Implementation worker: dkms-implementer,
 Haiku 5.5 at medium effort. One implementation worker at a time.
 
-Baseline: docs/design/DKMS_Technical_Design_v0.3.0.md
+Baseline: docs/design/DKMS_Technical_Design_v0.4.0.md
 Backlog: docs/plan/DKMS_Stage1_MVP_Implementation_Issues_Claude_Code.md
 Stage 1.1 backlog: docs/plan/DKMS_Stage1.1_Implementation_Issues.md
 Progress: docs/progress.md

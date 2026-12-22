@@ -6,7 +6,7 @@
   any collection for an admin). ``scope`` narrows it to ``mine``, ``shared`` (TENANT, owned by
   others) or ``all`` (default). Archived ones are not listed; they stay reachable by ID.
   Optional paired context filters. No totals.
-- ``GET /v1/collections/{id}``: one manageable collection in any status, with its ``ETag``.
+- ``GET /v1/collections/{id}``: one readable collection in any status, with its ``ETag``.
 - ``PATCH /v1/collections/{id}``: whitelisted metadata. ``If-Match`` is required.
 - ``DELETE /v1/collections/{id}``: archive. ``If-Match`` is required. Idempotent when the current
   revision is presented again.
@@ -19,8 +19,9 @@ must be exactly one strong, quoted decimal revision. A missing header is 428. A 
 (``W/``, ``*``, unquoted, a list, zero, or non-numeric) is 412, as is a value that differs from the
 locked row's current revision (the service compares it under the row lock).
 
-Every collection failure a caller can trigger for a resource they cannot manage is the same
-``COLLECTION_NOT_FOUND`` body. Services run in the threadpool; routes never hold a transaction.
+A collection the caller may not read (for reads) or manage (for changes) gives the same
+``COLLECTION_NOT_FOUND`` body as a missing one. Services run in the threadpool; routes never hold a
+transaction.
 """
 
 from __future__ import annotations
@@ -94,6 +95,9 @@ def _problem_response(description: str) -> dict[str, Any]:
 _UNAUTH: Final = _problem_response("Identity headers missing or invalid.")
 _NOT_FOUND: Final = _problem_response(
     "COLLECTION_NOT_FOUND: missing, not manageable, or other tenant (one body)."
+)
+_NOT_READABLE: Final = _problem_response(
+    "COLLECTION_NOT_FOUND: missing, not readable, or other tenant (one body)."
 )
 _PRECONDITION: Final = _problem_response(
     "PRECONDITION_REQUIRED (428) when If-Match is absent; PRECONDITION_FAILED (412) when it is "
@@ -283,7 +287,7 @@ async def list_collections(
     "/collections/{collection_id}",
     tags=["collections"],
     response_model=None,
-    responses={200: {"model": CollectionView}, 401: _UNAUTH, 404: _NOT_FOUND},
+    responses={200: {"model": CollectionView}, 401: _UNAUTH, 404: _NOT_READABLE},
     summary="Read one collection (any status) with its ETag",
 )
 async def get_collection(
@@ -386,8 +390,8 @@ async def attach_document(
     identity: _IdentityDep,
     services: _ServicesDep,
 ) -> JSONResponse:
-    """Add a document to an ACTIVE collection. You must be able to manage the collection and write
-    the document; TENANT visibility alone is not enough. Repeating the call returns 200.
+    """Add a document to an ACTIVE collection. You must be able to manage the collection and read
+    the document, so a TENANT document of another user can be added. Repeating the call returns 200.
     """
     service = await _service(services)
     record: MembershipRecord = await _call(
@@ -434,7 +438,7 @@ async def detach_document(
     "/collections/{collection_id}/documents",
     tags=["collections"],
     response_model=Page[DocumentDetailView],
-    responses={401: _UNAUTH, 404: _NOT_FOUND, 422: _VALIDATION},
+    responses={401: _UNAUTH, 404: _NOT_READABLE, 422: _VALIDATION},
     summary="Member documents you may read (cursor pagination, no counts)",
 )
 async def list_collection_documents(

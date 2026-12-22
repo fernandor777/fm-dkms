@@ -110,7 +110,7 @@ _INTERNAL_RESPONSE = _problem_response("Internal error. The original could not b
 LIST_DOCUMENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: _UNAUTH_RESPONSE,
     404: _problem_response(
-        "COLLECTION_NOT_FOUND: a requested collection is missing or not manageable."
+        "COLLECTION_NOT_FOUND: a requested collection is missing or not readable."
     ),
     409: _problem_response("COLLECTION_ARCHIVED: a requested collection is archived."),
     422: _VALIDATION_RESPONSE,

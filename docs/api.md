@@ -143,7 +143,7 @@ Response: `{"items": [DocumentDetailView], "next_cursor": string | null}`. There
 counts. `next_cursor` is null on the last page. Each item has the document fields, `references` and
 `processing` (`current_version_index_status`, `active_job_status`). List items carry no `currency` block.
 
-- `404 COLLECTION_NOT_FOUND`: a requested collection is missing or not manageable by the caller.
+- `404 COLLECTION_NOT_FOUND`: a requested collection is missing or not readable by the caller.
 - `409 COLLECTION_ARCHIVED`: a requested collection is archived.
 - `422 VALIDATION_ERROR`: bad limit, unpaired reference, bad filter, or a malformed or wrong-kind cursor.
 
@@ -228,7 +228,7 @@ unquoted, a list, zero): `412 PRECONDITION_FAILED`. Stale: `412 PRECONDITION_FAI
 | `GET /v1/collections/{id}` | 200 with the collection (any status) and its `ETag`. |
 | `PATCH /v1/collections/{id}` | Body fields `name`, `description`, `visibility`, `context_type`, `context_id`, `context_system`. Omitted means unchanged; `null` clears a nullable field; `name: null` and `visibility: null` are 422. The owner or an admin may change `visibility` (`PRIVATE` or `TENANT`); other users get 404 `COLLECTION_NOT_FOUND`. The merged context pair is validated. 200 with the new `ETag`. A body with no effective change (empty, or values equal to the stored ones) is a no-op: 200, same `ETag`, no revision bump. 403 `HTTP_ERROR` when setting `visibility` to `TENANT` is refused by the sharing gate. 409 `COLLECTION_ARCHIVED` if archived. |
 | `DELETE /v1/collections/{id}` | Archive. 204 with the new `ETag`. Already archived at the current revision is 204 with no change. Memberships and documents are kept. A stale `If-Match` is 412 even when archived. |
-| `POST /v1/collections/{id}/documents` | Body `{document_id}`. 201 with `{collection_id, document_id, added_at, created: true}` when new, 200 with `created: false` on replay. The collection must be manageable and ACTIVE (409 if archived). The document must be writable by you (owner or admin) and ACTIVE, otherwise 404 `DOCUMENT_NOT_FOUND`. TENANT visibility does not allow association. |
+| `POST /v1/collections/{id}/documents` | Body `{document_id}`. 201 with `{collection_id, document_id, added_at, created: true}` when new, 200 with `created: false` on replay. The collection must be manageable and ACTIVE (409 if archived). The document must be readable by you (owner, admin, or `TENANT` visibility) and ACTIVE, otherwise 404 `DOCUMENT_NOT_FOUND`. |
 | `DELETE /v1/collections/{id}/documents/{document_id}` | Idempotent 204. The collection must be manageable (even if archived). An existing membership is always removed, even if the document is no longer readable by you. Only when no membership exists is the document required to be readable (else 404 `DOCUMENT_NOT_FOUND`). |
 | `GET /v1/collections/{id}/documents` | Cursor list of member documents you may read (`DocumentDetailView`, with `current_version_id`, `search_version_id` and `processing`), newest first. Hidden members are omitted without a count. Works on archived collections. |
 
@@ -311,7 +311,7 @@ Request (`application/json`, unknown fields are 422):
 |---|---|---|
 | `query` | required | 1 to 2000 characters. Never logged. |
 | `mode` | `hybrid` | `keyword`, `semantic` or `hybrid` |
-| `filters.collection_ids` | omitted | Omitted means no collection filter. An empty array is 422. Up to 20, no repeats. OR across IDs. Each must be an active collection you manage, or the whole request is 404. |
+| `filters.collection_ids` | omitted | Omitted means no collection filter. An empty array is 422. Up to 20, no repeats. OR across IDs. Each must be an active collection you can read (yours, `TENANT`, or any for an admin), or the whole request is 404. |
 | `filters.document_types` | `[]` | Up to 20 exact values |
 | `filters.reference_type` / `reference_id` | omitted | Must be given together |
 | `filters.version_ids` | `[]` | Only with `version_scope=explicit`, 1 to 20, no repeats |
