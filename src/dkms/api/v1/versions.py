@@ -19,6 +19,7 @@ from fastapi.responses import Response
 
 from dkms.api.dependencies import get_identity, get_services, get_settings
 from dkms.api.errors import PROBLEM_MEDIA_TYPE, ErrorCode, ProblemDetails, ProblemError
+from dkms.api.openapi import CONTENT_DIGEST_PARAMETER
 from dkms.api.schemas.documents import NewVersionMetadata, UploadAccepted
 from dkms.api.services import ServiceContainer, ServicesNotConfiguredError
 from dkms.api.upload import (
@@ -89,9 +90,11 @@ APPEND_VERSION_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 @router.post(
     "/documents/{document_id}/versions",
+    tags=["versions"],
     status_code=202,
     responses=APPEND_VERSION_RESPONSES,
     summary="Append an immutable version to a document",
+    openapi_extra={"parameters": [CONTENT_DIGEST_PARAMETER]},
     response_model=None,
 )
 async def append_version(

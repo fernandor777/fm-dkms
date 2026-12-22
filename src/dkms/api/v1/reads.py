@@ -384,6 +384,7 @@ class _OriginalResponse(StreamingResponse):
 
 @router.get(
     "/documents",
+    tags=["documents"],
     response_model=Page[DocumentDetailView],
     responses=LIST_DOCUMENTS_RESPONSES,
     summary="List readable documents (cursor pagination, no counts)",
@@ -436,6 +437,7 @@ async def list_documents(
 
 @router.get(
     "/documents/{document_id}",
+    tags=["documents"],
     response_model=DocumentCurrencyDetailView,
     responses={401: _UNAUTH_RESPONSE, 404: _NOT_FOUND_RESPONSE},
     summary="Read one document (archived documents are readable by ID)",
@@ -454,6 +456,7 @@ async def get_document(
 
 @router.get(
     "/documents/{document_id}/versions",
+    tags=["versions"],
     response_model=Page[VersionHistoryView],
     responses={401: _UNAUTH_RESPONSE, 404: _NOT_FOUND_RESPONSE, 422: _VALIDATION_RESPONSE},
     summary="Version history, newest first (cursor pagination)",
@@ -481,6 +484,7 @@ async def list_versions(
 
 @router.get(
     "/documents/{document_id}/versions/{version_id}/content",
+    tags=["versions"],
     responses=CONTENT_RESPONSES,
     response_model=None,
     summary="Download one original version (streamed attachment)",

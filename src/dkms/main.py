@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from dkms.adapters.temp_dirs import sweep_stale_temp_dirs
 from dkms.api.errors import install_problem_handlers, install_request_id_middleware
+from dkms.api.openapi import OPENAPI_TAGS, install_openapi
 from dkms.api.response_headers import install_cache_control_middleware
 from dkms.api.services import ServiceContainer
 from dkms.api.upload.limits import BodyLimitMiddleware, upload_max_body_bytes
@@ -72,6 +73,7 @@ def create_app(
     app = FastAPI(
         title="DKMS",
         version="0.1.0",
+        openapi_tags=OPENAPI_TAGS,
         docs_url="/docs" if expose_docs else None,
         redoc_url=None,
         lifespan=_lifespan,
@@ -100,4 +102,5 @@ def create_app(
 
     app.include_router(health_api.router)
     app.include_router(v1_router)
+    install_openapi(app)
     return app

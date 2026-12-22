@@ -99,7 +99,21 @@
           "description": "EMBEDDING_UNAVAILABLE: semantic or hybrid search has no valid query embedding. Keyword search still works."
         }
       },
-      "summary": "Search authorized published knowledge (keyword, semantic or hybrid)"
+      "security": [
+        {
+          "TenantId": [],
+          "UserId": []
+        },
+        {
+          "TenantId": [],
+          "UserId": [],
+          "UserRoles": []
+        }
+      ],
+      "summary": "Search authorized published knowledge (keyword, semantic or hybrid)",
+      "tags": [
+        "search"
+      ]
     }
   },
   "path": "/v1/knowledge/search",

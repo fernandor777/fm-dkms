@@ -88,6 +88,7 @@ def _view(record: RelationRecord) -> RelationView:
 
 @router.get(
     "/documents/{document_id}/relations",
+    tags=["relations"],
     response_model=None,
     responses={200: {"model": RelationListView}, 401: _UNAUTH, 404: _NOT_FOUND},
     summary="List the relations of a document you can read (hidden other ends are absent)",
@@ -105,6 +106,7 @@ async def list_document_relations(
 
 @router.post(
     "/documents/{document_id}/relations",
+    tags=["relations"],
     response_model=None,
     responses={
         201: {"model": RelationView, "description": "Relation created."},
@@ -135,6 +137,7 @@ async def add_document_relation(
 
 @router.delete(
     "/documents/{document_id}/relations",
+    tags=["relations"],
     response_model=None,
     responses={
         204: {"description": "Relation removed."},

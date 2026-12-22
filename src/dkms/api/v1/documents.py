@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse, Response
 
 from dkms.api.dependencies import get_identity, get_services, get_settings
 from dkms.api.errors import PROBLEM_MEDIA_TYPE, ErrorCode, ProblemDetails, ProblemError
+from dkms.api.openapi import CONTENT_DIGEST_PARAMETER, IF_MATCH_PARAMETER
 from dkms.api.schemas.documents import (
     CreateDocumentMetadata,
     DocumentDetailView,
@@ -106,9 +107,11 @@ CREATE_DOCUMENT_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 @router.post(
     "/documents",
+    tags=["documents"],
     status_code=202,
     responses=CREATE_DOCUMENT_RESPONSES,
     summary="Accept an initial document upload",
+    openapi_extra={"parameters": [CONTENT_DIGEST_PARAMETER]},
     response_model=None,
 )
 async def create_document(
@@ -186,6 +189,7 @@ async def _call_visibility[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -
 
 @router.patch(
     "/documents/{document_id}",
+    tags=["documents"],
     response_model=None,
     responses={
         200: {
@@ -210,16 +214,7 @@ async def _call_visibility[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -
         ),
         428: _problem_response("PRECONDITION_REQUIRED: If-Match is absent."),
     },
-    openapi_extra={
-        "parameters": [
-            {
-                "in": "header",
-                "name": "If-Match",
-                "required": True,
-                "schema": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "If-Match"},
-            }
-        ]
-    },
+    openapi_extra={"parameters": [IF_MATCH_PARAMETER]},
     summary="Patch document visibility and validity dates (If-Match required; owner or admin)",
 )
 async def patch_document_visibility(

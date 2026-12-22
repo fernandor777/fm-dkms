@@ -126,6 +126,7 @@ def _chunk_view(chunk: ChunkRecord) -> ChunkView:
 
 @router.get(
     "/documents/{document_id}/processing",
+    tags=["processing"],
     response_model=ProcessingView,
     responses={401: _UNAUTH_RESPONSE, 404: _NOT_FOUND_RESPONSE, 422: _VALIDATION_RESPONSE},
     summary="Processing status: pointers, version entries (cursor) and recent jobs",
@@ -159,6 +160,7 @@ async def get_processing(
 
 @router.get(
     "/documents/{document_id}/versions/{version_id}/extraction",
+    tags=["processing"],
     response_model=ExtractionView,
     responses=_EVIDENCE_RESPONSES,
     summary="Active extraction of a version: summary and one page of canonical blocks",
@@ -208,6 +210,7 @@ async def get_extraction(
 
 @router.get(
     "/documents/{document_id}/versions/{version_id}/chunks",
+    tags=["processing"],
     response_model=Page[ChunkView],
     responses=_EVIDENCE_RESPONSES,
     summary="Chunks of the active READY generation (cursor by ordinal, no embeddings)",

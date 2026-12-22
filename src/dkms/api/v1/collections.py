@@ -39,6 +39,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from dkms.api.dependencies import get_identity, get_services
 from dkms.api.errors import PROBLEM_MEDIA_TYPE, ErrorCode, ProblemDetails, ProblemError
+from dkms.api.openapi import IF_MATCH_PARAMETER
 from dkms.api.schemas.collections import (
     AttachDocument,
     CollectionCreate,
@@ -192,7 +193,7 @@ def _no_content(revision: int) -> Response:
 
 _IdentityDep = Annotated[IdentityContext, Depends(get_identity)]
 _ServicesDep = Annotated[ServiceContainer, Depends(get_services)]
-_IfMatch = Annotated[str | None, Header(alias="If-Match")]
+_IfMatch = Annotated[str | None, Header(alias="If-Match", include_in_schema=False)]
 
 
 # ----------------------------------------------------------------------- routes
@@ -200,6 +201,7 @@ _IfMatch = Annotated[str | None, Header(alias="If-Match")]
 
 @router.post(
     "/collections",
+    tags=["collections"],
     status_code=201,
     response_model=None,
     responses={
@@ -208,7 +210,7 @@ _IfMatch = Annotated[str | None, Header(alias="If-Match")]
         403: _SHARING_FORBIDDEN,
         422: _VALIDATION,
     },
-    summary="Create a private flat collection",
+    summary="Create a flat collection",
 )
 async def create_collection(
     body: CollectionCreate, identity: _IdentityDep, services: _ServicesDep
@@ -220,9 +222,10 @@ async def create_collection(
 
 @router.get(
     "/collections",
+    tags=["collections"],
     response_model=Page[CollectionView],
     responses={401: _UNAUTH, 422: _VALIDATION},
-    summary="List ACTIVE collections you manage (cursor pagination, no counts)",
+    summary="List ACTIVE collections you can read (cursor pagination, no counts)",
 )
 async def list_collections(
     identity: _IdentityDep,
@@ -271,6 +274,7 @@ async def list_collections(
 
 @router.get(
     "/collections/{collection_id}",
+    tags=["collections"],
     response_model=None,
     responses={200: {"model": CollectionView}, 401: _UNAUTH, 404: _NOT_FOUND},
     summary="Read one collection (any status) with its ETag",
@@ -287,6 +291,7 @@ async def get_collection(
 
 @router.patch(
     "/collections/{collection_id}",
+    tags=["collections"],
     response_model=None,
     responses={
         200: {"model": CollectionView},
@@ -298,6 +303,7 @@ async def get_collection(
         422: _VALIDATION,
         428: _PRECONDITION,
     },
+    openapi_extra={"parameters": [IF_MATCH_PARAMETER]},
     summary="Patch collection metadata (If-Match required)",
 )
 async def patch_collection(
@@ -321,6 +327,7 @@ async def patch_collection(
 
 @router.delete(
     "/collections/{collection_id}",
+    tags=["collections"],
     response_model=None,
     responses={
         204: {"description": "Archived now, or already archived at the current revision."},
@@ -329,6 +336,7 @@ async def patch_collection(
         412: _PRECONDITION,
         428: _PRECONDITION,
     },
+    openapi_extra={"parameters": [IF_MATCH_PARAMETER]},
     summary="Archive a collection (If-Match required; memberships are kept)",
 )
 async def archive_collection(
@@ -345,6 +353,7 @@ async def archive_collection(
 
 @router.post(
     "/collections/{collection_id}/documents",
+    tags=["collections"],
     response_model=None,
     responses={
         200: {"model": MembershipView, "description": "Membership already existed (replay)."},
@@ -380,6 +389,7 @@ async def attach_document(
 
 @router.delete(
     "/collections/{collection_id}/documents/{document_id}",
+    tags=["collections"],
     response_model=None,
     responses={
         204: {"description": "Detached, or nothing to detach."},
@@ -401,6 +411,7 @@ async def detach_document(
 
 @router.get(
     "/collections/{collection_id}/documents",
+    tags=["collections"],
     response_model=Page[DocumentDetailView],
     responses={401: _UNAUTH, 404: _NOT_FOUND, 422: _VALIDATION},
     summary="Member documents you may read (cursor pagination, no counts)",

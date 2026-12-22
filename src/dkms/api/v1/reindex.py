@@ -85,6 +85,7 @@ def _accepted(result: ReindexResult) -> JSONResponse:
 
 @router.post(
     "/documents/{document_id}/versions/{version_id}/reindex",
+    tags=["processing"],
     status_code=202,
     responses=REINDEX_RESPONSES,
     summary="Queue a reindex of one existing version (no new version is created)",

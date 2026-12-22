@@ -912,6 +912,45 @@ def test_main_exit_codes_and_json(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert "error:" in capsys.readouterr().err
 
 
+# ADR-018: the Stage 1 document left out things the server already required. These entries, and
+# only these, are accepted. The runtime behaves as before.
+ACCEPTED_BREAKING = [
+    ("component-section-changed", "components.securitySchemes"),
+    ("operation-keyword-changed", "DELETE /v1/collections/{collection_id}"),
+    ("operation-keyword-changed", "DELETE /v1/collections/{collection_id}/documents/{document_id}"),
+    ("operation-keyword-changed", "GET /v1/collections"),
+    ("operation-keyword-changed", "GET /v1/collections/{collection_id}"),
+    ("operation-keyword-changed", "GET /v1/collections/{collection_id}/documents"),
+    ("operation-keyword-changed", "GET /v1/documents"),
+    ("operation-keyword-changed", "GET /v1/documents/{document_id}"),
+    ("operation-keyword-changed", "GET /v1/documents/{document_id}/processing"),
+    ("operation-keyword-changed", "GET /v1/documents/{document_id}/versions"),
+    ("operation-keyword-changed", "GET /v1/documents/{document_id}/versions/{version_id}/chunks"),
+    ("operation-keyword-changed", "GET /v1/documents/{document_id}/versions/{version_id}/content"),
+    (
+        "operation-keyword-changed",
+        "GET /v1/documents/{document_id}/versions/{version_id}/extraction",
+    ),
+    ("operation-keyword-changed", "PATCH /v1/collections/{collection_id}"),
+    ("operation-keyword-changed", "POST /v1/collections"),
+    ("operation-keyword-changed", "POST /v1/collections/{collection_id}/documents"),
+    ("operation-keyword-changed", "POST /v1/documents"),
+    ("operation-keyword-changed", "POST /v1/documents/{document_id}/versions"),
+    ("operation-keyword-changed", "POST /v1/documents/{document_id}/versions/{version_id}/reindex"),
+    ("operation-keyword-changed", "POST /v1/knowledge/search"),
+    ("request-body-added-required", "POST /v1/documents requestBody"),
+    ("request-body-added-required", "POST /v1/documents/{document_id}/versions requestBody"),
+    (
+        "request-parameter-optional-to-required",
+        "DELETE /v1/collections/{collection_id} parameter header:If-Match",
+    ),
+    (
+        "request-parameter-optional-to-required",
+        "PATCH /v1/collections/{collection_id} parameter header:If-Match",
+    ),
+]
+
+
 def test_stage1_baseline_fixture_is_the_verbatim_f05e781_document() -> None:
     assert hashlib.sha256(BASELINE.read_bytes()).hexdigest() == BASELINE_SHA256
 
@@ -924,7 +963,7 @@ def test_stage1_baseline_to_current_has_no_breaking_change() -> None:
     report = oc._render_text(BASELINE, CURRENT, changes)
     print(report)
     breaking = [ch for ch in changes if ch.cls == BREAKING]
-    assert breaking == [], report
+    assert sorted((ch.kind, ch.location) for ch in breaking) == sorted(ACCEPTED_BREAKING), report
     additive_ops = {op for ch in changes if ch.cls == ADDITIVE for op in ch.ops}
     assert counts[ADDITIVE] > 0
     assert "PATCH /v1/documents/{document_id}" in additive_ops

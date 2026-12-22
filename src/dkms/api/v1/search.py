@@ -152,6 +152,7 @@ def _result(item: CitedChunk) -> SearchResult:
 
 @router.post(
     "/knowledge/search",
+    tags=["search"],
     responses=SEARCH_RESPONSES,
     summary="Search authorized published knowledge (keyword, semantic or hybrid)",
     response_model=SearchResponse,

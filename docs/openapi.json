@@ -403,6 +403,121 @@
         "title": "CollectionVisibility",
         "type": "string"
       },
+      "CreateDocumentMetadata": {
+        "additionalProperties": false,
+        "description": "Multipart ``metadata`` JSON for ``POST /v1/documents``.",
+        "properties": {
+          "collection_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Collection Ids",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Description"
+          },
+          "doc_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Doc Type"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Metadata",
+            "type": "object"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalReferenceBody"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "source_client": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Client"
+          },
+          "title": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Valid From"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Valid To"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/DocumentVisibility",
+            "default": "PRIVATE"
+          }
+        },
+        "required": [
+          "title",
+          "language"
+        ],
+        "title": "CreateDocumentMetadata",
+        "type": "object"
+      },
       "CurrencyView": {
         "additionalProperties": false,
         "properties": {
@@ -869,6 +984,36 @@
         "title": "ErrorCode",
         "type": "string"
       },
+      "ExternalReferenceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ref_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Ref Id",
+            "type": "string"
+          },
+          "ref_type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Ref Type",
+            "type": "string"
+          },
+          "relation_kind": {
+            "default": "RELATED",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Relation Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref_type",
+          "ref_id"
+        ],
+        "title": "ExternalReferenceBody",
+        "type": "object"
+      },
       "ExternalReferenceView": {
         "additionalProperties": false,
         "properties": {
@@ -1251,6 +1396,36 @@
           "created"
         ],
         "title": "MembershipView",
+        "type": "object"
+      },
+      "NewVersionMetadata": {
+        "additionalProperties": false,
+        "description": "Multipart ``metadata`` JSON for ``POST /v1/documents/{id}/versions``.",
+        "properties": {
+          "expected_current_version_id": {
+            "format": "uuid",
+            "title": "Expected Current Version Id",
+            "type": "string"
+          },
+          "source_client": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Client"
+          }
+        },
+        "required": [
+          "expected_current_version_id"
+        ],
+        "title": "NewVersionMetadata",
         "type": "object"
       },
       "NewerVersionStatus": {
@@ -2393,6 +2568,26 @@
         "title": "VersionScope",
         "type": "string"
       }
+    },
+    "securitySchemes": {
+      "TenantId": {
+        "description": "ID of the caller's tenant. The gateway sets this header after authenticating the caller; in production clients must not send it.",
+        "in": "header",
+        "name": "X-Tenant-Id",
+        "type": "apiKey"
+      },
+      "UserId": {
+        "description": "ID of the calling user. The gateway sets this header after authenticating the caller; in production clients must not send it.",
+        "in": "header",
+        "name": "X-User-Id",
+        "type": "apiKey"
+      },
+      "UserRoles": {
+        "description": "Optional roles; only DKMS_ADMIN has an effect. The gateway sets this header after authenticating the caller; in production clients must not send it.",
+        "in": "header",
+        "name": "X-User-Roles",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -2597,7 +2792,21 @@
             "description": "Validation failure, including a malformed cursor."
           }
         },
-        "summary": "List ACTIVE collections you manage (cursor pagination, no counts)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "List ACTIVE collections you can read (cursor pagination, no counts)",
+        "tags": [
+          "collections"
+        ]
       },
       "post": {
         "operationId": "create_collection_v1_collections_post",
@@ -2668,7 +2877,21 @@
             "description": "Validation failure, including a malformed cursor."
           }
         },
-        "summary": "Create a private flat collection"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Create a flat collection",
+        "tags": [
+          "collections"
+        ]
       }
     },
     "/v1/collections/{collection_id}": {
@@ -2688,7 +2911,7 @@
           {
             "in": "header",
             "name": "If-Match",
-            "required": false,
+            "required": true,
             "schema": {
               "anyOf": [
                 {
@@ -2785,7 +3008,21 @@
             "description": "PRECONDITION_REQUIRED (428) when If-Match is absent; PRECONDITION_FAILED (412) when it is malformed or stale."
           }
         },
-        "summary": "Archive a collection (If-Match required; memberships are kept)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Archive a collection (If-Match required; memberships are kept)",
+        "tags": [
+          "collections"
+        ]
       },
       "get": {
         "operationId": "get_collection_v1_collections__collection_id__get",
@@ -2853,7 +3090,21 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Read one collection (any status) with its ETag"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Read one collection (any status) with its ETag",
+        "tags": [
+          "collections"
+        ]
       },
       "patch": {
         "operationId": "patch_collection_v1_collections__collection_id__patch",
@@ -2871,7 +3122,7 @@
           {
             "in": "header",
             "name": "If-Match",
-            "required": false,
+            "required": true,
             "schema": {
               "anyOf": [
                 {
@@ -3012,7 +3263,21 @@
             "description": "PRECONDITION_REQUIRED (428) when If-Match is absent; PRECONDITION_FAILED (412) when it is malformed or stale."
           }
         },
-        "summary": "Patch collection metadata (If-Match required)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Patch collection metadata (If-Match required)",
+        "tags": [
+          "collections"
+        ]
       }
     },
     "/v1/collections/{collection_id}/documents": {
@@ -3117,7 +3382,21 @@
             "description": "Validation failure, including a malformed cursor."
           }
         },
-        "summary": "Member documents you may read (cursor pagination, no counts)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Member documents you may read (cursor pagination, no counts)",
+        "tags": [
+          "collections"
+        ]
       },
       "post": {
         "operationId": "attach_document_v1_collections__collection_id__documents_post",
@@ -3225,7 +3504,21 @@
             "description": "Validation failure, including a malformed cursor."
           }
         },
-        "summary": "Attach a document to a collection (both resources authorized)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Attach a document to a collection (both resources authorized)",
+        "tags": [
+          "collections"
+        ]
       }
     },
     "/v1/collections/{collection_id}/documents/{document_id}": {
@@ -3306,7 +3599,21 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Detach a document (idempotent; document must be readable by you)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Detach a document (idempotent; document must be readable by you)",
+        "tags": [
+          "collections"
+        ]
       }
     },
     "/v1/documents": {
@@ -3508,7 +3815,21 @@
             "description": "Validation failure, including a malformed or wrong-kind cursor."
           }
         },
-        "summary": "List readable documents (cursor pagination, no counts)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "List readable documents (cursor pagination, no counts)",
+        "tags": [
+          "documents"
+        ]
       },
       "post": {
         "operationId": "create_document_v1_documents_post",
@@ -3523,8 +3844,51 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
+          },
+          {
+            "description": "RFC 9530 sha-256 digest of the whole request body. A mismatch is rejected.",
+            "in": "header",
+            "name": "Content-Digest",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "The .txt, .md, .pdf or .docx file, with a filename.",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/CreateDocumentMetadata"
+                    },
+                    "description": "A CreateDocumentMetadata object as JSON text.",
+                    "examples": [
+                      "{\"title\": \"Permit guide\", \"language\": \"es\"}"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "metadata"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -3686,7 +4050,21 @@
             "description": "Original storage is temporarily unavailable; retry with the same key."
           }
         },
-        "summary": "Accept an initial document upload"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Accept an initial document upload",
+        "tags": [
+          "documents"
+        ]
       }
     },
     "/v1/documents/{document_id}": {
@@ -3773,7 +4151,21 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Read one document (archived documents are readable by ID)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Read one document (archived documents are readable by ID)",
+        "tags": [
+          "documents"
+        ]
       },
       "patch": {
         "operationId": "patch_document_visibility_v1_documents__document_id__patch",
@@ -3917,7 +4309,21 @@
             "description": "PRECONDITION_REQUIRED: If-Match is absent."
           }
         },
-        "summary": "Patch document visibility and validity dates (If-Match required; owner or admin)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Patch document visibility and validity dates (If-Match required; owner or admin)",
+        "tags": [
+          "documents"
+        ]
       }
     },
     "/v1/documents/{document_id}/processing": {
@@ -4022,7 +4428,21 @@
             "description": "Validation failure, including a malformed or wrong-kind cursor."
           }
         },
-        "summary": "Processing status: pointers, version entries (cursor) and recent jobs"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Processing status: pointers, version entries (cursor) and recent jobs",
+        "tags": [
+          "processing"
+        ]
       }
     },
     "/v1/documents/{document_id}/relations": {
@@ -4116,7 +4536,21 @@
             "description": "VALIDATION_ERROR: malformed body or query, or a document related to itself."
           }
         },
-        "summary": "Remove one relation (write on source, read on target; target_document_id and relation_type as query parameters)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Remove one relation (write on source, read on target; target_document_id and relation_type as query parameters)",
+        "tags": [
+          "relations"
+        ]
       },
       "get": {
         "operationId": "list_document_relations_v1_documents__document_id__relations_get",
@@ -4184,7 +4618,21 @@
             "description": "Validation Error"
           }
         },
-        "summary": "List the relations of a document you can read (hidden other ends are absent)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "List the relations of a document you can read (hidden other ends are absent)",
+        "tags": [
+          "relations"
+        ]
       },
       "post": {
         "operationId": "add_document_relation_v1_documents__document_id__relations_post",
@@ -4290,7 +4738,21 @@
             "description": "VALIDATION_ERROR: malformed body or query, or a document related to itself."
           }
         },
-        "summary": "Create a relation from this document to a target (write on source, read on target)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Create a relation from this document to a target (write on source, read on target)",
+        "tags": [
+          "relations"
+        ]
       }
     },
     "/v1/documents/{document_id}/versions": {
@@ -4395,7 +4857,21 @@
             "description": "Validation failure, including a malformed or wrong-kind cursor."
           }
         },
-        "summary": "Version history, newest first (cursor pagination)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Version history, newest first (cursor pagination)",
+        "tags": [
+          "versions"
+        ]
       },
       "post": {
         "operationId": "append_version_v1_documents__document_id__versions_post",
@@ -4420,8 +4896,51 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
+          },
+          {
+            "description": "RFC 9530 sha-256 digest of the whole request body. A mismatch is rejected.",
+            "in": "header",
+            "name": "Content-Digest",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "The .txt, .md, .pdf or .docx file, with a filename.",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/NewVersionMetadata"
+                    },
+                    "description": "A NewVersionMetadata object as JSON text.",
+                    "examples": [
+                      "{\"expected_current_version_id\": \"00000000-0000-0000-0000-000000000000\"}"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "metadata"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -4568,7 +5087,21 @@
             "description": "Original storage is temporarily unavailable; retry with the same key."
           }
         },
-        "summary": "Append an immutable version to a document"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Append an immutable version to a document",
+        "tags": [
+          "versions"
+        ]
       }
     },
     "/v1/documents/{document_id}/versions/{version_id}/chunks": {
@@ -4728,7 +5261,21 @@
             "description": "STORAGE_UNAVAILABLE: object storage is temporarily unavailable."
           }
         },
-        "summary": "Chunks of the active READY generation (cursor by ordinal, no embeddings)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Chunks of the active READY generation (cursor by ordinal, no embeddings)",
+        "tags": [
+          "processing"
+        ]
       }
     },
     "/v1/documents/{document_id}/versions/{version_id}/content": {
@@ -4855,7 +5402,21 @@
             "description": "STORAGE_UNAVAILABLE: object storage is temporarily unavailable."
           }
         },
-        "summary": "Download one original version (streamed attachment)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Download one original version (streamed attachment)",
+        "tags": [
+          "versions"
+        ]
       }
     },
     "/v1/documents/{document_id}/versions/{version_id}/extraction": {
@@ -5015,7 +5576,21 @@
             "description": "STORAGE_UNAVAILABLE: object storage is temporarily unavailable."
           }
         },
-        "summary": "Active extraction of a version: summary and one page of canonical blocks"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Active extraction of a version: summary and one page of canonical blocks",
+        "tags": [
+          "processing"
+        ]
       }
     },
     "/v1/documents/{document_id}/versions/{version_id}/reindex": {
@@ -5148,7 +5723,21 @@
             "description": "Internal error, or the service is not configured."
           }
         },
-        "summary": "Queue a reindex of one existing version (no new version is created)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Queue a reindex of one existing version (no new version is created)",
+        "tags": [
+          "processing"
+        ]
       }
     },
     "/v1/knowledge/search": {
@@ -5251,8 +5840,52 @@
             "description": "EMBEDDING_UNAVAILABLE: semantic or hybrid search has no valid query embedding. Keyword search still works."
           }
         },
-        "summary": "Search authorized published knowledge (keyword, semantic or hybrid)"
+        "security": [
+          {
+            "TenantId": [],
+            "UserId": []
+          },
+          {
+            "TenantId": [],
+            "UserId": [],
+            "UserRoles": []
+          }
+        ],
+        "summary": "Search authorized published knowledge (keyword, semantic or hybrid)",
+        "tags": [
+          "search"
+        ]
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "description": "Upload, read and manage documents.",
+      "name": "documents"
+    },
+    {
+      "description": "Immutable versions of a document and their originals.",
+      "name": "versions"
+    },
+    {
+      "description": "Flat collections and their members.",
+      "name": "collections"
+    },
+    {
+      "description": "Typed, directed relations between documents.",
+      "name": "relations"
+    },
+    {
+      "description": "Indexing status, extracted evidence and reindexing.",
+      "name": "processing"
+    },
+    {
+      "description": "Search over the published index.",
+      "name": "search"
+    },
+    {
+      "description": "Unauthenticated liveness and readiness probes.",
+      "name": "health"
+    }
+  ]
 }
