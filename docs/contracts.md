@@ -996,8 +996,10 @@ reusable step and error mapping for MVP-021). Decisions: ADR 009 addendum (MVP-0
   `worker/process_hardening.py`), so a child without `CAP_SYS_PTRACE` cannot read the worker's
   `/proc/<pid>/environ` or `mem`. On Linux a failure stops startup (exit 1); other platforms log a
   warning. Limits: this is not a sandbox. The child keeps the worker's user, file access (including a
-  `.env` file on host runs) and network, and other processes of that user stay readable. Debuggers and
-  profilers need root to attach to the worker.
+  `.env` file on host runs) and network, and other processes of that user stay readable. That includes
+  a parent of the worker (a shell wrapper, `init: true`, `docker run --init`) and a `docker compose
+  exec` session: any of them holding the same environment leaks the secrets. Run the worker as PID 1,
+  as `compose.yaml` does. Debuggers and profilers need root to attach to the worker.
 - **Per-call directory.** `tempfile.mkdtemp(prefix="dkms-parse-", dir=temp_base_dir)` (mode 0700;
   `temp_base_dir` defaults to the system temp directory, a constructor argument). It holds `out/`
   (result files), `home/` and `home/tmp`. It is removed in a `finally` after the group is dead, on

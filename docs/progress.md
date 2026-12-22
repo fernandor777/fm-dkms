@@ -778,3 +778,10 @@ Change: worker restart: unless-stopped and stop_grace_period: 45s (compose's def
 Validation: make ci-local 0 (3014 unit and contract tests). Live check with the real worker image and local models in a throwaway compose project (own volume, removed afterwards): SIGTERM to PID 1 gave a clean exit and compose restarted the worker (restart count 1); after compose stop it stayed exited (code 0). The live check did not interrupt a job or trigger an abandon.
 Not run: integration, e2e and ml suites (no source code changed).
 Open: a worker that cannot start now restarts repeatedly instead of stopping.
+
+Issue: independent review of the review02 fixes (follow-ups) — Status: ACCEPTED (2026-12-22)
+Reviewer: a Sonnet subagent (read and run only). It found no high-severity bug. Driver: Sonnet 5.6 wrote the follow-ups; they were not reviewed again.
+Files: Makefile (infra-down), docs/environment.md, docs/contracts.md, docs/adr/017-shutdown-release.md, tests/unit/test_compose_worker.py, tests/integration/test_job_queue.py.
+Change: make infra-down also stops the ml-profile worker; documented that a same-user parent of the worker defeats the hardening, with a compose guard test; added a release test for a version with an active generation; recorded the process-group shutdown limit.
+Validation: make ci-local 0 (3015 unit and contract tests); make test-integration 0 (1200 passed, 1 deselected). e2e not run (no source code changed). make infra-down checked as a dry run only.
+Open: the process-group shutdown case was not reproduced.

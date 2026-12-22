@@ -561,3 +561,23 @@ def test_release_by_a_stale_worker_changes_nothing(h: Harness) -> None:
         queue.release(stale, code="JOB_INTERRUPTED")
 
     assert h.job(seeded.job_id) == before
+
+
+def test_release_of_a_reindex_leaves_the_ready_version_untouched(h: Harness) -> None:
+    seeded = h.seed()
+    h.seed_ready_generation(seeded)
+    reindex_job = h.add_job(
+        seeded.tenant, seeded.document_id, seeded.version_id, kind="REINDEX_VERSION"
+    )
+    queue = h.queue()
+    lease = queue.claim("worker-1", lease_seconds=120)
+    assert lease is not None and lease.job_id == reindex_job
+    active_before = h.active_generation(seeded.version_id)
+    version_before = h.version(seeded.version_id)
+
+    queue.release(lease, code="JOB_INTERRUPTED")
+
+    row = h.job(reindex_job)
+    assert (row["status"], row["attempts"]) == ("RETRY_WAIT", 0)
+    assert h.version(seeded.version_id) == version_before
+    assert h.active_generation(seeded.version_id) == active_before

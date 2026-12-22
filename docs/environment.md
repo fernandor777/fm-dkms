@@ -101,7 +101,7 @@ prints the leaked project name and the manual cleanup command, and writes `teard
 |---|---|
 | `make build` | Builds the four targets, prints image IDs, runs `uv build`, checks `uv.lock` is unchanged. |
 | `make infra-up` | `docker compose up -d --wait`, then an explicit `storage-init` run. |
-| `make infra-down` | `docker compose stop`. Keeps the volume and its data. Never `down -v` here. |
+| `make infra-down` | `docker compose --profile ml stop`, so a running worker stops too. Keeps the volume and its data. Never `down -v` here. |
 | `make infra-smoke` | Runs `tests/integration` against the dev stack via `127.0.0.1` DSNs. |
 | `make test-integration` | `scripts/ci.sh`: disposable project, `pytest -m integration` in the test container. |
 | `make test-ml-integration` | Real worker process through BGE-M3 indexing, publication, and reindex against disposable Postgres/S3. |

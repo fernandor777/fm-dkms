@@ -33,3 +33,12 @@ def test_stop_grace_period_outlasts_the_shutdown_deadline() -> None:
     grace = _worker_setting("stop_grace_period")
     assert grace.endswith("s")
     assert float(grace[:-1]) > SHUTDOWN_DEADLINE_SECONDS
+
+
+def test_worker_has_no_init_parent_holding_its_secrets() -> None:
+    """The hardening protects the worker process only, so compose must keep it as PID 1."""
+    text = COMPOSE.read_text(encoding="utf-8")
+    block = re.search(r"^  worker:\n((?:    .*\n|\s*\n)+)", text, re.MULTILINE)
+    assert block is not None
+    assert not re.search(r"^    init:", block.group(1), re.MULTILINE)
+    assert _worker_setting("command") == '["python", "-m", "dkms.worker"]'
