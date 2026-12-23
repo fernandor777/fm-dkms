@@ -811,18 +811,20 @@ into the worker here. Stdlib only.
 
 - **Transport.** HTTP and JSON on port 8100, internal only. `/v1` needs `Authorization: Bearer
   <DKMS_EMBEDDING_SERVICE_TOKEN>` when a token is configured (required in production). `POST` needs
-  `Content-Length`, at most 8 MiB.
+  `Content-Length`, at most 8 MiB, and no `Transfer-Encoding`.
 - `GET /health/live` is 200 while the process runs. `GET /health/ready` is 200 once the backend has
   loaded, else 503.
-- `GET /v1/identity` returns `{model_id, model_revision, dimensions, preprocessing_hash}`.
+- `GET /v1/identity` returns `{backend, model_id, model_revision, dimensions, preprocessing_hash}`.
 - `POST /v1/embeddings/query` takes `{"text": str}`. `POST /v1/embeddings/documents` takes
-  `{"texts": [str, ...]}`, 1 to 64 entries. A text is at most 100000 characters. Both return
+  `{"texts": [str, ...]}`, 1 to 64 entries. A text is at most 1000000 characters. At most 8 document
+  requests are admitted at once; more get 503. Clients send normalized text. Both return
   `{"identity": {...}, "vectors": [[float, ...]]}` in input order.
 - **Errors** are `{"code": ...}` and never echo input: 401 `UNAUTHENTICATED`, 411, 413, 422
   `EMBEDDING_INPUT_INVALID`, 502 `EMBEDDING_OUTPUT_INVALID`, 503 `EMBEDDING_UNAVAILABLE`.
 - **Client** (`adapters/embeddings/http.py`). 422 is `EmbeddingInputError`; 502 with that code is
   `EmbeddingError`; every other failure, including timeouts, is `EmbeddingUnavailable` (search 503,
-  job retried). No client-side retry.
+  job retried). The client does not retry; the indexing service retries a batch
+  (ADR 019). A `fake` backend is refused outside test.
 
 ## Docling native parsing (MVP-018a)
 

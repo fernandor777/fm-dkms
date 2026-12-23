@@ -101,6 +101,7 @@ class Scheduler:
         reap_limit: int = REAP_LIMIT,
         supervise_tick_seconds: float = _SUPERVISE_TICK_SECONDS,
         on_tick: Callable[[], None] | None = None,
+        can_claim: Callable[[], bool] | None = None,
     ) -> None:
         if lease_seconds <= 0 or heartbeat_seconds <= 0:
             raise ValueError("lease and heartbeat intervals must be positive")
@@ -122,6 +123,9 @@ class Scheduler:
         self._reap_limit = reap_limit
         self._supervise_tick_seconds = supervise_tick_seconds
         self._on_tick = on_tick
+        # False while a dependency of the handler is down: nothing is claimed, so no attempt is
+        # used up (ADR 019).
+        self._can_claim = can_claim
 
     def request_stop(self) -> None:
         """Stop claiming new jobs; an in-flight job gets until the shutdown deadline."""
@@ -132,6 +136,8 @@ class Scheduler:
         if self._stop.is_set():
             return False
         self._reap()
+        if self._can_claim is not None and not self._can_claim():
+            return False
         claimed_at = self._clock()
         lease = self._queue.claim(self._worker_id, lease_seconds=self._lease_seconds)
         if lease is None:

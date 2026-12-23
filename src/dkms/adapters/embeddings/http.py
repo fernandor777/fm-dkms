@@ -26,6 +26,7 @@ import httpx
 
 from dkms.adapters.embeddings.bge_m3 import EMBEDDING_DIMENSIONS, validate_vectors
 from dkms.config import Settings
+from dkms.domain.embedding_spec import normalize_embedding_text
 from dkms.ports.embeddings import EmbeddingError, EmbeddingInputError, EmbeddingUnavailable
 
 logger = logging.getLogger("dkms.embeddings.http")
@@ -45,6 +46,7 @@ class ServiceModelMismatch(EmbeddingUnavailable):
 
 @dataclass(frozen=True)
 class ServiceIdentity:
+    backend: str
     model_id: str
     model_revision: str
     dimensions: int
@@ -67,6 +69,7 @@ class HttpEmbeddingProvider:
         load_timeout_seconds: float,
         transport: httpx.BaseTransport | None = None,
         poll_seconds: float = LOAD_POLL_SECONDS,
+        allow_fake: bool = False,
     ) -> None:
         self._query_url = query_url.rstrip("/")
         self._document_url = document_url.rstrip("/")
@@ -75,6 +78,10 @@ class HttpEmbeddingProvider:
         self._request_timeout = request_timeout_seconds
         self._load_timeout = load_timeout_seconds
         self._poll_seconds = poll_seconds
+        # The fake backend declares the real model's identity, so it is refused by name.
+        self._allow_fake = allow_fake
+        # httpx logs one INFO line per request.
+        logging.getLogger("httpx").setLevel(logging.WARNING)
         self._identity: ServiceIdentity | None = None
         headers = {} if token is None else {"Authorization": f"Bearer {token}"}
         # No kept-alive connections: each request resolves the name again, so several replicas
@@ -106,19 +113,29 @@ class HttpEmbeddingProvider:
         self._client.close()
 
     def load(self) -> None:
-        """Wait until the service (both URLs) is ready and runs the configured model."""
+        """Wait until the document service is ready and runs the configured model.
+
+        Only the worker calls this, and the worker only sends documents.
+        """
         deadline = time.monotonic() + self._load_timeout
-        for url in dict.fromkeys((self._document_url, self._query_url)):
-            while True:
-                try:
-                    self.check(url, timeout=self._query_timeout)
-                    break
-                except ServiceModelMismatch:
+        while True:
+            try:
+                self.check(self._document_url, timeout=self._query_timeout)
+                return
+            except ServiceModelMismatch:
+                raise
+            except EmbeddingUnavailable:
+                if time.monotonic() >= deadline:
                     raise
-                except EmbeddingUnavailable:
-                    if time.monotonic() >= deadline:
-                        raise
-                    time.sleep(self._poll_seconds)
+                time.sleep(self._poll_seconds)
+
+    def documents_available(self) -> bool:
+        """Whether the document service can take work now (the worker asks before claiming)."""
+        try:
+            self.check(self._document_url, timeout=self._query_timeout)
+        except EmbeddingUnavailable:
+            return False
+        return True
 
     def check(self, url: str | None = None, *, timeout: float) -> None:
         """One identity round trip. Raises :class:`EmbeddingUnavailable` when not usable."""
@@ -127,8 +144,11 @@ class HttpEmbeddingProvider:
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
+        # Normalizing here as well (it is idempotent) keeps long runs of whitespace, common in
+        # extracted text, under the service's size limits.
+        texts = [normalize_embedding_text(text) for text in texts]
         for start in range(0, len(texts), MAX_TEXTS_PER_REQUEST):
-            batch = list(texts[start : start + MAX_TEXTS_PER_REQUEST])
+            batch = texts[start : start + MAX_TEXTS_PER_REQUEST]
             body = self._send(
                 "POST",
                 self._document_url,
@@ -140,7 +160,13 @@ class HttpEmbeddingProvider:
         return vectors
 
     def embed_query(self, query: str) -> list[float]:
-        body = self._send("POST", self._query_url, QUERY_PATH, {"text": query}, self._query_timeout)
+        body = self._send(
+            "POST",
+            self._query_url,
+            QUERY_PATH,
+            {"text": normalize_embedding_text(query)},
+            self._query_timeout,
+        )
         return self._vectors(body, 1)[0]
 
     def _current_identity(self) -> ServiceIdentity:
@@ -176,6 +202,7 @@ class HttpEmbeddingProvider:
     def _parse_identity(self, body: Mapping[str, Any]) -> ServiceIdentity:
         try:
             identity = ServiceIdentity(
+                backend=str(body["backend"]),
                 model_id=str(body["model_id"]),
                 model_revision=str(body["model_revision"]),
                 dimensions=int(body["dimensions"]),
@@ -183,6 +210,9 @@ class HttpEmbeddingProvider:
             )
         except (KeyError, TypeError, ValueError):
             raise EmbeddingUnavailable("embedding service returned no identity") from None
+        if identity.backend == "fake" and not self._allow_fake:
+            logger.error("embedding service runs the fake backend")
+            raise ServiceModelMismatch("embedding service runs the fake backend")
         if (identity.model_id, identity.model_revision) != self._expected:
             logger.error("embedding service runs another model than the configured one")
             raise ServiceModelMismatch("embedding service model differs from the configuration")
@@ -216,4 +246,5 @@ def http_provider_from_settings(settings: Settings) -> HttpEmbeddingProvider:
         query_timeout_seconds=settings.embedding_query_timeout_seconds,
         request_timeout_seconds=settings.embedding_request_timeout_seconds,
         load_timeout_seconds=settings.embedding_load_timeout_seconds,
+        allow_fake=settings.environment == "test",
     )

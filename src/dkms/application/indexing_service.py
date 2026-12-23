@@ -42,6 +42,7 @@ import hashlib
 import io
 import logging
 import tempfile
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -173,6 +174,8 @@ class IndexingService:
         repository_factory: RepositoryFactory = IndexingRepository,
         temp_root: Path | None = None,
         pause: PauseHook | None = None,
+        embed_retry_delays: Sequence[float] = (),
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         if embed_batch_size < 1:
             raise ValueError("embed_batch_size must be at least 1")
@@ -187,6 +190,10 @@ class IndexingService:
         self._settings = settings
         self._tokenizer_identity = tokenizer_identity
         self._embed_batch_size = embed_batch_size
+        # Waits before retrying one batch when the provider is unavailable (ADR 019), so that a
+        # brief outage does not throw away the parse.
+        self._embed_retry_delays = tuple(embed_retry_delays)
+        self._sleep = sleep
         self._repository_factory = repository_factory
         self._temp_root = temp_root
         self._pause: PauseHook = pause if pause is not None else NoPause()
@@ -497,10 +504,25 @@ class IndexingService:
     ) -> list[list[float]]:
         vectors: list[list[float]] = []
         for start in range(0, len(group), self._embed_batch_size):
-            self._before_batch(lease, should_stop)
             texts = [chunk.content for chunk in group[start : start + self._embed_batch_size]]
-            vectors.extend(self._embed(texts))
+            vectors.extend(self._embed_with_retry(lease, texts, should_stop))
         return vectors
+
+    def _embed_with_retry(
+        self, lease: JobLease, texts: Sequence[str], should_stop: Callable[[], bool]
+    ) -> list[list[float]]:
+        delays = iter(self._embed_retry_delays)
+        while True:
+            self._before_batch(lease, should_stop)
+            try:
+                return self._embed(texts)
+            except RetryableJobError:
+                delay = next(delays, None)
+                if delay is None:
+                    raise
+            while delay > 0 and not should_stop():  # short steps, so shutdown stays prompt
+                self._sleep(min(delay, 1.0))
+                delay -= 1.0
 
     def _before_batch(self, lease: JobLease, should_stop: Callable[[], bool]) -> None:
         """Stop before the next batch if shutdown was requested or the lease cannot be renewed."""

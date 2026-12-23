@@ -131,7 +131,7 @@ deferred. See `docs/s3-provider-smoke.md` for the results, Moto vs SeaweedFS dif
 
 ## ML worker image (MVP-004b)
 
-`make build-ml` builds `dkms/worker:dev` and `dkms/test-ml:dev`. `make build` still builds only
+`make build-ml` builds `dkms/worker:dev`, `dkms/embedder:dev` and `dkms/test-ml:dev`. `make build` still builds only
 the non-ML targets. The worker is `ocr` (base plus pinned Debian packages) plus the locked `ml`
 extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
 
@@ -155,10 +155,11 @@ extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
   `models/`, uses CPU inference, and never downloads model files at runtime.
 - The `worker` service runs `python -m dkms.worker` (MVP-021c) as the `dkms_runtime` role, with the
   same S3 emulator as the API. It depends on healthy Postgres and S3, completed `storage-init` and
-  `migrate`, and it never migrates. Before claiming any job it loads the pinned BGE-M3 model from
-  `/models` within `DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS` (default 600, `.env.example`). A missing or
-  slow model exits non-zero and claims nothing. Run it with
-  `docker compose -p dkms-dev -f compose.yaml --profile ml up worker` after `make build-ml`.
+  `migrate`, and it never migrates. Before claiming any job it waits for the `embedder` service
+  (ADR 019) for `DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS` (default 600) and exits non-zero if it does not
+  answer. Later it claims nothing while the service is down. The `embedder` loads the pinned BGE-M3
+  model from `/models` and exits non-zero if it cannot. Start both with `make infra-up-ml` after
+  `make build-ml`.
 - `make test-ml-smoke` runs the container smoke (Tesseract languages, CPU torch, offline imports,
   OCR of an English and a Spanish PNG). It is not the ML gate. Real ML tests arrive in MVP-020/031.
   `pytest -m ml` collects the real-model tests (BGE-M3, Docling, chunker) from MVP-020 onward.

@@ -254,6 +254,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             stop=stop,
             shutdown_deadline_seconds=deadline,
             on_tick=MetricsSampler(build_sessionmaker(engine)),
+            can_claim=(
+                selected.model.documents_available
+                if isinstance(selected.model, HttpEmbeddingProvider)
+                else None
+            ),
         )
         mode = "once" if args.once else "continuous"
         logger.info("worker started worker_id=%s mode=%s", worker_id, mode)

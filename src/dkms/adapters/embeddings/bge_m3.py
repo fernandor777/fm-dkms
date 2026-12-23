@@ -147,6 +147,8 @@ def validate_vectors(rows: object, expected_count: int) -> list[list[float]]:
 class BgeM3EmbeddingProvider:
     """Dense BGE-M3 provider. Satisfies the EmbeddingProvider port structurally."""
 
+    backend_name = "bge_m3"
+
     def __init__(
         self,
         *,

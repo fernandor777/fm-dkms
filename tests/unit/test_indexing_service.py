@@ -429,7 +429,10 @@ class Harness:
             }
         )
 
-    def service(self, *, batch: int = EMBED_BATCH_SIZE) -> IndexingService:
+    def service(
+        self, *, batch: int = EMBED_BATCH_SIZE, retry: Sequence[float] = ()
+    ) -> IndexingService:
+        self.slept: list[float] = []
         return IndexingService(
             self.uow,  # type: ignore[arg-type]
             self.store,  # type: ignore[arg-type]
@@ -442,6 +445,8 @@ class Harness:
             embed_batch_size=batch,
             repository_factory=lambda _session: FakeRepo(self.db),  # type: ignore[arg-type,return-value]
             temp_root=self.temp_root,
+            embed_retry_delays=retry,
+            sleep=self.slept.append,
         )
 
     def stage(self, service: IndexingService | None = None) -> GenerationReceipt:
@@ -633,6 +638,26 @@ def test_embedding_unavailable_is_retryable_and_marks_failed(h: Harness) -> None
         h.stage()
     assert _fail_code(exc.value) == "EMBEDDING_UNAVAILABLE"
     assert h.generation_statuses() == ["FAILED"]
+
+
+def test_a_brief_embedder_outage_is_retried_within_the_job(h: Harness) -> None:
+    def recover(call: int) -> None:
+        h.embedder.error = EmbeddingUnavailable("restarting") if call < 2 else None
+
+    h.embedder.before_call = recover
+    h.stage(h.service(retry=(1.0, 2.0)))
+
+    assert h.slept == [1.0, 1.0, 1.0]
+    assert len(h.embedder.calls) >= 3
+    assert "FAILED" not in h.generation_statuses()
+
+
+def test_a_long_embedder_outage_still_fails_the_job(h: Harness) -> None:
+    h.embedder.error = EmbeddingUnavailable("down")
+    with pytest.raises(RetryableJobError) as exc:
+        h.stage(h.service(retry=(1.0,)))
+    assert _fail_code(exc.value) == "EMBEDDING_UNAVAILABLE"
+    assert len(h.embedder.calls) == 2
 
 
 def test_embedding_input_error_is_terminal(h: Harness) -> None:

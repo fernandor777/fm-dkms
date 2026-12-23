@@ -239,6 +239,19 @@ def test_recovery_after_abandoned_probe_finishes() -> None:
 # ----------------------------------------------------------------- models
 
 
+def test_an_unavailable_embedder_service_is_reported_but_keeps_the_api_ready() -> None:
+    settings = _settings(
+        search_semantic_enabled=True,
+        embedding_backend="http",
+        embedding_service_url="http://127.0.0.1:9",  # nothing listens
+    )
+
+    response = _ready(_app(FakeServices(), settings))
+
+    assert response.status_code == 200
+    assert response.json()["checks"]["models"] == "unavailable"
+
+
 def _manifest_fixture(tmp_path: Path, *, payload: bytes = b"weights") -> tuple[Settings, Path]:
     """A manifest and one pinned file under models_dir, laid out like default_model_dir()."""
     digest = hashlib.sha256(payload).hexdigest()

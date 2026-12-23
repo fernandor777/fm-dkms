@@ -334,6 +334,7 @@ make seed-profiles TENANT=tenant-a   # the tenant's BGE-M3 embedding profile (id
   model files:
 
   ```bash
+  make build                           # API image; rebuild it after updating the code
   make build-ml                        # worker and embedder images
   make models-fetch                    # network: download the pinned files into models/cache
   make models-verify                   # offline check of those files

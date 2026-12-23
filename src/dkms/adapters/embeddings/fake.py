@@ -35,6 +35,8 @@ class FakeEmbeddingProvider:
             raise ValueError("the fake embedding provider is not allowed in production")
         self._preprocessing_hash = preprocessing_hash()
 
+    backend_name = "fake"
+
     @property
     def model_id(self) -> str:
         return _FAKE_MODEL_ID

@@ -22,11 +22,22 @@ semantic search through the shipped images.
   dimensions, and refuse a response whose identity changed since the last one. The tenant profile
   check is unchanged.
 - A shared bearer token, required in production. No published port.
-- Queries go ahead of document batches inside one replica. Separate query and document URLs
+- Each replica runs one model call at a time and gives a waiting query the next turn; a waiting
+  document batch goes first after 8 queries in a row. A query can still wait for the batch already running. Separate query and document URLs
   (`DKMS_EMBEDDING_SERVICE_DOCUMENT_URL`) allow separate pools.
 - The in-process `bge_m3` client backend stays the default setting and is used by the ML tests and
   evaluation. `compose.yaml` uses `http`, under profile `ml`; plain `make infra-up` runs keyword-only
   (`DKMS_SEARCH_SEMANTIC_ENABLED=false`).
+
+## Failure behaviour (added after review)
+
+- **Readiness.** The API reports the embedder under `models` but stays ready without it, so that an
+  embedder outage does not take reads, uploads and keyword search out of rotation. This changes ADR
+  011's rule for this one check.
+- **Worker.** It retries a batch for about two minutes, and claims no job while the service is down.
+- **Load failure.** The service exits non-zero.
+- **Fake backend.** It declares the real model's identity, so every response names the backend and
+  clients refuse `fake` outside `DKMS_ENVIRONMENT=test`.
 
 ## Switching models
 
@@ -40,7 +51,8 @@ The service is the easy part. A different model also needs:
 - The chunker's tokenizer, which is BGE-M3's and runs in the worker.
 - A full reindex and an evaluation run.
 
-An external API backend also sends document text outside the deployment. That needs a data-protection
+A remote backend also needs rate-limit handling, a batch size other than the fixed 4, its own yield
+rule and a readiness that reflects later failures. An external API backend also sends document text outside the deployment. That needs a data-protection
 decision, its own ADR, secrets handling, rate limits and a way to pin the remote model version.
 
 ## Consequences

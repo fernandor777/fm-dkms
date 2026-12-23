@@ -10,7 +10,7 @@ network, database, storage or model I/O.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, ClassVar, Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -30,6 +30,8 @@ MIN_AUDIT_HASH_KEY_BYTES = 32
 
 class Settings(BaseSettings):
     """Process configuration. Environment variables use the ``DKMS_`` prefix."""
+
+    requires_audit_key: ClassVar[bool] = True
 
     model_config = SettingsConfigDict(
         env_prefix="DKMS_",
@@ -183,10 +185,13 @@ class Settings(BaseSettings):
                 )
             if self.debug:
                 raise ValueError("DKMS_DEBUG must be false when DKMS_ENVIRONMENT=production")
-            if self.audit_hash_key is None:
+            if self.audit_hash_key is None and self.requires_audit_key:
                 raise ValueError("DKMS_AUDIT_HASH_KEY is required when DKMS_ENVIRONMENT=production")
             if self.dev_identity:
                 raise ValueError("DKMS_DEV_IDENTITY must be false when DKMS_ENVIRONMENT=production")
+        token = self.embedding_service_token
+        if token is not None and not token.get_secret_value().strip():
+            raise ValueError("DKMS_EMBEDDING_SERVICE_TOKEN must not be blank")
         if self.embedding_backend == "http":
             if not self.embedding_service_url:
                 raise ValueError(
@@ -258,3 +263,9 @@ class Settings(BaseSettings):
             else:
                 data[name] = value
         return data
+
+
+class EmbedderSettings(Settings):
+    """Settings of the embedder service, which writes no audit rows and so needs no audit key."""
+
+    requires_audit_key: ClassVar[bool] = False

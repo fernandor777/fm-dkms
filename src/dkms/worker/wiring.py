@@ -19,6 +19,7 @@ Configuration problems raise :class:`WiringError` with fixed text; no path, DSN 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
 
 from dkms.adapters.embeddings.bge_m3 import provider_from_settings
 from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
@@ -80,6 +81,10 @@ def build_object_store(settings: Settings) -> ObjectStore:
         return S3ObjectStore(settings)
     except ValueError:
         raise WiringError("object storage configuration is invalid") from None
+
+
+# Retries of one batch while the embedder service is unavailable: about two minutes.
+EMBED_RETRY_DELAYS: Final = (1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 30.0, 30.0)
 
 
 def build_tokenizer(settings: Settings) -> TokenizerPort:
@@ -164,6 +169,7 @@ def build_service(
         queue,
         settings,
         tokenizer_identity=tok.identity,
+        embed_retry_delays=EMBED_RETRY_DELAYS if settings.embedding_backend == "http" else (),
         pause=pause if pause is not None else pause_hook_from_settings(settings),
     )
 

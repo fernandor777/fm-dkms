@@ -33,6 +33,12 @@ DOCUMENT = (
     "Se necesita licencia municipal antes de iniciar la obra.\n"
 )
 QUERY = "cuanto puede medir de alto un vallado"
+# Unrelated text that must rank below the document, so that meaningless vectors are caught.
+DISTRACTORS = (
+    "El horario de la biblioteca municipal es de lunes a viernes por la manana.",
+    "La recogida de residuos organicos se realiza los martes y los jueves.",
+    "El torneo de ajedrez escolar se celebrara en el polideportivo.",
+)
 
 
 def free_port() -> str:
@@ -111,38 +117,50 @@ def main() -> int:
                 f"postgresql+psycopg://dkms:{PG_PASSWORD}@127.0.0.1:{env['DEV_PG_HOST_PORT']}/dkms"
             ),
         )
-        wait_for("API is ready", lambda: request(f"{base}/health/ready")[0] == 200, 180)
 
-        boundary = uuid.uuid4().hex
-        metadata = json.dumps({"title": "Cercas", "language": "es"})
-        body = (
-            f"--{boundary}\r\n"
-            'Content-Disposition: form-data; name="file"; filename="cercas.txt"\r\n'
-            f"Content-Type: text/plain\r\n\r\n{DOCUMENT}\r\n"
-            f"--{boundary}\r\n"
-            'Content-Disposition: form-data; name="metadata"\r\n'
-            f"Content-Type: application/json\r\n\r\n{metadata}\r\n"
-            f"--{boundary}--\r\n"
-        ).encode()
-        status, accepted = request(
-            f"{base}/v1/documents",
-            data=body,
-            headers={
-                **identity,
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
-                "Idempotency-Key": project,
-            },
-        )
-        assert status == 202, f"upload returned {status} {accepted.get('code')}"
-        processing = f"{base}/v1/documents/{accepted['document_id']}/processing"
+        def ready() -> bool:
+            status, body = request(f"{base}/health/ready")
+            return status == 200 and body["checks"]["models"] == "ok"
 
-        def indexed() -> bool:
-            versions = request(processing, headers=identity)[1]["versions"]["items"]
-            state = versions[0]["index_status"]
-            assert state != "FAILED", f"indexing failed: {versions[0]}"
+        wait_for("API is ready and reaches the embedder", ready, 600)
+
+        def upload(title: str, content: str, key: str) -> str:
+            boundary = uuid.uuid4().hex
+            metadata = json.dumps({"title": title, "language": "es"})
+            body = (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="file"; filename="doc.txt"\r\n'
+                f"Content-Type: text/plain\r\n\r\n{content}\r\n"
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="metadata"\r\n'
+                f"Content-Type: application/json\r\n\r\n{metadata}\r\n"
+                f"--{boundary}--\r\n"
+            ).encode()
+            status, accepted = request(
+                f"{base}/v1/documents",
+                data=body,
+                headers={
+                    **identity,
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                    "Idempotency-Key": key,
+                },
+            )
+            assert status == 202, f"upload returned {status} {accepted.get('code')}"
+            return str(accepted["document_id"])
+
+        def indexed(document_id: str) -> bool:
+            url = f"{base}/v1/documents/{document_id}/processing"
+            state = request(url, headers=identity)[1]["versions"]["items"][0]["index_status"]
+            assert state != "FAILED", f"indexing failed for {document_id}"
             return state == "READY"
 
-        wait_for("worker indexed the document", indexed, 900)
+        others = [
+            upload(f"Aviso {number}", text, f"{project}-{number}")
+            for number, text in enumerate(DISTRACTORS)
+        ]
+        wanted = upload("Cercas", DOCUMENT, project)
+        for document_id in (*others, wanted):
+            wait_for("worker indexed a document", lambda d=document_id: indexed(d), 900)
 
         for mode in ("semantic", "hybrid"):
             payload = json.dumps({"query": QUERY, "mode": mode, "limit": 5}).encode()
@@ -152,9 +170,9 @@ def main() -> int:
                 headers={**identity, "Content-Type": "application/json"},
             )
             assert status == 200, f"{mode} search returned {status} {result.get('code')}"
-            found = {hit["document_id"] for hit in result["results"]}
-            assert accepted["document_id"] in found, f"{mode} search did not find the document"
-            print(f"[PASS] {mode} search found the document on the first try", flush=True)
+            first = result["results"][0]["document_id"] if result["results"] else None
+            assert first == wanted, f"{mode} search did not rank the document first"
+            print(f"[PASS] {mode} search ranked the document first", flush=True)
         print("stack smoke: passed")
         return 0
     except (AssertionError, subprocess.CalledProcessError) as exc:

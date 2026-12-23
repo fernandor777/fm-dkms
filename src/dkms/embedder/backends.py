@@ -21,6 +21,10 @@ from dkms.ports.embeddings import EmbeddingProvider
 
 
 class EmbeddingBackend(EmbeddingProvider, Protocol):
+    @property
+    def backend_name(self) -> str:
+        """Reported with the identity; clients refuse ``fake`` outside test."""
+
     def load(self) -> None:
         """Make the backend ready (load weights, check credentials). Raises when it cannot."""
 

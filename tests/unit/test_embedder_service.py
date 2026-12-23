@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from typing import Any
@@ -12,8 +13,13 @@ from fastapi.testclient import TestClient
 
 from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
 from dkms.adapters.embeddings.http import HttpEmbeddingProvider, ServiceModelMismatch
-from dkms.config import EMBEDDING_MODEL_ID, EMBEDDING_MODEL_REVISION, Settings
-from dkms.embedder.app import create_app
+from dkms.config import (
+    EMBEDDING_MODEL_ID,
+    EMBEDDING_MODEL_REVISION,
+    EmbedderSettings,
+    Settings,
+)
+from dkms.embedder.app import _ModelSlot, create_app
 from dkms.embedder.backends import build_backend
 from dkms.ports.embeddings import EmbeddingError, EmbeddingInputError, EmbeddingUnavailable
 
@@ -66,9 +72,15 @@ def service(backend: Backend) -> Iterator[TestClient]:
 
 
 def _provider(
-    service: TestClient, *, token: str | None = TOKEN, revision: str = EMBEDDING_MODEL_REVISION
+    service: TestClient,
+    *,
+    token: str | None = TOKEN,
+    revision: str = EMBEDDING_MODEL_REVISION,
+    query_url: str = "http://embedder",
+    allow_fake: bool = True,
 ) -> HttpEmbeddingProvider:
     def forward(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "embedder"
         response = service.request(
             request.method,
             request.url.path,
@@ -78,7 +90,7 @@ def _provider(
         return httpx.Response(response.status_code, content=response.content)
 
     return HttpEmbeddingProvider(
-        query_url="http://embedder",
+        query_url=query_url,
         document_url="http://embedder",
         token=token,
         model_id=EMBEDDING_MODEL_ID,
@@ -88,6 +100,7 @@ def _provider(
         load_timeout_seconds=0.05,
         transport=httpx.MockTransport(forward),
         poll_seconds=0.01,
+        allow_fake=allow_fake,
     )
 
 
@@ -201,3 +214,150 @@ def test_production_needs_a_token() -> None:
 def test_the_http_backend_needs_a_url() -> None:
     with pytest.raises(ValueError, match="SERVICE_URL"):
         _settings(embedding_backend="http")
+
+
+def test_a_waiting_query_goes_before_waiting_document_batches() -> None:
+    slot = _ModelSlot()
+    order: list[str] = []
+    release = threading.Event()
+
+    def hold() -> None:
+        with slot.document():
+            release.wait(5)
+
+    def document() -> None:
+        with slot.document():
+            order.append("document")
+
+    def query() -> None:
+        with slot.query(timeout=5):
+            order.append("query")
+
+    def start(target: Any) -> threading.Thread:
+        thread = threading.Thread(target=target)
+        thread.start()
+        time.sleep(0.05)  # let it reach its wait
+        return thread
+
+    threads = [start(hold), start(document), start(document), start(query)]
+    release.set()
+    for thread in threads:
+        thread.join(5)
+
+    assert order == ["query", "document", "document"]
+
+
+def test_a_stream_of_queries_does_not_starve_a_document_batch() -> None:
+    slot = _ModelSlot(max_query_run=2)
+    stop = threading.Event()
+    done = threading.Event()
+
+    def queries() -> None:
+        while not stop.is_set():
+            with slot.query(timeout=5):
+                time.sleep(0.01)
+
+    def document() -> None:
+        with slot.document():
+            done.set()
+
+    threads = [threading.Thread(target=queries) for _ in range(3)]
+    threads.append(threading.Thread(target=document))
+    for thread in threads:
+        thread.start()
+    assert done.wait(2)
+    stop.set()
+    for thread in threads:
+        thread.join(5)
+
+
+def test_long_waiting_batches_do_not_outrank_a_new_query() -> None:
+    slot = _ModelSlot(max_query_run=1)
+    order: list[str] = []
+    stop = threading.Event()
+
+    def documents() -> None:
+        while not stop.is_set():
+            with slot.document():
+                order.append("document")
+                time.sleep(0.05)
+
+    threads = [threading.Thread(target=documents) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    time.sleep(0.3)  # every client has now waited behind several batches
+    before = len(order)
+    with slot.query(timeout=1):
+        passed = len(order) - before
+    stop.set()
+    for thread in threads:
+        thread.join(5)
+
+    assert passed <= 1  # only the batch that was already running
+
+
+def test_a_query_gives_up_when_the_model_stays_busy() -> None:
+    slot = _ModelSlot()
+    with slot.document(), pytest.raises(EmbeddingUnavailable), slot.query(timeout=0.01):
+        pass
+
+
+def test_a_failed_load_reports_to_the_supervisor() -> None:
+    class Broken(Backend):
+        def load(self) -> None:
+            raise RuntimeError("no weights")
+
+    failed = threading.Event()
+    app = create_app(_settings(), backend=Broken(), on_load_failure=failed.set)
+    with TestClient(app) as client:
+        assert failed.wait(5)
+        assert client.get("/health/ready").status_code == 503
+
+
+def test_the_fake_backend_is_refused_outside_test(service: TestClient) -> None:
+    provider = _provider(service, allow_fake=False)
+
+    with pytest.raises(ServiceModelMismatch):
+        provider.embed_query("cerca")
+
+
+def test_long_whitespace_runs_stay_under_the_limits(service: TestClient) -> None:
+    provider = _provider(service)
+
+    assert provider.embed_documents(["a" + " " * 2_000_000 + "b"]) == provider.embed_documents(
+        ["a b"]
+    )
+
+
+def test_the_worker_only_needs_the_document_service(service: TestClient) -> None:
+    provider = _provider(service, query_url="http://nowhere.invalid")
+
+    provider.load()
+    assert provider.documents_available()
+
+
+def test_a_chunked_body_is_refused(service: TestClient) -> None:
+    response = service.post(
+        "/v1/embeddings/query",
+        content=iter([b'{"text": "a"}']),
+        headers={
+            "Authorization": f"Bearer {TOKEN}",
+            "Content-Length": "10",
+            "Transfer-Encoding": "chunked",
+        },
+    )
+
+    assert response.status_code == 411
+
+
+def test_a_blank_token_is_refused() -> None:
+    with pytest.raises(ValueError, match="blank"):
+        _settings(embedding_service_token=" ")
+
+
+def test_the_embedder_needs_no_audit_key_in_production() -> None:
+    settings = EmbedderSettings(
+        _env_file=None, environment="production", embedding_service_token=TOKEN
+    )
+
+    assert settings.audit_hash_key is None

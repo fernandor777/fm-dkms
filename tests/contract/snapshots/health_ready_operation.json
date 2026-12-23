@@ -1,7 +1,7 @@
 {
   "operation": {
     "get": {
-      "description": "Readiness: checks the database, object storage and model files. 503 if any check fails.\nNeeds no identity.",
+      "description": "Readiness: checks the database, object storage and the embedding model. 503 if a required\ncheck fails; an unavailable embedder service is reported but does not fail it. Needs no\nidentity.",
       "operationId": "ready_health_ready_get",
       "responses": {
         "200": {

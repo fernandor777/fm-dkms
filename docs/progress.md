@@ -810,3 +810,8 @@ Change: semantic and hybrid search answered 503 on the dev stack (API image with
 Evidence: scripts/stack_smoke.py failed with 503 before the change and passes after; two replicas each served queries; real-model vectors through the service against in-process: min cosine 0.9999999, max element difference 3e-7. make ci-local, test-integration (1200 passed), test-e2e, test-gateway, test-ml-integration, container-smoke pass.
 Not run: test-ml, eval-ml, supply-chain, s3-provider, lock_images.
 Open: supply-chain reports omit the embedder image; no TLS between services (DKMS-018); other backends are a seam only.
+
+Issue: embedder service review fixes (2026-12-23) — Status: ACCEPTED
+Driver: Sonnet 5.6. Review of 9219d17 by an Opus 5.6 subagent.
+Change: query priority decided at the model slot; API stays ready without the embedder; batch retries and no claims during an outage; exit on load failure; client-side normalization; embedder needs no audit key; fake backend refused; worker waits for the document URL only; chunked bodies and blank tokens refused.
+Open (from the review): the API's profile check reads the cached identity, not the one returned with the vector (narrow window during a rollout); permanent service errors (401, model mismatch) are retried like outages; remote backends need rate-limit handling and a configurable batch size.

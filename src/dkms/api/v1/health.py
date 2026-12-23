@@ -9,7 +9,9 @@ each bounded by ``Settings.readiness_timeout_seconds``:
 - ``storage``: ``ObjectStore.ping()`` (bucket HEAD with the adapter's own timeouts).
 - ``models``: presence and size of the pinned embedding artifacts listed in the manifest. No
   hashing, no weight load, no network. ``disabled`` when keyword-only mode is configured
-  (``search_semantic_enabled=false``) or the fake embedding backend is used.
+  (``search_semantic_enabled=false``) or the fake embedding backend is used. With the embedder
+  service (``embedding_backend=http``, ADR 019) it asks the service instead, and the result is
+  reported but does not affect readiness: keyword search, reads and uploads work without it.
 
 Result vocabulary: ``ok | timeout | unavailable | missing | disabled``. 200 with status ``ok`` when
 every check is ``ok`` or ``disabled``; otherwise 503 with status ``unavailable``. Bodies never carry
@@ -184,8 +186,9 @@ async def _evaluate(
     summary="Readiness: bounded database, object storage and model-artifact checks",
 )
 async def ready(request: Request) -> JSONResponse:
-    """Readiness: checks the database, object storage and model files. 503 if any check fails.
-    Needs no identity.
+    """Readiness: checks the database, object storage and the embedding model. 503 if a required
+    check fails; an unavailable embedder service is reported but does not fail it. Needs no
+    identity.
     """
     settings: Settings = request.app.state.settings
     services: ServiceContainer = request.app.state.services
@@ -205,6 +208,7 @@ async def ready(request: Request) -> JSONResponse:
         "models": lambda: models_status(settings),
     }
     checks = await _evaluate(probes, settings.readiness_timeout_seconds, gate)
-    passing = all(value in _PASSING for value in checks.values())
+    optional = {"models"} if settings.embedding_backend == "http" else set()
+    passing = all(value in _PASSING for name, value in checks.items() if name not in optional)
     body = {"status": OK if passing else UNAVAILABLE, "checks": checks}
     return JSONResponse(body, status_code=200 if passing else 503)

@@ -49,6 +49,14 @@ def test_idle_cycle_never_invokes_the_handler() -> None:
     assert queue.fails == []
 
 
+def test_nothing_is_claimed_while_a_dependency_is_down() -> None:
+    queue = FakeQueue([_lease()])
+    scheduler = _scheduler(queue, UnimplementedHandler(), can_claim=lambda: False)
+
+    assert scheduler.run_once() is False
+    assert queue.calls == ["reap"]
+
+
 def test_stop_set_before_a_cycle_claims_nothing() -> None:
     queue = FakeQueue([_lease()])
     scheduler = _scheduler(queue, UnimplementedHandler())

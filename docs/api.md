@@ -419,14 +419,16 @@ Both probes are unauthenticated and outside `/v1`. They take no identity headers
 |---|---|---|
 | `db` | `SELECT 1` through the API engine | `ok`, `timeout`, `unavailable` |
 | `storage` | bucket HEAD through the object-store port | `ok`, `timeout`, `unavailable` |
-| `models` | pinned embedding files present with pinned sizes; no hashing, no load, no network | `ok`, `missing`, `unavailable`, `timeout`, `disabled` |
+| `models` | pinned embedding files present with pinned sizes (no hashing, no load, no network); with the embedder service, its identity call | `ok`, `missing`, `unavailable`, `timeout`, `disabled` |
 
 `disabled` appears for `models` only, when `DKMS_SEARCH_SEMANTIC_ENABLED=false` or the fake embedding backend
 is used. It does not fail readiness.
 
 Responses:
 
-- `200` when every check is `ok` or `disabled`: `{"status":"ok","checks":{"db":"ok","storage":"ok","models":"ok"}}`
+- With `DKMS_EMBEDDING_BACKEND=http` (ADR 019) the `models` result is reported but never fails readiness:
+  only `semantic` and `hybrid` search need the service.
+- `200` when every required check is `ok` or `disabled`: `{"status":"ok","checks":{"db":"ok","storage":"ok","models":"ok"}}`
 - `503` otherwise: `{"status":"unavailable","checks":{"db":"unavailable","storage":"ok","models":"ok"}}`
 
 Bodies contain only the status and the check values. They never include exception text, DSNs, endpoints,
