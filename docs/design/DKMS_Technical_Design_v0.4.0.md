@@ -35,7 +35,7 @@ The recommended first deployment is deliberately small:
 - **One Python worker process** (same codebase) for OCR, extraction, chunking, embeddings, and index publication.
 - **One PostgreSQL database** with `pgvector` and full-text search.
 - **One S3-compatible object storage bucket** (or Azure Blob behind an adapter) for original binaries and derived structured artifacts.
-- **One locally hosted multilingual embedding model**, initially `BAAI/bge-m3` (1,024-dimensional dense vectors), loaded in worker processes and reused by a search-side embedding provider. For small deployments the same model server can service both paths; an in-process adapter is sufficient in development. The Compose stack now runs that model server as the `embedder` service (ADR-019).
+- **One locally hosted multilingual embedding model**, initially `BAAI/bge-m3` (1,024-dimensional dense vectors), served to both the worker and the search side by one internal `embedder` service (ADR-019). An in-process adapter remains for the ML tests and evaluation.
 
 **No Kafka, external vector DB, LLM gateway, or generic BPMN/document rules engine is required for Stage 1.** Those become optional or staged extensions. The architecture preserves data portability and keeps the RAG index derived from immutable originals.
 
@@ -192,11 +192,11 @@ flowchart TB
     POLL --> META
     EX --> BLOB
     PUBLISH --> IDX
-    EMBQ --> MODEL[Local embedding model]
+    EMBQ --> MODEL[Embedder service: BGE-M3]
     EMB --> MODEL
 ```
 
-Collections are database-level groupings of documents; changes in membership do **not** trigger OCR, vectorization, or new document versions. `MODEL` is a logical inference capability: a single in-process model instance per worker in development, or a restricted internal model endpoint when API/worker scale independently. It must be pinned to an explicit model version and embedding dimension.
+Collections are database-level groupings of documents; changes in membership do **not** trigger OCR, vectorization, or new document versions. `MODEL` is the `embedder` service (ADR-019): a restricted internal endpoint that the API and the worker call, scaled independently of both. Its backend is chosen by `DKMS_EMBEDDER_BACKEND`. It must be pinned to an explicit model version and embedding dimension.
 
 ### 3.3 Ingestion pipeline
 
@@ -323,6 +323,11 @@ Settings are read from `DKMS_`-prefixed environment variables. `docs/environment
 | `DKMS_AUTH_MODE` | `trusted_headers` (the only value) |
 | `DKMS_MAX_UPLOAD_BYTES` | 25 MiB |
 | `DKMS_EMBEDDING_MODEL_ID`, `DKMS_EMBEDDING_MODEL_REVISION` | `BAAI/bge-m3`, frozen commit |
+| `DKMS_EMBEDDING_BACKEND` | `bge_m3` (in process, the default), `http` (embedder service, used by Compose), `fake` (not in production) |
+| `DKMS_EMBEDDING_SERVICE_URL`, `DKMS_EMBEDDING_SERVICE_DOCUMENT_URL` | Embedder address; the optional second one is for documents |
+| `DKMS_EMBEDDING_SERVICE_TOKEN` | Shared token of the embedder (secret-managed); required in production |
+| `DKMS_EMBEDDING_REQUEST_TIMEOUT_SECONDS` | 120 per document batch; must be less than the lease |
+| `DKMS_EMBEDDER_BACKEND` | What the service runs; `bge_m3` by default |
 | `DKMS_WORKER_LEASE_SECONDS`, `DKMS_WORKER_MAX_ATTEMPTS` | 300, 5 |
 | `DKMS_PARSER_TIMEOUT_SECONDS` | 240; must be less than the lease |
 | `DKMS_IDEMPOTENCY_TTL_HOURS` | 48; replay window of an `Idempotency-Key` |
@@ -1930,6 +1935,7 @@ dms/
 │   ├── ports/             # object store, parser, chunker, tokenizer, embeddings, repositories
 │   ├── adapters/          # db/, storage/, parsing/, indexing/, embeddings/, identity/
 │   ├── worker/            # scheduler, dispatch, parser child, process hardening
+│   ├── embedder/          # embedding service and its backend registry
 │   ├── cli/               # reconcile, refresh-lexical, purge-plan, models
 │   ├── model_artifacts/, telemetry/
 ├── tests/                 # unit, contract, integration, security, e2e, gateway, ml, s3_provider
@@ -1990,7 +1996,7 @@ class DocumentRepository(Protocol):
 
 ### 14.1 Local environment
 
-Required container roles: `dkms-api`, `dkms-worker`, `postgres` (with `vector` extension installed), `object-store` (S3-compatible test implementation), and optionally `embedding-runtime` when not loading a model in the API/worker. Compose must use health checks and a private internal network.
+Required container roles: `dkms-api`, `dkms-worker`, `postgres` (with `vector` extension installed), `object-store` (S3-compatible test implementation), and `embedder` (the embedding runtime, ADR-019). In Compose `embedder` and the worker are in profile `ml` (`make infra-up-ml`); without it search is keyword-only. Compose must use health checks and a private internal network.
 
 An OpenAPI UI is acceptable in local/dev mode; in production, restrict interactive docs according to organization policy.
 

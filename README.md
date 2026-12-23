@@ -154,16 +154,16 @@ Licensed under the Apache License 2.0; see [LICENSE](LICENSE).
  [trusted gateway]   optional; example in infra/gateway (nginx)
    |  X-User-Id, X-Tenant-Id, X-User-Roles
    v
- [API: FastAPI on uvicorn]
-   |                         \
-   | SQL (runtime role)       \ S3 API (boto3)
-   v                           v
- [PostgreSQL 16 + pgvector]   [S3-compatible object storage]
-   ^                           ^
-   | leases, generations,      | originals, extraction JSON
-   | chunks, vectors           |
-   |                           |
- [worker: python -m dkms.worker]  (embeds through the embedder service)
+ [API: FastAPI on uvicorn] -------------- query text -------------.
+   |                         \                                     |
+   | SQL (runtime role)       \ S3 API (boto3)                     v
+   v                           v                          [embedder: BGE-M3]
+ [PostgreSQL 16 + pgvector]   [S3-compatible object storage]       ^
+   ^                           ^                                   |
+   | leases, generations,      | originals, extraction JSON        |
+   | chunks, vectors           |                                   |
+   |                           |                                   |
+ [worker: python -m dkms.worker] ---------- chunk text ------------'
    |
    | one child process per parse
    v
@@ -283,7 +283,7 @@ Wire and storage contracts are in [docs/contracts.md](docs/contracts.md). Decisi
 | Persistence | SQLAlchemy (sync), psycopg (binary), Alembic | 2.0.57, 3.3.8, 1.20.1 | Migrations are checksummed; 0001 to 0004 forward-only, 0005 to 0011 reversible with limits |
 | Database | PostgreSQL 16 with pgvector | Image `pgvector/pgvector:0.8.7-pg16-bookworm`, pinned by digest; Python `pgvector` 0.5.1 | Extensions `unaccent` and `pg_trgm` (migration 0008) |
 | Object storage | boto3 | 1.43.125 | Dev stack and integration tests use the moto server (`moto[server,s3]` 5.2.5). The S3 provider contract test uses a pinned SeaweedFS 4.53 test server, which is not a production provider |
-| Embeddings | BAAI/bge-m3 via sentence-transformers | Revision `5617a9f61b028005a4858fdac845db406aefb181`; sentence-transformers 6.2.0, transformers 5.22.1, torch 2.15.0 (CPU build), torchvision 0.29.2 | 1024-dimension dense vectors. Opt-in `ml` extra, in the worker image only ([ADR 002](docs/adr/002-cpu-torch.md), [ADR 008](docs/adr/008-bge-m3-weights.md)) |
+| Embeddings | BAAI/bge-m3 via sentence-transformers | Revision `5617a9f61b028005a4858fdac845db406aefb181`; sentence-transformers 6.2.0, transformers 5.22.1, torch 2.15.0 (CPU build), torchvision 0.29.2 | 1024-dimension dense vectors. Opt-in `ml` extra, in the `embedder` and worker images, not the API ([ADR 002](docs/adr/002-cpu-torch.md), [ADR 008](docs/adr/008-bge-m3-weights.md)) |
 | Parsing | Docling | 2.147.0 | PDF and DOCX; runs in the isolated parse child ([ADR 009](docs/adr/009-docling-parsing.md)) |
 | OCR | Tesseract | 5.3.0 with `eng`, `spa` and `osd` (Debian bookworm snapshot, exact package pins) | Worker image only |
 | Gateway example | nginx (unprivileged) | 1.28-alpine, pinned by digest | Test profile; the reference for a trusted ingress |
@@ -509,7 +509,7 @@ operational detail are in [docs/environment.md](docs/environment.md) and `.env.e
 | `DKMS_PARSER_BACKEND` | `docling` | `docling`, `text_only` or `fake`. |
 | `DKMS_MODELS_DIR` | `models/cache` | Directory of the fetched model files. |
 | `DKMS_EMBEDDING_MANIFEST_PATH` | `models/manifest.json` | Manifest of the pinned model files. |
-| `DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS` | `600.0` | Worker startup: longest wait for the BGE-M3 load. A slower load makes the worker exit without claiming a job. |
+| `DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS` | `600.0` | Worker startup: longest wait for the BGE-M3 load, or for the embedder service with `http`. A longer wait makes the worker exit without claiming a job. |
 | `DKMS_EMBEDDING_QUERY_TIMEOUT_SECONDS` | `10.0` | Longest wait for the model before a semantic or hybrid query returns 503. |
 | `DKMS_EMBEDDING_QUERY_MAX_INFLIGHT` | `2` | Query embeddings in flight per API process. A request beyond it returns 503 at once. |
 | `DKMS_REFRESH_LEXICAL_MAX_LEASED` | `1` | Live `REFRESH_LEXICAL` leases across all workers. `0` disables refresh claims. |
@@ -970,7 +970,7 @@ evaluation. `make test-ml-integration` is a separate command.
 
 ```
 src/dkms/        application, domain, ports, adapters (db, storage, identity, parsing, embeddings,
-                 indexing), api (v1, schemas, upload), worker, cli, telemetry, config.py
+                 indexing), api (v1, schemas, upload), worker, embedder, cli, telemetry, config.py
 migrations/      Alembic environment, revisions (versions/), explicit SQL (sql/), checksums.json
 tests/           unit, contract, integration, security, e2e, gateway, s3_provider, ml, fixtures
 eval/            golden corpus, queries, runner, metrics and the Stage 1.1 gates
