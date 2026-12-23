@@ -29,8 +29,8 @@ bootstrap: ## Create .venv from the frozen lock (never rewrites uv.lock)
 
 check: ## Lock consistency, Ruff lint/format, mypy, migration checksums (offline)
 	$(UV) lock --check
-	$(UV_RUN) ruff check src tests migrations scripts/migration_checksums.py scripts/repo_checks.py
-	$(UV_RUN) ruff format --check src tests migrations scripts/migration_checksums.py scripts/repo_checks.py
+	$(UV_RUN) ruff check src tests migrations scripts/migration_checksums.py scripts/repo_checks.py scripts/run_checks.py
+	$(UV_RUN) ruff format --check src tests migrations scripts/migration_checksums.py scripts/repo_checks.py scripts/run_checks.py
 	$(UV_RUN) mypy
 	$(UV_RUN) python scripts/migration_checksums.py --check
 

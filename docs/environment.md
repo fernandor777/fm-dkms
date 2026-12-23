@@ -533,6 +533,10 @@ build-ml` for the worker) first.
 The CI stages, exit codes, artifacts and caching rules are in `docs/ci.md`. Run `make ci-local`
 before pushing; it runs `make check`, `make repo-checks` and `make test-unit` in order.
 
+`scripts/run_checks.py` runs a chosen set of checks and writes a PASS / FAIL / NOT RUN report to
+`.ci-logs/checks-<UTC>/`. `--list` shows them; `--only`, `--with` and `--without` take comma
+separated names; `--fail-fast` stops at the first failure. It does not replace `make verify`.
+
 ## Supply-chain evidence (MVP-032e)
 
 SBOMs (Syft, CycloneDX JSON), a Grype advisory scan, a license summary and an image manifest for

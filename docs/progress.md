@@ -830,3 +830,10 @@ Validation: make ci-local. Not rerun: integration, e2e, gateway, ML integration,
 Done: `scripts/supply_chain.sh` scans `dkms/embedder:dev` (4e817af); images rebuilt, `make supply-chain` rerun, triage updated.
 Found: the embedder adds no record over the worker. New since 2026-11-09: more Debian and bundled-ffmpeg records, `transformers` 5.22.1 GHSA-p9cj-vqc4-6qf6 (High, fixed in 5.25.0).
 Open: driver review of the triage rows marked Proposed; Python base image and nginx digest updates (required before pilot use).
+
+## 2026-12-23: full check run on the embedder branch
+
+Added `scripts/run_checks.py` (selectable checks, PASS / FAIL / NOT RUN report).
+Ran at fe01650 plus the script, its test, Makefile lint paths and one docs note (no `src/` change): integration 1200 passed / 1 deselected, e2e 3 x 706 passed, gateway 81, ml-integration 1, ml 54 passed and evaluation PASSED, container-smoke and stack-ml passed. ci-local failed once on a bad Makefile edit made for the script, then passed (3061).
+Manual, throwaway stack: two embedder replicas both served queries (8 and 6); a worker with a wrong token exited 1 after 3 s; a running worker logged the 401 once, resumed and indexed after the token was restored.
+Not run: s3-provider, lock_images, load test.
