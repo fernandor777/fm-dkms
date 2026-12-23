@@ -163,7 +163,7 @@ Licensed under the Apache License 2.0; see [LICENSE](LICENSE).
    | leases, generations,      | originals, extraction JSON
    | chunks, vectors           |
    |                           |
- [worker: python -m dkms.worker]  (loads BGE-M3 at startup)
+ [worker: python -m dkms.worker]  (embeds through the embedder service)
    |
    | one child process per parse
    v
@@ -176,8 +176,11 @@ Licensed under the Apache License 2.0; see [LICENSE](LICENSE).
   It reads identity from the trusted headers and does not authenticate. It never parses documents
   and never runs migrations.
 - **Worker** (`python -m dkms.worker`, `src/dkms/worker/`): processes one job at a time
-  (`DKMS_WORKER_CONCURRENCY` is fixed at 1). It parses, chunks, embeds and publishes. It loads the
-  pinned BGE-M3 weights before it claims any job.
+  (`DKMS_WORKER_CONCURRENCY` is fixed at 1). It parses, chunks, embeds and publishes. It waits for
+  the embedder service before it claims any job.
+- **Embedder** (`dkms.embedder`): the one place BGE-M3 is loaded, used by the API for queries and
+  by the worker for documents. Internal only and stateless
+  ([ADR 019](docs/adr/019-embedder-service.md)).
 - **PostgreSQL 16 with pgvector** (`migrations/`): metadata, authorization inputs, the job queue,
   generations, chunks, identifiers, vectors and the audit log. Alembic migrations are checksummed;
   0001 to 0004 are forward-only and 0005 to 0011 are reversible with documented limits
@@ -239,7 +242,7 @@ Licensed under the Apache License 2.0; see [LICENSE](LICENSE).
 
 The design baseline is [docs/design/DKMS_Technical_Design_v0.4.0.md](docs/design/DKMS_Technical_Design_v0.4.0.md).
 Wire and storage contracts are in [docs/contracts.md](docs/contracts.md). Decision records are in
-[docs/adr/](docs/adr/), numbered 001 to 018.
+[docs/adr/](docs/adr/), numbered 001 to 019.
 
 ## Security and data model
 
@@ -326,19 +329,21 @@ make seed-profiles TENANT=tenant-a   # the tenant's BGE-M3 embedding profile (id
   the roles file that the first migration needs.
 - An indexing job for a tenant with no active embedding profile fails with
   `EMBEDDING_PROFILE_MISSING`, so seed each tenant before it uploads.
-- Uploads are accepted and queued, but nothing is indexed until the worker runs. `make infra-up`
-  does not start the worker (Compose profile `ml`). It needs the worker image and the pinned model
-  files:
+- `make infra-up` gives keyword search only, and uploads stay queued. Indexing and semantic search
+  need the `embedder` service and the worker (Compose profile `ml`), their images and the pinned
+  model files:
 
   ```bash
-  make build-ml                        # worker image: CPU torch, Tesseract eng and spa
+  make build-ml                        # worker and embedder images
   make models-fetch                    # network: download the pinned files into models/cache
   make models-verify                   # offline check of those files
-  docker compose -p dkms-dev -f compose.yaml --profile ml up worker   # add -d to detach
+  make infra-up-ml                     # embedder, worker and semantic search on
   ```
 
-  Compose restarts the worker if it exits (`restart: unless-stopped`) and gives it 45 s to shut
-  down.
+  The first start waits for the model to load. Both services restart if they exit
+  (`restart: unless-stopped`); the worker gets 45 s to shut down. Scale the model with
+  `DEV_SEMANTIC_ENABLED=true docker compose -p dkms-dev -f compose.yaml --profile ml up -d --scale embedder=2`;
+  each replica holds its own copy of the model.
 
 - Stop with `make infra-down`, which keeps the data. Never run `docker compose down -v` on
   `dkms-dev`.
@@ -368,9 +373,11 @@ Every target below is in the [Makefile](Makefile). `make` with no target runs `h
 | `models-fetch` | Download the pinned model files that are missing or wrong, and verify their SHA-256. Network. |
 | `models-verify` | Verify the pinned model files offline (presence, size, SHA-256). Never downloads. |
 | `test-ml` | Tests in `tests/ml` with the network disabled, then the retrieval evaluation. Needs `models/`. |
+| `infra-up-ml` | The dev stack with the embedder, the worker and semantic search. |
+| `test-stack-ml` | Semantic search through a throwaway `compose.yaml` stack with the real model. |
 | `test-ml-integration` | A real `dkms/worker:dev` container with BGE-M3, through PostgreSQL and S3 publication and reindex. Needs `models/`. |
 | `build` | Build the frozen images `dkms/{base,api,test,s3dev}:dev`, and the wheel and sdist in `dist/`. Fails if `uv.lock` changes. |
-| `build-ml` | Build the opt-in images `dkms/worker:dev` and `dkms/test-ml:dev` (CPU torch and OCR packages). |
+| `build-ml` | Build the opt-in images `dkms/worker:dev`, `dkms/embedder:dev` and `dkms/test-ml:dev` (CPU torch; OCR packages in the worker ones). |
 | `test-ml-smoke` | Smoke test of `dkms/worker:dev`: Tesseract languages, CPU torch, offline imports, OCR. Not the ML gate. |
 | `wheel-smoke` | Build the wheel, install it with the locked dependencies in a fresh venv outside the repo, and import it with `python -I`. |
 | `container-smoke` | Inspect the built images (user, read-only root, no secret names in the environment, package set) and check the Compose hardening. Run `make build` first. |
@@ -494,7 +501,11 @@ operational detail are in [docs/environment.md](docs/environment.md) and `.env.e
 | `DKMS_WORKER_CONCURRENCY` | `1` | Jobs at a time. Only `1` is accepted. |
 | `DKMS_PARSER_TIMEOUT_SECONDS` | `240` | Wall-clock timeout of the isolated parse process. Must be less than the lease. |
 | `DKMS_PARSER_MEMORY_LIMIT_MB` | `6144` | Address-space cap of the parse process, in MiB. |
-| `DKMS_EMBEDDING_BACKEND` | `bge_m3` | `bge_m3` (the pinned model) or `fake` (local contract checks only; refused in production). |
+| `DKMS_EMBEDDING_BACKEND` | `bge_m3` | `bge_m3` (the model in the process), `http` (the embedder service, used by `compose.yaml`) or `fake` (local contract checks only; refused in production). |
+| `DKMS_EMBEDDING_SERVICE_URL`, `DKMS_EMBEDDING_SERVICE_DOCUMENT_URL` | unset | Embedder address for `http`. The second, optional one is used for documents. |
+| `DKMS_EMBEDDING_SERVICE_TOKEN` | unset | Shared token of the embedder service. Required in production. |
+| `DKMS_EMBEDDING_REQUEST_TIMEOUT_SECONDS` | `120.0` | Longest wait for one document batch from the embedder. |
+| `DKMS_EMBEDDER_BACKEND` | `bge_m3` | What the embedder service runs (`bge_m3` or `fake`). |
 | `DKMS_PARSER_BACKEND` | `docling` | `docling`, `text_only` or `fake`. |
 | `DKMS_MODELS_DIR` | `models/cache` | Directory of the fetched model files. |
 | `DKMS_EMBEDDING_MANIFEST_PATH` | `models/manifest.json` | Manifest of the pinned model files. |

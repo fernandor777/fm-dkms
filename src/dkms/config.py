@@ -123,7 +123,11 @@ class Settings(BaseSettings):
     parser_memory_limit_mb: int = Field(default=6144, gt=0)
 
     # Pluggable backends (fake adapters are test/local only) -------------
-    embedding_backend: Literal["bge_m3", "fake"] = "bge_m3"
+    # How the API and the worker get vectors: ``bge_m3`` loads the model in the process, ``http``
+    # calls the embedder service (ADR 019).
+    embedding_backend: Literal["bge_m3", "fake", "http"] = "bge_m3"
+    # What the embedder service runs: a name in ``dkms.embedder.backends.BACKENDS``.
+    embedder_backend: str = "bge_m3"
     parser_backend: Literal["docling", "text_only", "fake"] = "docling"
     storage_backend: Literal["s3", "fake"] = "s3"
 
@@ -142,6 +146,15 @@ class Settings(BaseSettings):
     # Worker startup: max wait for the BGE-M3 load before the worker exits without claiming jobs.
     embedding_load_timeout_seconds: float = Field(default=600.0, gt=0)
 
+    # Embedder service client (``embedding_backend=http``). Documents use the document URL when
+    # it is set, so queries and indexing can be scaled as separate pools.
+    embedding_service_url: str | None = None
+    embedding_service_document_url: str | None = None
+    # Shared bearer token between the clients and the embedder service. Required in production.
+    embedding_service_token: SecretStr | None = None
+    # Longest wait for one document batch from the service. Queries use the query timeout above.
+    embedding_request_timeout_seconds: float = Field(default=120.0, gt=0)
+
     # Test-only worker pause seam (ADR 013). Armed only when environment == "test"; elsewhere it
     # is inert (see test_pause_seam). Both names are needed together.
     worker_test_pause_step: Literal["before_parse", "after_extraction", "before_publish"] | None = (
@@ -158,6 +171,7 @@ class Settings(BaseSettings):
         if self.environment == "production":
             fake = {
                 "embedding_backend": self.embedding_backend,
+                "embedder_backend": self.embedder_backend,
                 "parser_backend": self.parser_backend,
                 "storage_backend": self.storage_backend,
             }
@@ -173,6 +187,20 @@ class Settings(BaseSettings):
                 raise ValueError("DKMS_AUDIT_HASH_KEY is required when DKMS_ENVIRONMENT=production")
             if self.dev_identity:
                 raise ValueError("DKMS_DEV_IDENTITY must be false when DKMS_ENVIRONMENT=production")
+        if self.embedding_backend == "http":
+            if not self.embedding_service_url:
+                raise ValueError(
+                    "DKMS_EMBEDDING_SERVICE_URL is required when DKMS_EMBEDDING_BACKEND=http"
+                )
+            if self.environment == "production" and self.embedding_service_token is None:
+                raise ValueError(
+                    "DKMS_EMBEDDING_SERVICE_TOKEN is required when DKMS_ENVIRONMENT=production"
+                )
+            if self.embedding_request_timeout_seconds >= self.worker_lease_seconds:
+                raise ValueError(
+                    "DKMS_EMBEDDING_REQUEST_TIMEOUT_SECONDS must be less than "
+                    "DKMS_WORKER_LEASE_SECONDS"
+                )
         if (
             self.audit_hash_key is not None
             and len(self.audit_hash_key.get_secret_value().encode("utf-8"))

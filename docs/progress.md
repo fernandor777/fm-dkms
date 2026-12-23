@@ -803,3 +803,10 @@ Issue: README and access-rule wording (2026-12-22) — Status: ACCEPTED
 Driver: Sonnet 5.6, which also wrote the change (no separate worker or independent review).
 Change: README brought up to date and its ADR table removed (user request). Corrected the collection attach and read-filter rules in README, docs/api.md and the OpenAPI descriptions; the code was already right. Request handling unchanged.
 Validation: make ci-local. Not run: integration, e2e; README commands.
+
+Issue: embedder service (ADR 019, 2026-12-23) — Status: ACCEPTED (not independently reviewed)
+Driver: Sonnet 5.6, which also wrote the change (the named worker is not available in this session).
+Change: semantic and hybrid search answered 503 on the dev stack (API image without the model). The model now runs in an `embedder` service with a backend registry; API and worker call it over HTTP. New target `embedder`, `make infra-up-ml`, `make test-stack-ml`. `compose.yaml`: volume name overridable (DEV_PG_VOLUME); plain `infra-up` is keyword-only.
+Evidence: scripts/stack_smoke.py failed with 503 before the change and passes after; two replicas each served queries; real-model vectors through the service against in-process: min cosine 0.9999999, max element difference 3e-7. make ci-local, test-integration (1200 passed), test-e2e, test-gateway, test-ml-integration, container-smoke pass.
+Not run: test-ml, eval-ml, supply-chain, s3-provider, lock_images.
+Open: supply-chain reports omit the embedder image; no TLS between services (DKMS-018); other backends are a seam only.

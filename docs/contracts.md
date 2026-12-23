@@ -807,6 +807,23 @@ into the worker here. Stdlib only.
 - **Settings.** `DKMS_EMBEDDING_MANIFEST_PATH` (default `models/manifest.json`); the production guard already
   rejects `DKMS_EMBEDDING_BACKEND=fake`.
 
+## Embedder service (ADR 019)
+
+- **Transport.** HTTP and JSON on port 8100, internal only. `/v1` needs `Authorization: Bearer
+  <DKMS_EMBEDDING_SERVICE_TOKEN>` when a token is configured (required in production). `POST` needs
+  `Content-Length`, at most 8 MiB.
+- `GET /health/live` is 200 while the process runs. `GET /health/ready` is 200 once the backend has
+  loaded, else 503.
+- `GET /v1/identity` returns `{model_id, model_revision, dimensions, preprocessing_hash}`.
+- `POST /v1/embeddings/query` takes `{"text": str}`. `POST /v1/embeddings/documents` takes
+  `{"texts": [str, ...]}`, 1 to 64 entries. A text is at most 100000 characters. Both return
+  `{"identity": {...}, "vectors": [[float, ...]]}` in input order.
+- **Errors** are `{"code": ...}` and never echo input: 401 `UNAUTHENTICATED`, 411, 413, 422
+  `EMBEDDING_INPUT_INVALID`, 502 `EMBEDDING_OUTPUT_INVALID`, 503 `EMBEDDING_UNAVAILABLE`.
+- **Client** (`adapters/embeddings/http.py`). 422 is `EmbeddingInputError`; 502 with that code is
+  `EmbeddingError`; every other failure, including timeouts, is `EmbeddingUnavailable` (search 503,
+  job retried). No client-side retry.
+
 ## Docling native parsing (MVP-018a)
 
 Implemented in `adapters/parsing/docling.py` (`DoclingDocumentParser`, an in-process class that

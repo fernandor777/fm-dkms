@@ -22,7 +22,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "infra" / "images.lock.json"
 DEV_PROJECT = "dkms-dev"
-BUILT_TARGETS = ("base", "api", "test", "s3dev", "worker", "test-ml")
+BUILT_TARGETS = ("base", "api", "test", "s3dev", "worker", "embedder", "test-ml")
 # Tesseract traineddata files that the worker image must provide (plan 3.3, MVP-004b).
 OCR_LANGS = ("eng", "spa", "osd")
 OCR_PACKAGES = (

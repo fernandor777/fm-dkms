@@ -80,9 +80,10 @@ adds the `s3dev` group. Every dependency sync uses `uv sync --frozen`. `make bui
 
 | Service (dev) | Host binding | Notes |
 |---|---|---|
-| `postgres` | `127.0.0.1:15432` | Named volume `dkms-dev-pgdata` (persistent). `pg_isready` healthcheck. |
+| `postgres` | `127.0.0.1:15432` | Named volume `dkms-dev-pgdata` (persistent). The name is the same for every project; a throwaway stack must set `DEV_PG_VOLUME`. `pg_isready` healthcheck. |
 | `s3dev` | `127.0.0.1:19000` | Moto in-memory state. **Not durable**: objects are lost when the container restarts. |
 | `storage-init` | none | One-shot. Idempotently creates `DKMS_S3_BUCKET` using `infra/storage_init.py` (boto3 from the lock). |
+| `embedder` | none | Profile `ml`. Loads BGE-M3 for the API and the worker (ADR 019). Healthy once the model has loaded. |
 | `api` | `127.0.0.1:18000` | Read-only root filesystem with tmpfs `/tmp`. Connects as the `dkms_runtime` role (`DKMS_DATABASE_URL`). Depends on healthy Postgres and S3 plus completed `storage-init`. Never runs migrations; see the migrations section below. |
 
 The test stack (`compose.test.yaml`) publishes no host ports. PostgreSQL data is on tmpfs,
@@ -100,7 +101,9 @@ prints the leaked project name and the manual cleanup command, and writes `teard
 | Command | Behaviour |
 |---|---|
 | `make build` | Builds the four targets, prints image IDs, runs `uv build`, checks `uv.lock` is unchanged. |
-| `make infra-up` | `docker compose up -d --wait`, then an explicit `storage-init` run. |
+| `make infra-up` | `docker compose up -d --wait`, then an explicit `storage-init` run. Keyword search only. |
+| `make infra-up-ml` | The same with profile `ml` (embedder, worker) and semantic search on. Needs `make build-ml` and `make models-fetch`. |
+| `make test-stack-ml` | Throwaway `compose.yaml` project with the real model: upload, index, semantic and hybrid search. |
 | `make infra-down` | `docker compose --profile ml stop`, so a running worker stops too. Keeps the volume and its data. Never `down -v` here. |
 | `make infra-smoke` | Runs `tests/integration` against the dev stack via `127.0.0.1` DSNs. |
 | `make test-integration` | `scripts/ci.sh`: disposable project, `pytest -m integration` in the test container. |

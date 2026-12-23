@@ -9,7 +9,7 @@ UV_RUN := $(UV) run --frozen
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap check test-unit infra-up infra-down infra-smoke migrate test-integration \
         test-e2e test-gateway test-s3-provider models-fetch models-verify test-ml test-ml-integration build build-ml test-ml-smoke demo verify seed-profiles \
-        wheel-smoke container-smoke repo-checks ci-local supply-chain
+        wheel-smoke container-smoke repo-checks ci-local supply-chain infra-up-ml test-stack-ml
 
 # Persistent dev stack (compose.yaml, project dkms-dev). Dev-only placeholders; override in the shell.
 DEV_COMPOSE := docker compose -p dkms-dev -f compose.yaml
@@ -51,6 +51,13 @@ ci-local: ## Quick pre-push gate: check, repo-checks, test-unit (stops on first 
 infra-up: ## Start persistent dev Postgres + S3 emulator, init bucket (MVP-004)
 	$(DEV_COMPOSE) up -d --wait
 	$(DEV_COMPOSE) run --rm storage-init
+
+infra-up-ml: ## Dev stack with the embedder service, worker and semantic search (needs build-ml, models-fetch)
+	DEV_SEMANTIC_ENABLED=true $(DEV_COMPOSE) --profile ml up -d --wait
+	$(DEV_COMPOSE) run --rm storage-init
+
+test-stack-ml: ## Semantic search through a throwaway compose.yaml stack with the real model
+	python3 scripts/stack_smoke.py
 
 infra-down: ## Stop the persistent dev stack; keeps volumes and data (MVP-004)
 	$(DEV_COMPOSE) --profile ml stop
@@ -125,9 +132,9 @@ build: ## Frozen Docker images (base api test s3dev) + wheel/sdist (MVP-004)
 	git diff --exit-code -- uv.lock
 	@echo "build: uv.lock unchanged"
 
-build-ml: ## Opt-in ML images: worker + test-ml (CPU torch, OCR packages; MVP-004b)
+build-ml: ## Opt-in ML images: worker + embedder + test-ml (CPU torch, OCR packages; MVP-004b)
 	@before=$$(sha256sum uv.lock | cut -d' ' -f1); \
-	for t in worker test-ml; do \
+	for t in worker embedder test-ml; do \
 	  docker build --target $$t -t dkms/$$t:dev . || exit 1; \
 	  echo "image dkms/$$t:dev $$(docker image inspect -f '{{.Id}}' dkms/$$t:dev)"; \
 	done; \

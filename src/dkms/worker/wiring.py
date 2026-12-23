@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 from dkms.adapters.embeddings.bge_m3 import provider_from_settings
 from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
+from dkms.adapters.embeddings.http import http_provider_from_settings
 from dkms.adapters.indexing.chunker import TokenAwareChunker
 from dkms.adapters.indexing.fake_tokenizer import FakeWordTokenizer
 from dkms.adapters.indexing.hf_tokenizer import load_tokenizer_from_settings
@@ -101,6 +102,8 @@ def build_embedder(settings: Settings) -> EmbeddingProvider:
             return FakeEmbeddingProvider(settings)
         except ValueError:
             raise WiringError("the fake embedding backend is not allowed here") from None
+    if settings.embedding_backend == "http":
+        return http_provider_from_settings(settings)
     try:
         return provider_from_settings(settings)
     except (ModelArtifactError, ManifestError):

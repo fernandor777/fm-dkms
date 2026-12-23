@@ -31,6 +31,7 @@ from pydantic import ValidationError
 
 from dkms.adapters.db.session import DatabaseNotConfiguredError, build_engine, build_sessionmaker
 from dkms.adapters.embeddings.bge_m3 import BgeM3EmbeddingProvider
+from dkms.adapters.embeddings.http import HttpEmbeddingProvider
 from dkms.adapters.temp_dirs import sweep_stale_temp_dirs
 from dkms.application.indexing_service import STAGE_DIR_PREFIX
 from dkms.application.job_gauges import MetricsSampler
@@ -43,6 +44,10 @@ from dkms.worker.process_hardening import HardeningError, harden_process
 from dkms.worker.scheduler import SHUTDOWN_DEADLINE_SECONDS, Scheduler
 from dkms.worker.subprocess_parser import PARSE_DIR_PREFIX
 from dkms.worker.wiring import WiringError, build_pipeline
+
+# Providers that must be ready before a job is claimed: the model in this process, or the
+# embedder service.
+LoadableEmbedder = BgeM3EmbeddingProvider | HttpEmbeddingProvider
 
 EXIT_OK: Final = 0
 EXIT_RUNTIME_ERROR: Final = 1
@@ -65,7 +70,7 @@ class SelectedHandler:
     """The job handler, plus the BGE-M3 provider that must be loaded before claiming (or None)."""
 
     handler: JobHandler
-    model: BgeM3EmbeddingProvider | None
+    model: LoadableEmbedder | None
 
 
 def make_worker_id() -> str:
@@ -109,16 +114,14 @@ def select_handler(
     mode = _test_seam_value(settings, TEST_HANDLER_ENV)
     if mode is None:
         components = build_pipeline(settings, unit_of_work=unit_of_work, queue=queue)
-        model = (
-            components.embedder if isinstance(components.embedder, BgeM3EmbeddingProvider) else None
-        )
+        model = components.embedder if isinstance(components.embedder, LoadableEmbedder) else None
         return SelectedHandler(handler=components.handler, model=model)
     if mode == "block":
         return SelectedHandler(handler=BlockingTestHandler(), model=None)
     raise _ConfigError(f"{TEST_HANDLER_ENV} has an unknown value")
 
 
-def load_embedding_model(provider: BgeM3EmbeddingProvider, timeout_seconds: float) -> bool:
+def load_embedding_model(provider: LoadableEmbedder, timeout_seconds: float) -> bool:
     """Load the model in a helper thread, waiting at most ``timeout_seconds``. True when loaded.
 
     On timeout or failure the caller must not claim jobs. The helper thread is a daemon, so a

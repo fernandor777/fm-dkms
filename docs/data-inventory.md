@@ -533,6 +533,10 @@ Local temporary storage is covered in section 8 (g). Nothing in the object store
 its database row except the original, which the upload path writes before the metadata commit by
 design (`upload_protocol.py:17`). Reconciliation covers it (`reconcile_service.py:509`).
 
+In transit (ADR 019, added after this audit): with `DKMS_EMBEDDING_BACKEND=http`, chunk text (worker)
+and query text (API) are sent to the internal embedder service. It holds them in memory for the call,
+writes nothing to disk and logs no text. The link has no TLS on the dev stack.
+
 ## 4. (c) Log and telemetry streams
 
 Every `logging` call in `src/dkms` was read (100 call sites; the grep output is in the scratch

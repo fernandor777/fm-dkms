@@ -93,10 +93,27 @@ def live() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _service_status(settings: Settings) -> str:
+    """One identity round trip to the embedder service (the query pool)."""
+    from dkms.adapters.embeddings.http import http_provider_from_settings
+    from dkms.ports.embeddings import EmbeddingUnavailable
+
+    provider = http_provider_from_settings(settings)
+    try:
+        provider.check(timeout=settings.readiness_timeout_seconds)
+    except EmbeddingUnavailable:
+        return UNAVAILABLE
+    finally:
+        provider.close()
+    return OK
+
+
 def models_status(settings: Settings) -> str:
     """Presence and size of the pinned embedding artifacts. Never hashes, loads or downloads."""
     if not settings.search_semantic_enabled or settings.embedding_backend == "fake":
         return DISABLED
+    if settings.embedding_backend == "http":
+        return _service_status(settings)
     from dkms.model_artifacts.manifest import ManifestError, default_model_dir, load_manifest
 
     if (

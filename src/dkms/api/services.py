@@ -438,6 +438,11 @@ def build_query_embedder(settings: Settings) -> EmbeddingProvider | None:
             return FakeEmbeddingProvider(settings)
         except ValueError:
             return None
+    if settings.embedding_backend == "http":
+        from dkms.adapters.embeddings.http import http_provider_from_settings
+
+        # No I/O here: an unreachable service makes each query fail with 503, and recover later.
+        return http_provider_from_settings(settings)
     try:
         from dkms.adapters.embeddings.bge_m3 import provider_from_settings
 

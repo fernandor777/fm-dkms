@@ -35,7 +35,7 @@ The recommended first deployment is deliberately small:
 - **One Python worker process** (same codebase) for OCR, extraction, chunking, embeddings, and index publication.
 - **One PostgreSQL database** with `pgvector` and full-text search.
 - **One S3-compatible object storage bucket** (or Azure Blob behind an adapter) for original binaries and derived structured artifacts.
-- **One locally hosted multilingual embedding model**, initially `BAAI/bge-m3` (1,024-dimensional dense vectors), loaded in worker processes and reused by a search-side embedding provider. For small deployments the same model server can service both paths; an in-process adapter is sufficient in development.
+- **One locally hosted multilingual embedding model**, initially `BAAI/bge-m3` (1,024-dimensional dense vectors), loaded in worker processes and reused by a search-side embedding provider. For small deployments the same model server can service both paths; an in-process adapter is sufficient in development. The Compose stack now runs that model server as the `embedder` service (ADR-019).
 
 **No Kafka, external vector DB, LLM gateway, or generic BPMN/document rules engine is required for Stage 1.** Those become optional or staged extensions. The architecture preserves data portability and keeps the RAG index derived from immutable originals.
 
@@ -2206,6 +2206,7 @@ The records live in `docs/adr/`. The founding decisions that v0.3.0 numbered ADR
 | 016 | Retry backoff | accepted |
 | 017 | Shutdown release | accepted |
 | 018 | OpenAPI completeness | accepted |
+| 019 | Embedder service | accepted |
 
 ADRs marked "proposed" for work that has shipped (001, 003, 004, 007, 012, 013) need their status confirmed.
 

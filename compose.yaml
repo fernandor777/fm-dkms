@@ -95,6 +95,11 @@ services:
       DKMS_S3_REGION: us-east-1
       DKMS_S3_ACCESS_KEY_ID: ${DEV_S3_ACCESS_KEY_ID:-CHANGE_ME}
       DKMS_S3_SECRET_ACCESS_KEY: ${DEV_S3_SECRET_ACCESS_KEY:-CHANGE_ME}
+      # Semantic search needs the embedder service (profile ml): `make infra-up-ml` turns it on.
+      DKMS_SEARCH_SEMANTIC_ENABLED: ${DEV_SEMANTIC_ENABLED:-false}
+      DKMS_EMBEDDING_BACKEND: http
+      DKMS_EMBEDDING_SERVICE_URL: http://embedder:8100
+      DKMS_EMBEDDING_SERVICE_TOKEN: ${DEV_EMBEDDER_TOKEN:-CHANGE_ME}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -134,12 +139,38 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # The one place the embedding model is loaded (ADR 019). Profile `ml`: needs `make build-ml`
+  # and `make models-fetch`. No published port; scale with `--scale embedder=N`.
+  embedder:
+    build:
+      context: .
+      target: embedder
+    image: dkms/embedder:dev
+    profiles: ["ml"]
+    environment:
+      DKMS_ENVIRONMENT: development
+      DKMS_EMBEDDER_BACKEND: bge_m3
+      DKMS_EMBEDDING_SERVICE_TOKEN: ${DEV_EMBEDDER_TOKEN:-CHANGE_ME}
+      DKMS_MODELS_DIR: /models/cache
+      DKMS_EMBEDDING_MANIFEST_PATH: /models/manifest.json
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 536870912
+      - ./models:/models:ro
+    restart: unless-stopped
+
   # Indexing worker (MVP-004b, wired in MVP-021c). Profile `ml`: not started by `make infra-up`.
   # Build with `make build-ml`; run with
   # `docker compose -p dkms-dev -f compose.yaml --profile ml up worker`.
-  # Runs `python -m dkms.worker` as the runtime role (dkms_runtime), never the migrator. It loads
-  # the pinned BGE-M3 weights and tokenizer from ./models (read-only, populated only by
-  # `make models-fetch`) before it claims any job; a missing or failed model exits non-zero.
+  # Runs `python -m dkms.worker` as the runtime role (dkms_runtime), never the migrator. It reads
+  # the tokenizer and parser models from ./models (read-only, populated only by `make models-fetch`)
+  # and waits for the embedder service before it claims any job; if that never answers it exits
+  # non-zero.
   # Original objects come from the same S3 emulator as the API.
   worker:
     build:
@@ -158,6 +189,9 @@ services:
       DKMS_S3_SECRET_ACCESS_KEY: ${DEV_S3_SECRET_ACCESS_KEY:-CHANGE_ME}
       DKMS_MODELS_DIR: /models/cache
       DKMS_EMBEDDING_MANIFEST_PATH: /models/manifest.json
+      DKMS_EMBEDDING_BACKEND: http
+      DKMS_EMBEDDING_SERVICE_URL: http://embedder:8100
+      DKMS_EMBEDDING_SERVICE_TOKEN: ${DEV_EMBEDDER_TOKEN:-CHANGE_ME}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -176,6 +210,8 @@ services:
         condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
+      embedder:
+        condition: service_healthy
     # The worker exits (code 0) after abandoning a job and relies on being restarted.
     restart: unless-stopped
     # Longer than the 30 s shutdown deadline, so an interrupted job is released, not killed.
@@ -183,4 +219,5 @@ services:
 
 volumes:
   pgdata:
-    name: dkms-dev-pgdata
+    # Fixed name, shared by every project name: a throwaway stack must override it (stack_smoke).
+    name: ${DEV_PG_VOLUME:-dkms-dev-pgdata}

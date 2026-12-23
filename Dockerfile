@@ -141,6 +141,23 @@ ENV HOME=/tmp \
 USER dkms
 CMD ["python", "-m", "dkms.worker"]
 
+# Embedder service (ADR 019): the `ml` extra without the OCR packages. Weights come from the
+# read-only /models mount; only the manifest is in the image.
+FROM base AS embedder
+COPY src ./src
+COPY models/manifest.json ./models/manifest.json
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-editable --extra ml
+ENV HOME=/tmp \
+    HF_HOME=/models/huggingface \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1
+USER dkms
+EXPOSE 8100
+HEALTHCHECK --interval=10s --timeout=3s --start-period=600s --start-interval=3s --retries=5 \
+  CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/health/ready', timeout=2).status == 200 else 1)"]
+CMD ["uvicorn", "--factory", "dkms.embedder.app:create_app", "--host", "0.0.0.0", "--port", "8100", "--log-config", "/app/src/dkms/telemetry/uvicorn_log_config.json"]
+
 # ML test runner: worker image + dev group + tests. Only `pytest -m ml`; real ML tests arrive
 # in MVP-020/031. Built on the worker stage so the ML wheels are installed once.
 FROM worker AS test-ml

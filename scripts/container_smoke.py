@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """MVP-032c container smoke: inspect already-built images and the Compose files (stdlib only).
 
-Does not build anything. Requires dkms/api:dev and dkms/s3dev:dev; dkms/worker:dev is checked
+Does not build anything. Requires dkms/api:dev and dkms/s3dev:dev; dkms/worker:dev and dkms/embedder:dev are checked
 when it exists and reported as not checked otherwise. Exit codes: 0 all checks passed, 1 at
 least one check failed, 2 a required image or tool is missing (nothing was checked).
 
@@ -107,6 +107,7 @@ IMAGES = [
     ImageSpec("dkms/api:dev", "api", True, None, None, True, True),
     ImageSpec("dkms/s3dev:dev", "s3dev", True, "s3dev", None, False, False),
     ImageSpec("dkms/worker:dev", "worker", False, None, "ml", True, False),
+    ImageSpec("dkms/embedder:dev", "embedder", False, None, "ml", True, True),
 ]
 
 
