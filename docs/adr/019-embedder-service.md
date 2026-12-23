@@ -78,7 +78,7 @@ decision, its own ADR, secrets handling, rate limits and a way to pin the remote
 - Replicas are stateless (`--scale embedder=N`), each holding its own copy of the model. Compose only
   spreads requests by name resolution; real load balancing is the platform's.
 - Traffic between the services carries document text without TLS, as the rest of the dev stack does
-  (DKMS-018).
+  (DKMS-019; deferred to a later sprint).
 - The worker image still has the `ml` extra, for parsing and the tokenizer.
 - The supply-chain reports (`scripts/supply_chain.sh`) do not cover the `embedder` image yet. Its
   Python packages are the worker's.

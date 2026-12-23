@@ -809,7 +809,7 @@ Driver: Sonnet 5.6, which also wrote the change (the named worker is not availab
 Change: semantic and hybrid search answered 503 on the dev stack (API image without the model). The model now runs in an `embedder` service with a backend registry; API and worker call it over HTTP. New target `embedder`, `make infra-up-ml`, `make test-stack-ml`. `compose.yaml`: volume name overridable (DEV_PG_VOLUME); plain `infra-up` is keyword-only.
 Evidence: scripts/stack_smoke.py failed with 503 before the change and passes after; two replicas each served queries; real-model vectors through the service against in-process: min cosine 0.9999999, max element difference 3e-7. make ci-local, test-integration (1200 passed), test-e2e, test-gateway, test-ml-integration, container-smoke pass.
 Not run: test-ml, eval-ml, supply-chain, s3-provider, lock_images.
-Open: supply-chain reports omit the embedder image; no TLS between services (DKMS-018); other backends are a seam only.
+Open: supply-chain reports omit the embedder image; no TLS between services (DKMS-019, deferred to a later sprint by the owner); other backends are a seam only.
 
 Issue: embedder service review fixes (2026-12-23) — Status: ACCEPTED
 Driver: Sonnet 5.6. Review of 9219d17 by an Opus 5.6 subagent.
