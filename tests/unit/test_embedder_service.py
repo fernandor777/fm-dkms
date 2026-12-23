@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Iterator, Sequence
@@ -12,7 +13,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dkms.adapters.embeddings.fake import FakeEmbeddingProvider
-from dkms.adapters.embeddings.http import HttpEmbeddingProvider, ServiceModelMismatch
+from dkms.adapters.embeddings.http import (
+    HttpEmbeddingProvider,
+    ServiceModelMismatch,
+    ServiceTokenRejected,
+)
 from dkms.config import (
     EMBEDDING_MODEL_ID,
     EMBEDDING_MODEL_REVISION,
@@ -144,6 +149,54 @@ def test_identity_is_read_without_a_second_request(service: TestClient) -> None:
 def test_a_missing_or_wrong_token_is_refused(service: TestClient, token: str | None) -> None:
     with pytest.raises(EmbeddingUnavailable):
         _provider(service, token=token).embed_query("cerca")
+
+
+def test_a_wrong_token_fails_the_worker_startup_without_waiting(
+    service: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_wait(seconds: float) -> None:
+        raise AssertionError("a rejected token must not be polled")
+
+    provider = _provider(service, token="wrong")
+    monkeypatch.setattr(time, "sleep", no_wait)
+
+    with pytest.raises(ServiceTokenRejected):
+        provider.load()
+
+
+def test_the_worker_logs_once_when_claiming_stops_and_resumes(
+    service: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    identity = service.get("/v1/identity", headers={"Authorization": f"Bearer {TOKEN}"}).json()
+    answers = iter((200, 503, 503, 401, 401, 200, 200, 503))
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        status = next(answers)
+        return httpx.Response(status, json=identity if status == 200 else {})
+
+    provider = HttpEmbeddingProvider(
+        query_url="http://embedder",
+        document_url="http://embedder",
+        token=TOKEN,
+        model_id=EMBEDDING_MODEL_ID,
+        model_revision=EMBEDDING_MODEL_REVISION,
+        query_timeout_seconds=5,
+        request_timeout_seconds=5,
+        load_timeout_seconds=0.05,
+        transport=httpx.MockTransport(respond),
+        allow_fake=True,
+    )
+    caplog.set_level(logging.INFO, logger="dkms.embeddings.http")
+
+    seen = [provider.documents_available() for _ in range(8)]
+
+    assert seen == [True, False, False, False, False, True, True, False]
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ("WARNING", "no jobs are claimed: embedding service returned 503"),
+        ("ERROR", "no jobs are claimed: embedding service returned 401"),
+        ("INFO", "embedding service is usable again; claiming jobs"),
+        ("WARNING", "no jobs are claimed: embedding service returned 503"),
+    ]
 
 
 def test_another_model_revision_is_refused(service: TestClient) -> None:

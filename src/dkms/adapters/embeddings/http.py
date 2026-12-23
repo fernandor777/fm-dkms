@@ -44,6 +44,10 @@ class ServiceModelMismatch(EmbeddingUnavailable):
     """The service runs another model than this process is configured for."""
 
 
+class ServiceTokenRejected(EmbeddingUnavailable):
+    """The service refuses this process's token (401)."""
+
+
 @dataclass(frozen=True)
 class ServiceIdentity:
     backend: str
@@ -83,6 +87,8 @@ class HttpEmbeddingProvider:
         # httpx logs one INFO line per request.
         logging.getLogger("httpx").setLevel(logging.WARNING)
         self._identity: ServiceIdentity | None = None
+        # Why the worker is not claiming jobs, or None while it is.
+        self._unavailable_reason: str | None = None
         headers = {} if token is None else {"Authorization": f"Bearer {token}"}
         # No kept-alive connections: each request resolves the name again, so several replicas
         # behind one DNS name all get work. No proxy settings from the environment.
@@ -122,25 +128,40 @@ class HttpEmbeddingProvider:
             try:
                 self.check(self._document_url, timeout=self._query_timeout)
                 return
-            except ServiceModelMismatch:
-                raise
+            except (ServiceModelMismatch, ServiceTokenRejected):
+                raise  # a configuration error: waiting does not fix it
             except EmbeddingUnavailable:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(self._poll_seconds)
 
     def documents_available(self) -> bool:
-        """Whether the document service can take work now (the worker asks before claiming)."""
+        """Whether the document service can take work now (the worker asks before claiming).
+
+        The worker asks about once a second, so only changes are logged: one line when claiming
+        stops (and another if the reason changes), one when it resumes.
+        """
         try:
-            self.check(self._document_url, timeout=self._query_timeout)
-        except EmbeddingUnavailable:
+            self.check(self._document_url, timeout=self._query_timeout, log_failure=False)
+        except EmbeddingUnavailable as exc:
+            reason = str(exc)  # a status code or an exception type, never request or response text
+            if reason != self._unavailable_reason:
+                misconfigured = isinstance(exc, ServiceModelMismatch | ServiceTokenRejected)
+                level = logging.ERROR if misconfigured else logging.WARNING
+                logger.log(level, "no jobs are claimed: %s", reason)
+                self._unavailable_reason = reason
             return False
+        if self._unavailable_reason is not None:
+            logger.info("embedding service is usable again; claiming jobs")
+            self._unavailable_reason = None
         return True
 
-    def check(self, url: str | None = None, *, timeout: float) -> None:
+    def check(self, url: str | None = None, *, timeout: float, log_failure: bool = True) -> None:
         """One identity round trip. Raises :class:`EmbeddingUnavailable` when not usable."""
-        body = self._send("GET", url or self._query_url, IDENTITY_PATH, None, timeout)
-        self._identity = self._parse_identity(body)
+        body = self._send(
+            "GET", url or self._query_url, IDENTITY_PATH, None, timeout, log_failure=log_failure
+        )
+        self._identity = self._parse_identity(body, log_failure=log_failure)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
@@ -182,6 +203,8 @@ class HttpEmbeddingProvider:
         path: str,
         payload: Mapping[str, Any] | None,
         timeout: float,
+        *,
+        log_failure: bool = True,
     ) -> Mapping[str, Any]:
         try:
             response = self._client.request(method, base_url + path, json=payload, timeout=timeout)
@@ -196,10 +219,15 @@ class HttpEmbeddingProvider:
             raise EmbeddingInputError("embedding service rejected the input")
         if response.status_code == 502 and body.get("code") == OUTPUT_INVALID_CODE:
             raise EmbeddingError("embedding service produced invalid vectors")
-        logger.warning("embedding service returned status=%s", response.status_code)
+        if log_failure:
+            logger.warning("embedding service returned status=%s", response.status_code)
+        if response.status_code == 401:
+            raise ServiceTokenRejected("embedding service returned 401")
         raise EmbeddingUnavailable(f"embedding service returned {response.status_code}")
 
-    def _parse_identity(self, body: Mapping[str, Any]) -> ServiceIdentity:
+    def _parse_identity(
+        self, body: Mapping[str, Any], *, log_failure: bool = True
+    ) -> ServiceIdentity:
         try:
             identity = ServiceIdentity(
                 backend=str(body["backend"]),
@@ -211,10 +239,12 @@ class HttpEmbeddingProvider:
         except (KeyError, TypeError, ValueError):
             raise EmbeddingUnavailable("embedding service returned no identity") from None
         if identity.backend == "fake" and not self._allow_fake:
-            logger.error("embedding service runs the fake backend")
+            if log_failure:
+                logger.error("embedding service runs the fake backend")
             raise ServiceModelMismatch("embedding service runs the fake backend")
         if (identity.model_id, identity.model_revision) != self._expected:
-            logger.error("embedding service runs another model than the configured one")
+            if log_failure:
+                logger.error("embedding service runs another model than the configured one")
             raise ServiceModelMismatch("embedding service model differs from the configuration")
         if identity.dimensions != EMBEDDING_DIMENSIONS:  # the vector column is fixed
             raise ServiceModelMismatch("embedding service dimensions differ from the database")

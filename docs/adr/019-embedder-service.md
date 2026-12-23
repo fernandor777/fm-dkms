@@ -35,6 +35,8 @@ semantic search through the shipped images.
   embedder outage does not take reads, uploads and keyword search out of rotation. This changes ADR
   011's rule for this one check.
 - **Worker.** It retries a batch for about two minutes, and claims no job while the service is down.
+  It logs the reason once when it stops claiming (again if the reason changes) and once when it
+  resumes. A rejected token or another model at startup makes it exit at once.
 - **Load failure.** The service exits non-zero.
 - **Fake backend.** It declares the real model's identity, so every response names the backend and
   clients refuse `fake` outside `DKMS_ENVIRONMENT=test`.

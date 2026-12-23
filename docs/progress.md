@@ -819,3 +819,8 @@ Open (from the review): the API's profile check reads the cached identity, not t
 Issue: embedder document batch size (2026-12-23) — Status: ACCEPTED
 Change: new DKMS_EMBEDDER_DOCUMENT_BATCH_SIZE, default 1 (was a fixed 4). Query wait with three indexing clients: median 2.9 s to 0.6 s, max 3.5 s to 1.2 s (ADR 019).
 Validation: make ci-local, stack smoke, real-model vector comparison. Not rerun: integration, e2e, gateway, ML integration (they do not run the embedder service).
+
+Issue: embedder misconfiguration diagnosis (2026-12-23) — Status: ACCEPTED (not independently reviewed)
+Driver: Sonnet 5.6, which also wrote the change.
+Change: a rejected token (401) at worker startup exits at once, like a wrong model. While idle, the worker logs why it stops claiming jobs once (again if the reason changes) and once when it resumes. Jobs wait as before.
+Validation: make ci-local. Not rerun: integration, e2e, gateway, ML integration, stack smoke.

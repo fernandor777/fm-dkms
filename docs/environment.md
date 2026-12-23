@@ -157,7 +157,8 @@ extra. Torch on Linux is CPU-only (`docs/adr/002-cpu-torch.md`).
   same S3 emulator as the API. It depends on healthy Postgres and S3, completed `storage-init` and
   `migrate`, and it never migrates. Before claiming any job it waits for the `embedder` service
   (ADR 019) for `DKMS_EMBEDDING_LOAD_TIMEOUT_SECONDS` (default 600) and exits non-zero if it does not
-  answer. Later it claims nothing while the service is down. The `embedder` loads the pinned BGE-M3
+  answer, and at once if the service rejects its token or runs another model. Later it claims
+  nothing while the service is down or unusable. The `embedder` loads the pinned BGE-M3
   model from `/models` and exits non-zero if it cannot. Start both with `make infra-up-ml` after
   `make build-ml`.
 - `make test-ml-smoke` runs the container smoke (Tesseract languages, CPU torch, offline imports,
