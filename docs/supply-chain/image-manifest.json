@@ -1,33 +1,68 @@
 {
-  "generated_at": "20261109T050941Z",
-  "git_commit": "0aa0a2eaf6d2a22fc1894e9aaf444bc0351b0d60",
+  "generated_at": "20261223T133827Z",
+  "git_commit": "4e817afb43e94431b1aa3ebdb5f56d2eeed4abff",
   "git_worktree_dirty": true,
   "images": {
     "dkms-api": {
       "base_image": "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e",
       "base_image_source": "Dockerfile ARG PYTHON_IMAGE",
-      "created": "2026-11-08T23:01:30.202866043-05:00",
-      "git_commit": "0aa0a2eaf6d2a22fc1894e9aaf444bc0351b0d60",
+      "created": "2026-12-23T08:31:36.85067607-05:00",
+      "git_commit": "4e817afb43e94431b1aa3ebdb5f56d2eeed4abff",
       "git_worktree_dirty": true,
       "grype_severity_counts": {
-        "Critical": 12,
-        "High": 76,
-        "Low": 22,
-        "Medium": 133,
-        "Negligible": 86
+        "Critical": 14,
+        "High": 130,
+        "Low": 34,
+        "Medium": 240,
+        "Negligible": 91,
+        "Unknown": 2
       },
-      "image_id": "sha256:900c27544613e4ca283ca9aa436d7bdf6bbd77987f9e971c050f8b84eadb870e",
+      "image_id": "sha256:138d42130f2c85583a41804febdab86540b63df8fea2bd6800b8d76409b408b5",
       "reference": "dkms/api:dev",
-      "repo_digests": [],
-      "sbom_bytes": 419331,
+      "repo_digests": [
+        "dkms/api@sha256:138d42130f2c85583a41804febdab86540b63df8fea2bd6800b8d76409b408b5"
+      ],
+      "sbom_bytes": 419254,
       "sbom_components": 4561,
       "sbom_file": "sbom/dkms-api.cdx.json.gz",
-      "sbom_sha256": "cb0390c11f1e0fe36024c7cee2067ccc78d676e634e256c2515aa5e0ddd163d9",
-      "size_bytes": 272583866,
+      "sbom_sha256": "cda9fce7060e643993b56a341c3ecece0b5566374e9c08a0ada3bc44f8929f12",
+      "size_bytes": 106506769,
       "tool_versions": {
         "grype": "0.121.2",
-        "grype_db_built": "2026-11-08T06:19:57Z",
-        "grype_db_schema": "v6.1.10",
+        "grype_db_built": "2026-12-23T06:20:21Z",
+        "grype_db_schema": "v6.1.11",
+        "syft": "1.57.0"
+      },
+      "uv_lock_sha256": "db3c630ff17b0aa7949b3cb7de73002fec0a6db912f0cd5592c081436bc8b9be"
+    },
+    "dkms-embedder": {
+      "base_image": "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e",
+      "base_image_source": "Dockerfile ARG PYTHON_IMAGE",
+      "created": "2026-12-23T08:36:41.449133445-05:00",
+      "git_commit": "4e817afb43e94431b1aa3ebdb5f56d2eeed4abff",
+      "git_worktree_dirty": true,
+      "grype_severity_counts": {
+        "Critical": 16,
+        "High": 206,
+        "Low": 68,
+        "Medium": 397,
+        "Negligible": 91,
+        "Unknown": 2
+      },
+      "image_id": "sha256:b247edc518698fe8b0315d1a3792e7acdb9b1b4cc2f9554fd15de9f858375365",
+      "reference": "dkms/embedder:dev",
+      "repo_digests": [
+        "dkms/embedder@sha256:b247edc518698fe8b0315d1a3792e7acdb9b1b4cc2f9554fd15de9f858375365"
+      ],
+      "sbom_bytes": 470090,
+      "sbom_components": 4946,
+      "sbom_file": "sbom/dkms-embedder.cdx.json.gz",
+      "sbom_sha256": "e16b5e60f9c8b1f9df3d6e801fdcd7d7bfc561672206a9efb0b781269dfb74e9",
+      "size_bytes": 663928630,
+      "tool_versions": {
+        "grype": "0.121.2",
+        "grype_db_built": "2026-12-23T06:20:21Z",
+        "grype_db_schema": "v6.1.11",
         "syft": "1.57.0"
       },
       "uv_lock_sha256": "db3c630ff17b0aa7949b3cb7de73002fec0a6db912f0cd5592c081436bc8b9be"
@@ -35,28 +70,31 @@
     "dkms-s3dev": {
       "base_image": "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e",
       "base_image_source": "Dockerfile ARG PYTHON_IMAGE",
-      "created": "2026-11-08T23:01:39.741069704-05:00",
-      "git_commit": "0aa0a2eaf6d2a22fc1894e9aaf444bc0351b0d60",
+      "created": "2026-12-23T08:31:58.712614977-05:00",
+      "git_commit": "4e817afb43e94431b1aa3ebdb5f56d2eeed4abff",
       "git_worktree_dirty": true,
       "grype_severity_counts": {
-        "Critical": 12,
-        "High": 76,
-        "Low": 22,
-        "Medium": 133,
-        "Negligible": 86
+        "Critical": 14,
+        "High": 130,
+        "Low": 34,
+        "Medium": 240,
+        "Negligible": 91,
+        "Unknown": 2
       },
-      "image_id": "sha256:38c94123f3da4556c2983a830694dcb93536e5fc0da3b7c2e110fd9b4ba137d3",
+      "image_id": "sha256:b27242b4858844b5d94073fea2810d7c274cd2dbdf60f94979e7e0568950bb83",
       "reference": "dkms/s3dev:dev",
-      "repo_digests": [],
-      "sbom_bytes": 440425,
+      "repo_digests": [
+        "dkms/s3dev@sha256:b27242b4858844b5d94073fea2810d7c274cd2dbdf60f94979e7e0568950bb83"
+      ],
+      "sbom_bytes": 440319,
       "sbom_components": 4706,
       "sbom_file": "sbom/dkms-s3dev.cdx.json.gz",
-      "sbom_sha256": "c20e3006bb30c4198947dafd312fbb3aac358cc6a4643c01f12039959f750073",
-      "size_bytes": 470303376,
+      "sbom_sha256": "1d9d29a9ee3d44068128b8ed6e391f07ba26bdc4d4f1c40fee6672713b63cac7",
+      "size_bytes": 160599267,
       "tool_versions": {
         "grype": "0.121.2",
-        "grype_db_built": "2026-11-08T06:19:57Z",
-        "grype_db_schema": "v6.1.10",
+        "grype_db_built": "2026-12-23T06:20:21Z",
+        "grype_db_schema": "v6.1.11",
         "syft": "1.57.0"
       },
       "uv_lock_sha256": "db3c630ff17b0aa7949b3cb7de73002fec0a6db912f0cd5592c081436bc8b9be"
@@ -64,29 +102,31 @@
     "dkms-worker": {
       "base_image": "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e",
       "base_image_source": "Dockerfile ARG PYTHON_IMAGE",
-      "created": "2026-11-08T23:34:09.595771368-05:00",
-      "git_commit": "0aa0a2eaf6d2a22fc1894e9aaf444bc0351b0d60",
+      "created": "2026-12-23T08:34:15.036337502-05:00",
+      "git_commit": "4e817afb43e94431b1aa3ebdb5f56d2eeed4abff",
       "git_worktree_dirty": true,
       "grype_severity_counts": {
-        "Critical": 24,
-        "High": 160,
-        "Low": 30,
-        "Medium": 200,
-        "Negligible": 150,
-        "Unknown": 2
+        "Critical": 29,
+        "High": 276,
+        "Low": 78,
+        "Medium": 465,
+        "Negligible": 160,
+        "Unknown": 4
       },
-      "image_id": "sha256:e232ccb9ab7a43be3c5ffffa751baf49bbd2e723bc43032f319b2214e30b5459",
+      "image_id": "sha256:bcd53db17511d90981840a31e99505f2762120667639c2dcfee5ea506f964c5f",
       "reference": "dkms/worker:dev",
-      "repo_digests": [],
-      "sbom_bytes": 524363,
+      "repo_digests": [
+        "dkms/worker@sha256:bcd53db17511d90981840a31e99505f2762120667639c2dcfee5ea506f964c5f"
+      ],
+      "sbom_bytes": 524350,
       "sbom_components": 5529,
       "sbom_file": "sbom/dkms-worker.cdx.json.gz",
-      "sbom_sha256": "7c52e42126104beb42a4a2ca1dc3241935c843fa6dc49fc89ea819bd51976f2f",
-      "size_bytes": 2146228735,
+      "sbom_sha256": "d2f7f88321ade60d7e0018e558c97bbdf13841157038bf7794ecc5bf6a5be902",
+      "size_bytes": 702708670,
       "tool_versions": {
         "grype": "0.121.2",
-        "grype_db_built": "2026-11-08T06:19:57Z",
-        "grype_db_schema": "v6.1.10",
+        "grype_db_built": "2026-12-23T06:20:21Z",
+        "grype_db_schema": "v6.1.11",
         "syft": "1.57.0"
       },
       "uv_lock_sha256": "db3c630ff17b0aa7949b3cb7de73002fec0a6db912f0cd5592c081436bc8b9be"
@@ -95,16 +135,16 @@
       "base_image": null,
       "base_image_source": "external pinned image",
       "created": "2026-02-23T01:48:43.165425366Z",
-      "git_commit": "0aa0a2eaf6d2a22fc1894e9aaf444bc0351b0d60",
+      "git_commit": "4e817afb43e94431b1aa3ebdb5f56d2eeed4abff",
       "git_worktree_dirty": true,
       "grype_severity_counts": {
-        "Critical": 46,
-        "High": 166,
-        "Low": 13,
-        "Medium": 91,
+        "Critical": 53,
+        "High": 210,
+        "Low": 16,
+        "Medium": 118,
         "Unknown": 3
       },
-      "image_id": "sha256:fdfb0ecd79afbb90c47e2af4ba2d9599b05301c4956b560b832c1f1e3d7c2993",
+      "image_id": "sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8",
       "reference": "nginxinc/nginx-unprivileged:1.28-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8",
       "repo_digests": [
         "nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8"
@@ -112,12 +152,12 @@
       "sbom_bytes": 490287,
       "sbom_components": 1311,
       "sbom_file": "sbom/nginx-gateway.cdx.json",
-      "sbom_sha256": "fb19ecb3d0faedb251ee081b152883e5471a9ec9af69bbedd2e90f9cccd370c2",
-      "size_bytes": 53927296,
+      "sbom_sha256": "d07a4f901b96e5a2fd544106e912a4457e49c8eae2e2ff82c8c4b90844494e0c",
+      "size_bytes": 23049083,
       "tool_versions": {
         "grype": "0.121.2",
-        "grype_db_built": "2026-11-08T06:19:57Z",
-        "grype_db_schema": "v6.1.10",
+        "grype_db_built": "2026-12-23T06:20:21Z",
+        "grype_db_schema": "v6.1.11",
         "syft": "1.57.0"
       },
       "uv_lock_sha256": "db3c630ff17b0aa7949b3cb7de73002fec0a6db912f0cd5592c081436bc8b9be"
@@ -126,16 +166,16 @@
       "base_image": null,
       "base_image_source": "external pinned image",
       "created": "2026-10-31T10:01:32.074152718Z",
-      "git_commit": "0aa0a2eaf6d2a22fc1894e9aaf444bc0351b0d60",
+      "git_commit": "4e817afb43e94431b1aa3ebdb5f56d2eeed4abff",
       "git_worktree_dirty": true,
       "grype_severity_counts": {
-        "Critical": 9,
-        "High": 115,
-        "Low": 44,
-        "Medium": 161,
-        "Negligible": 124
+        "Critical": 17,
+        "High": 181,
+        "Low": 66,
+        "Medium": 291,
+        "Negligible": 132
       },
-      "image_id": "sha256:31c6867f8fd38f4b75885aeb954d43cd4c2be714659d72b0dc4ae55bdcd9e967",
+      "image_id": "sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f",
       "reference": "pgvector/pgvector:0.8.7-pg16-bookworm@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f",
       "repo_digests": [
         "pgvector/pgvector@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f"
@@ -143,12 +183,12 @@
       "sbom_bytes": 674303,
       "sbom_components": 7721,
       "sbom_file": "sbom/postgres-pgvector.cdx.json.gz",
-      "sbom_sha256": "722e17aee83a85b4bc381f8ace079314f6d803ccc5de13895886a30faae7f544",
-      "size_bytes": 438546403,
+      "sbom_sha256": "89187953a831c583dcc3599250538455c674aa0b3350cb03d6ead850b5c1f846",
+      "size_bytes": 156219717,
       "tool_versions": {
         "grype": "0.121.2",
-        "grype_db_built": "2026-11-08T06:19:57Z",
-        "grype_db_schema": "v6.1.10",
+        "grype_db_built": "2026-12-23T06:20:21Z",
+        "grype_db_schema": "v6.1.11",
         "syft": "1.57.0"
       },
       "uv_lock_sha256": "db3c630ff17b0aa7949b3cb7de73002fec0a6db912f0cd5592c081436bc8b9be"
@@ -157,8 +197,8 @@
   "schema": "dkms.supply-chain.image-manifest.v1",
   "tools": {
     "grype": {
-      "db_built": "2026-11-08T06:19:57Z",
-      "db_schema": "v6.1.10",
+      "db_built": "2026-12-23T06:20:21Z",
+      "db_schema": "v6.1.11",
       "image": "ghcr.io/anchore/grype@sha256:6a36234da13f9faa327306ac0b3dab3405cfa2b4eb20c8f904125a8707863913",
       "version": "0.121.2"
     },

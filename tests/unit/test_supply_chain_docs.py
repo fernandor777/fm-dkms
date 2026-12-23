@@ -24,6 +24,7 @@ EXPECTED_IMAGES = {
     "dkms-api",
     "dkms-s3dev",
     "dkms-worker",
+    "dkms-embedder",
     "nginx-gateway",
     "postgres-pgvector",
 }

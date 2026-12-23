@@ -824,3 +824,9 @@ Issue: embedder misconfiguration diagnosis (2026-12-23) — Status: ACCEPTED (no
 Driver: Sonnet 5.6, which also wrote the change.
 Change: a rejected token (401) at worker startup exits at once, like a wrong model. While idle, the worker logs why it stops claiming jobs once (again if the reason changes) and once when it resumes. Jobs wait as before.
 Validation: make ci-local. Not rerun: integration, e2e, gateway, ML integration, stack smoke.
+
+## 2026-12-23: supply-chain evidence covers the embedder image
+
+Done: `scripts/supply_chain.sh` scans `dkms/embedder:dev` (4e817af); images rebuilt, `make supply-chain` rerun, triage updated.
+Found: the embedder adds no record over the worker. New since 2026-11-09: more Debian and bundled-ffmpeg records, `transformers` 5.22.1 GHSA-p9cj-vqc4-6qf6 (High, fixed in 5.25.0).
+Open: driver review of the triage rows marked Proposed; Python base image and nginx digest updates (required before pilot use).

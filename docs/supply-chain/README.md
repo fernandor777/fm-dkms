@@ -14,7 +14,7 @@ this project builds and runs. This is evidence for triage. It is not a security 
 | `triage.md` | Driver triage of the scan and license review: what must be fixed before pilot use, what is accepted and why. |
 
 Images covered: `dkms-api` (`dkms/api:dev`), `dkms-s3dev` (`dkms/s3dev:dev`), `dkms-worker`
-(`dkms/worker:dev`), `nginx-gateway` (the nginx-unprivileged image pinned in `compose.test.yaml`),
+(`dkms/worker:dev`), `dkms-embedder` (`dkms/embedder:dev`), `nginx-gateway` (the nginx-unprivileged image pinned in `compose.test.yaml`),
 and `postgres-pgvector` (the pgvector image pinned in `compose.yaml`). The external references are
 read from the Compose files, not copied here.
 
@@ -24,8 +24,8 @@ versions and the Grype DB build date used for a scan are recorded in `advisories
 
 ## How to regenerate
 
-Prerequisites: Docker, and the three `dkms/*:dev` images already built (`make build` for api and
-s3dev, `make build-ml` for worker). The script never builds images. Network is needed for the
+Prerequisites: Docker, and the four `dkms/*:dev` images already built (`make build` for api and
+s3dev, `make build-ml` for worker and embedder). The script never builds images. Network is needed for the
 image pulls and the Grype vulnerability DB download.
 
 ```bash

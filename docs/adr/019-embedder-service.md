@@ -82,5 +82,5 @@ decision, its own ADR, secrets handling, rate limits and a way to pin the remote
 - Traffic between the services carries document text without TLS, as the rest of the dev stack does
   (DKMS-019; deferred to a later sprint).
 - The worker image still has the `ml` extra, for parsing and the tokenizer.
-- The supply-chain reports (`scripts/supply_chain.sh`) do not cover the `embedder` image yet. Its
-  Python packages are the worker's.
+- The supply-chain reports cover the `embedder` image. Its packages are a subset of the worker's;
+  `docs/supply-chain/triage.md` records the difference in exposure.
