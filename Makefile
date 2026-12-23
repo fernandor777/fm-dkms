@@ -178,7 +178,7 @@ container-smoke: ## Image lock/hardening and Compose hardening smoke on built im
 	python3 scripts/container_smoke.py
 
 # MVP-032e: SBOM, Grype advisory scan, license summary and image manifest. Not part of check/verify.
-# Needs built dkms/api:dev, dkms/s3dev:dev, dkms/worker:dev and network for the Grype DB download.
+# Needs built dkms/{api,s3dev,worker,embedder}:dev and network for the Grype DB download.
 supply-chain: ## SBOM + advisory scan + license summary + image manifest (MVP-032e; network; not in check)
 	scripts/supply_chain.sh
 

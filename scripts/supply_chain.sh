@@ -7,8 +7,8 @@
 #   Raw heavy outputs (image tarballs, full SBOMs, Grype JSON, Grype DB) go to
 #   .ci-logs/supply-chain-<UTC timestamp>/ and are not committed.
 #
-# Requires dkms/api:dev, dkms/s3dev:dev and dkms/worker:dev to be built already (this script never
-# builds). Exit codes: 0 success, 1 a step failed, 2 a required image or docker is missing.
+# Requires dkms/api:dev, dkms/s3dev:dev, dkms/worker:dev and dkms/embedder:dev to be built already
+# (this script never builds). Exit codes: 0 success, 1 a step failed, 2 a required image or docker is missing.
 #
 # Scanning runs Syft and Grype as hardened containers on `docker save` tarballs mounted read-only.
 # The Docker socket is never mounted. Only the Grype vulnerability DB download uses the network.
@@ -47,10 +47,10 @@ OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
 command -v docker >/dev/null 2>&1 || { echo "error: docker not found" >&2; exit 2; }
 
-DKMS_IMAGES=(dkms/api:dev dkms/s3dev:dev dkms/worker:dev)
+DKMS_IMAGES=(dkms/api:dev dkms/s3dev:dev dkms/worker:dev dkms/embedder:dev)
 for img in "${DKMS_IMAGES[@]}"; do
   if ! docker image inspect "$img" >/dev/null 2>&1; then
-    echo "error: image $img is not built. Run 'make build' (api, s3dev) and 'make build-ml' (worker) first; this script does not build." >&2
+    echo "error: image $img is not built. Run 'make build' (api, s3dev) and 'make build-ml' (worker, embedder) first; this script does not build." >&2
     exit 2
   fi
 done
@@ -79,6 +79,7 @@ TARGETS=(
   "dkms-api|dkms/api:dev"
   "dkms-s3dev|dkms/s3dev:dev"
   "dkms-worker|dkms/worker:dev"
+  "dkms-embedder|dkms/embedder:dev"
   "nginx-gateway|${NGINX_REF}"
   "postgres-pgvector|${PG_REF}"
 )
