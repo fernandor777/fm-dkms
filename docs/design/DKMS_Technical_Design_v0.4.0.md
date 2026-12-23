@@ -328,6 +328,7 @@ Settings are read from `DKMS_`-prefixed environment variables. `docs/environment
 | `DKMS_EMBEDDING_SERVICE_TOKEN` | Shared token of the embedder (secret-managed); required in production |
 | `DKMS_EMBEDDING_REQUEST_TIMEOUT_SECONDS` | 120 per document batch; must be less than the lease |
 | `DKMS_EMBEDDER_BACKEND` | What the service runs; `bge_m3` by default |
+| `DKMS_EMBEDDER_DOCUMENT_BATCH_SIZE` | Chunks per model call, 1 by default |
 | `DKMS_WORKER_LEASE_SECONDS`, `DKMS_WORKER_MAX_ATTEMPTS` | 300, 5 |
 | `DKMS_PARSER_TIMEOUT_SECONDS` | 240; must be less than the lease |
 | `DKMS_IDEMPOTENCY_TTL_HOURS` | 48; replay window of an `Idempotency-Key` |

@@ -39,6 +39,20 @@ semantic search through the shipped images.
 - **Fake backend.** It declares the real model's identity, so every response names the backend and
   clients refuse `fake` outside `DKMS_ENVIRONMENT=test`.
 
+## Document batch size
+
+A query waits for the model call already running, so the service gives the model one chunk at a time
+(`DKMS_EMBEDDER_DOCUMENT_BATCH_SIZE`, default 1). Measured in the image on an 8-core host with 4
+torch threads, three indexing clients, 60 s per case, one run each:
+
+| Batch | Query wait, median / max | Chunks/s, ~500-token chunks | Chunks/s, uneven chunks |
+|---|---|---|---|
+| 1 | 0.6 s / 1.2 s | 0.84 | 1.37 |
+| 2 | 1.1 to 1.4 s / 2.2 s | 0.79 | 1.03 |
+| 4 | 2.9 s / 3.5 s | 0.99 | 1.00 |
+
+Throughput figures are coarse. A GPU or a remote backend would likely favour a larger value.
+
 ## Switching models
 
 The service is the easy part. A different model also needs:
@@ -51,7 +65,7 @@ The service is the easy part. A different model also needs:
 - The chunker's tokenizer, which is BGE-M3's and runs in the worker.
 - A full reindex and an evaluation run.
 
-A remote backend also needs rate-limit handling, a batch size other than the fixed 4, its own yield
+A remote backend also needs rate-limit handling, their own batch size, its own yield
 rule and a readiness that reflects later failures. An external API backend also sends document text outside the deployment. That needs a data-protection
 decision, its own ADR, secrets handling, rate limits and a way to pin the remote model version.
 

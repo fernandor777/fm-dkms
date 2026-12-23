@@ -815,3 +815,7 @@ Issue: embedder service review fixes (2026-12-23) — Status: ACCEPTED
 Driver: Sonnet 5.6. Review of 9219d17 by an Opus 5.6 subagent.
 Change: query priority decided at the model slot; API stays ready without the embedder; batch retries and no claims during an outage; exit on load failure; client-side normalization; embedder needs no audit key; fake backend refused; worker waits for the document URL only; chunked bodies and blank tokens refused.
 Open (from the review): the API's profile check reads the cached identity, not the one returned with the vector (narrow window during a rollout); permanent service errors (401, model mismatch) are retried like outages; remote backends need rate-limit handling and a configurable batch size.
+
+Issue: embedder document batch size (2026-12-23) — Status: ACCEPTED
+Change: new DKMS_EMBEDDER_DOCUMENT_BATCH_SIZE, default 1 (was a fixed 4). Query wait with three indexing clients: median 2.9 s to 0.6 s, max 3.5 s to 1.2 s (ADR 019).
+Validation: make ci-local, stack smoke, real-model vector comparison. Not rerun: integration, e2e, gateway, ML integration (they do not run the embedder service).

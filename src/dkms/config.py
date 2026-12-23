@@ -130,6 +130,9 @@ class Settings(BaseSettings):
     embedding_backend: Literal["bge_m3", "fake", "http"] = "bge_m3"
     # What the embedder service runs: a name in ``dkms.embedder.backends.BACKENDS``.
     embedder_backend: str = "bge_m3"
+    # Chunks the embedder service gives the model in one call. A query waits for the call already
+    # running, so smaller is quicker for search. 1 measured best on CPU (ADR 019).
+    embedder_document_batch_size: int = Field(default=1, ge=1, le=64)
     parser_backend: Literal["docling", "text_only", "fake"] = "docling"
     storage_backend: Literal["s3", "fake"] = "s3"
 

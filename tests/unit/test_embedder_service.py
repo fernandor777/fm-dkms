@@ -64,11 +64,15 @@ def backend() -> Backend:
 @pytest.fixture
 def service(backend: Backend) -> Iterator[TestClient]:
     with TestClient(create_app(_settings(), backend=backend)) as client:
-        deadline = time.monotonic() + 10
-        while client.get("/health/ready").status_code != 200:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        _wait_until_ready(client)
         yield client
+
+
+def _wait_until_ready(client: TestClient) -> None:
+    deadline = time.monotonic() + 10
+    while client.get("/health/ready").status_code != 200:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
 
 
 def _provider(
@@ -115,10 +119,17 @@ def test_vectors_through_the_service_equal_the_backend(service: TestClient) -> N
     assert provider.embed_documents([]) == []
 
 
-def test_documents_are_embedded_in_small_batches(service: TestClient, backend: Backend) -> None:
-    _provider(service).embed_documents([f"t{index}" for index in range(10)])
+@pytest.mark.parametrize(("size", "batches"), [(None, [1] * 10), (4, [4, 4, 2])])
+def test_documents_reach_the_model_in_the_configured_batches(
+    size: int | None, batches: list[int]
+) -> None:
+    backend = Backend()
+    overrides = {} if size is None else {"embedder_document_batch_size": size}
+    with TestClient(create_app(_settings(**overrides), backend=backend)) as client:
+        _wait_until_ready(client)
+        _provider(client).embed_documents([f"t{index}" for index in range(10)])
 
-    assert backend.batches == [4, 4, 2]
+    assert backend.batches == batches
 
 
 def test_identity_is_read_without_a_second_request(service: TestClient) -> None:

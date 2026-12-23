@@ -507,6 +507,7 @@ operational detail are in [docs/environment.md](docs/environment.md) and `.env.e
 | `DKMS_EMBEDDING_SERVICE_TOKEN` | unset | Shared token of the embedder service. Required in production. |
 | `DKMS_EMBEDDING_REQUEST_TIMEOUT_SECONDS` | `120.0` | Longest wait for one document batch from the embedder. |
 | `DKMS_EMBEDDER_BACKEND` | `bge_m3` | What the embedder service runs (`bge_m3` or `fake`). |
+| `DKMS_EMBEDDER_DOCUMENT_BATCH_SIZE` | `1` | Chunks per model call in the embedder. Larger makes queries wait longer during indexing. |
 | `DKMS_PARSER_BACKEND` | `docling` | `docling`, `text_only` or `fake`. |
 | `DKMS_MODELS_DIR` | `models/cache` | Directory of the fetched model files. |
 | `DKMS_EMBEDDING_MANIFEST_PATH` | `models/manifest.json` | Manifest of the pinned model files. |

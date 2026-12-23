@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from dkms.adapters.embeddings.bge_m3 import BATCH_SIZE, validate_vectors
+from dkms.adapters.embeddings.bge_m3 import validate_vectors
 from dkms.adapters.embeddings.http import (
     DOCUMENTS_PATH,
     IDENTITY_PATH,
@@ -279,12 +279,11 @@ def create_app(
             raise EmbeddingUnavailable("too many document requests")
         try:
             vectors: list[list[float]] = []
-            for start in range(0, len(body.texts), BATCH_SIZE):
+            size = resolved.embedder_document_batch_size
+            for start in range(0, len(body.texts), size):
                 with slot.document():
                     try:
-                        vectors.extend(
-                            provider.embed_documents(body.texts[start : start + BATCH_SIZE])
-                        )
+                        vectors.extend(provider.embed_documents(body.texts[start : start + size]))
                     except EmbeddingError:
                         raise
                     except Exception as exc:
